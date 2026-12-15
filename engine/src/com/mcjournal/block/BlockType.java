@@ -134,7 +134,6 @@ public class BlockType {
             case 5 -> 5; // Sand
             case 6 -> 6; // Bedrock
             case 8 -> 9; // Oak Leaves
-            case 9 -> 10; // Diamond Ore
             case 10 -> 11; // Water
             case 12 -> 22; // Birch Leaves
             case 13 -> 12; // Tall Grass
@@ -161,7 +160,6 @@ public class BlockType {
             case 6 -> 6; // Bedrock
             case 7 -> 7; // Oak Log
             case 8 -> 9; // Oak Leaves
-            case 9 -> 10; // Diamond Ore
             case 10 -> 11; // Water
             case 11 -> 15; // Birch Log
             case 12 -> 22; // Birch Leaves
@@ -187,7 +185,6 @@ public class BlockType {
             case 5 -> Blocks.SAND;
             case 7 -> Blocks.OAK_LOG;
             case 8 -> Blocks.OAK_LEAVES;
-            case 9 -> Blocks.DIAMOND_ORE;
             case 11 -> Blocks.BIRCH_LOG;
             case 12 -> Blocks.BIRCH_LEAVES;
             case 13 -> Blocks.TALL_GRASS;

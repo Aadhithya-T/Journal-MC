@@ -40,7 +40,7 @@ public class PersistenceRoundTripTest {
         BlockState grass = Blocks.GRASS.getDefaultState();
         BlockState log = Blocks.OAK_LOG.getDefaultState();
         BlockState leaves = Blocks.OAK_LEAVES.getDefaultState();
-        BlockState diamond = Blocks.DIAMOND_ORE.getDefaultState();
+        BlockState diamond = Blocks.ANDESITE.getDefaultState();
         BlockState waterLvl3 = Blocks.WATER.getDefaultState().with(BlockProperties.LEVEL, 3);
         BlockState waterLvl7 = Blocks.WATER.getDefaultState().with(BlockProperties.LEVEL, 7);
 
@@ -106,7 +106,7 @@ public class PersistenceRoundTripTest {
         ChunkManager cm = new ChunkManager(2, seed, worldDir);
 
         // Mutate blocks in the world
-        cm.setBlockStateAt(5, 70, 5, Blocks.DIAMOND_ORE.getDefaultState());
+        cm.setBlockStateAt(5, 70, 5, Blocks.ANDESITE.getDefaultState());
         cm.setBlockStateAt(-12, 65, 8, Blocks.SAND.getDefaultState());
         cm.setBlockStateAt(22, 68, -14, Blocks.COBBLESTONE.getDefaultState());
 

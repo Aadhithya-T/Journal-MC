@@ -98,7 +98,7 @@ public class ChunkSerializerRoundTripTest {
             chunk.setBlockState(0, 255, 0, Blocks.OAK_LEAVES.getDefaultState());
             chunk.setBlockState(15, 255, 0, Blocks.COBBLESTONE.getDefaultState());
             chunk.setBlockState(0, 255, 15, Blocks.BIRCH_LEAVES.getDefaultState());
-            chunk.setBlockState(15, 255, 15, Blocks.DIAMOND_ORE.getDefaultState());
+            chunk.setBlockState(15, 255, 15, Blocks.ANDESITE.getDefaultState());
 
             byte[] serialized = ChunkSerializer.serialize(chunk);
             Chunk deserialized = ChunkSerializer.deserialize(serialized);
@@ -111,7 +111,7 @@ public class ChunkSerializerRoundTripTest {
             assert deserialized.getBlockState(0, 255, 0).is(Blocks.OAK_LEAVES);
             assert deserialized.getBlockState(15, 255, 0).is(Blocks.COBBLESTONE);
             assert deserialized.getBlockState(0, 255, 15).is(Blocks.BIRCH_LEAVES);
-            assert deserialized.getBlockState(15, 255, 15).is(Blocks.DIAMOND_ORE);
+            assert deserialized.getBlockState(15, 255, 15).is(Blocks.ANDESITE);
 
             System.out.println(" PASSED");
         } catch (IOException e) {
@@ -146,7 +146,7 @@ public class ChunkSerializerRoundTripTest {
         System.out.print("Testing Version 1 format backward compatibility...");
         try {
             Chunk chunk = new Chunk(42, -99);
-            chunk.setBlockState(3, 64, 3, Blocks.DIAMOND_ORE.getDefaultState());
+            chunk.setBlockState(3, 64, 3, Blocks.ANDESITE.getDefaultState());
             chunk.setBlockState(4, 64, 4, Blocks.WATER.getDefaultState());
             chunk.setBlockState(5, 64, 5, Blocks.OAK_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Z));
 
@@ -157,7 +157,7 @@ public class ChunkSerializerRoundTripTest {
             // Deserialize with standard deserialize method
             Chunk deserialized = ChunkSerializer.deserialize(v1Bytes);
             assert deserialized.getCx() == 42 && deserialized.getCz() == -99 : "Coordinates mismatch";
-            assert deserialized.getBlockState(3, 64, 3).is(Blocks.DIAMOND_ORE) : "Expected DIAMOND_ORE";
+            assert deserialized.getBlockState(3, 64, 3).is(Blocks.ANDESITE) : "Expected ANDESITE";
             assert deserialized.getBlockState(4, 64, 4).is(Blocks.WATER) : "Expected WATER";
             assert deserialized.getBlockState(5, 64, 5).get(BlockProperties.AXIS) == Axis.Z : "Expected axis=Z";
 
@@ -165,13 +165,13 @@ public class ChunkSerializerRoundTripTest {
             byte[] v2Bytes = ChunkSerializer.serialize(chunk, ChunkSerializer.FORMAT_VERSION_V2);
             assert v2Bytes[0] == 2 : "Expected format version 2 in header";
             Chunk v2Deserialized = ChunkSerializer.deserialize(v2Bytes);
-            assert v2Deserialized.getBlockState(3, 64, 3).is(Blocks.DIAMOND_ORE);
+            assert v2Deserialized.getBlockState(3, 64, 3).is(Blocks.ANDESITE);
             assert v2Deserialized.getBlockState(5, 64, 5).get(BlockProperties.AXIS) == Axis.Z;
 
             byte[] currentBytes = ChunkSerializer.serialize(chunk);
             assert currentBytes[0] == ChunkSerializer.CURRENT_FORMAT_VERSION : "Expected current format version in header";
             Chunk currentDeserialized = ChunkSerializer.deserialize(currentBytes);
-            assert currentDeserialized.getBlockState(3, 64, 3).is(Blocks.DIAMOND_ORE);
+            assert currentDeserialized.getBlockState(3, 64, 3).is(Blocks.ANDESITE);
 
             System.out.println(" PASSED (V1: " + v1Bytes.length + " bytes, V2/V3 Paletted: " + currentBytes.length + " bytes)");
         } catch (IOException e) {

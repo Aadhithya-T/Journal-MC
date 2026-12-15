@@ -25,9 +25,6 @@ public class FontRenderer {
 
     // Special mapped glyph slots
     public static final int SLOT_PLAY = 256;   // ▶ (U+25B6)
-    public static final int SLOT_SWORD = 257;  // ⚔ (U+2694)
-    public static final int SLOT_HEART = 258;  // ♥ (U+2665)
-    public static final int SLOT_SKULL = 259;  // ☠ (U+2620)
 
     // Standard 16 Color Table (§0 - §f)
     private static final int[] COLOR_CODE_TABLE = {
@@ -156,9 +153,6 @@ public class FontRenderer {
      */
     public static int getGlyphIndex(char ch) {
         if (ch == '▶' || ch == 9654) return SLOT_PLAY;
-        if (ch == '⚔' || ch == 9876) return SLOT_SWORD;
-        if (ch == '♥' || ch == 9829) return SLOT_HEART;
-        if (ch == '☠' || ch == 9760) return SLOT_SKULL;
         if (ch >= 32 && ch < 256) return (int) ch;
 
         if (ch > 255 && WARNED_CHARS.add(ch)) {
@@ -251,10 +245,7 @@ public class FontRenderer {
 
         // 2. Populate Special Symbol Slots
         int[][] specialSlots = {
-                {SLOT_PLAY, '▶'},
-                {SLOT_SWORD, '⚔'},
-                {SLOT_HEART, '♥'},
-                {SLOT_SKULL, '☠'}
+                {SLOT_PLAY, '▶'}
         };
 
         for (int[] slot : specialSlots) {
@@ -327,12 +318,6 @@ public class FontRenderer {
             int[] px = {x + 1, x + w - 1, x + 1};
             int[] py = {y + 2, y + h / 2, y + h - 2};
             g.fillPolygon(px, py, 3);
-        } else if (slot == SLOT_SWORD) {
-            g.drawLine(x + 1, y + h - 2, x + w - 2, y + 1);
-            g.drawLine(x + 2, y + h - 1, x + w - 1, y + 2);
-            g.drawLine(x + 1, y + h - 4, x + 4, y + h - 1);
-        } else if (slot == SLOT_HEART) {
-            g.fillRect(x + 1, y + 2, w - 2, h - 4);
         } else {
             g.drawRect(x + 1, y + 1, w - 2, h - 2);
         }

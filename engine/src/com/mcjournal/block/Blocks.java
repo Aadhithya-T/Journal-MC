@@ -39,9 +39,6 @@ public final class Blocks {
     public static final BlockType OAK_LEAVES = register(new BlockType.Builder("oak_leaves", (byte) 8)
             .name("Oak Leaves").color("#4ca028").hardness(0.2f).transparent(true).build());
 
-    public static final BlockType DIAMOND_ORE = register(new BlockType.Builder("diamond_ore", (byte) 9)
-            .name("Diamond Ore").color("#55ffff").hardness(3.0f).build());
-
     public static final BlockType WATER = register(new BlockType.Builder("water", (byte) 10)
             .name("Water").color("#2762d6").fluid(true).properties(BlockProperties.LEVEL).build());
 

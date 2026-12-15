@@ -327,8 +327,8 @@ public class FiniteChunkSystemTest {
         // 3. Valid block mutation at the world boundary (X=2499, Z=2499)
         Chunk corner = new Chunk(156, 156);
         manager.setChunk(corner.getPos(), corner);
-        assert manager.setBlockStateAt(2499, 64, 2499, Blocks.DIAMOND_ORE.getDefaultState()) : "Valid border block at (2499,64,2499) must succeed";
-        assert manager.getBlockStateAt(2499, 64, 2499).is(Blocks.DIAMOND_ORE) : "Border block must be DIAMOND_ORE";
+        assert manager.setBlockStateAt(2499, 64, 2499, Blocks.ANDESITE.getDefaultState()) : "Valid border block at (2499,64,2499) must succeed";
+        assert manager.getBlockStateAt(2499, 64, 2499).is(Blocks.ANDESITE) : "Border block must be DIAMOND_ORE";
 
         // 4. Breaking block outside bounds
         assert manager.breakBlock(-5, 64, 100) == null : "breakBlock outside world must return null";

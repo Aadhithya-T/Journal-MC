@@ -43,7 +43,7 @@ public class ChunkStreamingTest {
         try {
             Chunk chunk = new Chunk(5, -7);
             chunk.setBlockState(0, 64, 0, Blocks.GRASS.getDefaultState());
-            chunk.setBlockState(15, 70, 15, Blocks.DIAMOND_ORE.getDefaultState());
+            chunk.setBlockState(15, 70, 15, Blocks.ANDESITE.getDefaultState());
             chunk.setBlockState(4, 12, 4, Blocks.WATER.getDefaultState());
 
             byte[] serialized = ChunkSerializer.serialize(chunk);
@@ -52,7 +52,7 @@ public class ChunkStreamingTest {
             Chunk deserialized = ChunkSerializer.deserialize(serialized);
             assert deserialized.getCx() == 5 && deserialized.getCz() == -7 : "Chunk coordinates mismatch";
             assert deserialized.getBlockState(0, 64, 0).is(Blocks.GRASS) : "Expected GRASS at (0,64,0)";
-            assert deserialized.getBlockState(15, 70, 15).is(Blocks.DIAMOND_ORE) : "Expected DIAMOND_ORE at (15,70,15)";
+            assert deserialized.getBlockState(15, 70, 15).is(Blocks.ANDESITE) : "Expected ANDESITE at (15,70,15)";
             assert deserialized.getBlockState(4, 12, 4).is(Blocks.WATER) : "Expected WATER at (4,12,4)";
 
             System.out.println(" PASSED! (128 KB chunk compressed to " + serialized.length + " bytes)");
@@ -209,9 +209,9 @@ public class ChunkStreamingTest {
             int wx = 800;
             int wy = 70;
             int wz = 800;
-            BlockState diamondState = Blocks.DIAMOND_ORE.getDefaultState();
+            BlockState andesiteState = Blocks.ANDESITE.getDefaultState();
             Map<String, BlockState> deltas = new HashMap<>();
-            deltas.put(wx + "," + wy + "," + wz, diamondState);
+            deltas.put(wx + "," + wy + "," + wz, andesiteState);
 
             manager.applyModifiedBlockStates(deltas);
             assert manager.getModifiedBlockStates().containsKey(new com.mcjournal.WorldBlockPos(wx, wy, wz)) : "WorldBlockPos key missing";
@@ -225,7 +225,7 @@ public class ChunkStreamingTest {
 
             // Check that the modified block state was applied when chunk was generated!
             BlockState block = manager.getBlockStateAt(wx, wy, wz);
-            assert block.is(Blocks.DIAMOND_ORE) : "Expected DIAMOND_ORE at (800, 70, 800), got " + block;
+            assert block.is(Blocks.ANDESITE) : "Expected ANDESITE at (800, 70, 800), got " + block;
 
         } finally {
             manager.shutdown();

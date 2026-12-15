@@ -130,7 +130,7 @@ public class RaycastEdgeCasesTest {
         Chunk negChunk = new Chunk(-1, -1);
 
         // Place block at world (-5, 70, -8) -> local (-5 & 15 = 11, 70, -8 & 15 = 8)
-        negChunk.setBlockState(-5 & 15, 70, -8 & 15, Blocks.DIAMOND_ORE.getDefaultState());
+        negChunk.setBlockState(-5 & 15, 70, -8 & 15, Blocks.ANDESITE.getDefaultState());
         cm.setChunk(negChunk.getPos(), negChunk);
 
         Vector3f origin = new Vector3f(-2.5f, 70.5f, -7.5f);

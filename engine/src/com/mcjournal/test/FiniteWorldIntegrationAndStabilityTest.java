@@ -303,7 +303,7 @@ public class FiniteWorldIntegrationAndStabilityTest {
         int modX = (int) Math.floor(spawnX);
         int modY = (int) Math.floor(spawnY) - 1; // ground block
         int modZ = (int) Math.floor(spawnZ);
-        session1.getChunkManager().setBlockStateAt(modX, modY, modZ, Blocks.DIAMOND_ORE.getDefaultState());
+        session1.getChunkManager().setBlockStateAt(modX, modY, modZ, Blocks.ANDESITE.getDefaultState());
 
         // Step 3: Modify blocks in partial edge chunk (156, 156)
         session1.getChunkManager().setBlockStateAt(2499, 70, 2499, Blocks.SAND.getDefaultState());
@@ -335,7 +335,7 @@ public class FiniteWorldIntegrationAndStabilityTest {
 
         // Step 8: Verify modified blocks were restored and not regenerated
         BlockState restoredGround = session2.getChunkManager().getBlockStateAt(modX, modY, modZ);
-        assert restoredGround.is(Blocks.DIAMOND_ORE) : "Mutated spawn block must persist across restart";
+        assert restoredGround.is(Blocks.ANDESITE) : "Mutated spawn block must persist across restart";
 
         // Partial edge chunk (156, 156) is outside render distance of spawn, load from disk persistence to verify
         Chunk cornerChunk = session2.getChunkManager().getChunkGenerator().generateChunk(new ChunkPos(156, 156));
@@ -552,11 +552,11 @@ public class FiniteWorldIntegrationAndStabilityTest {
         // 2. Mutate distant unloaded chunk (10, 10)
         int distantWx = 10 * 16 + 5;
         int distantWz = 10 * 16 + 5;
-        boolean mutated = manager.setBlockStateAt(distantWx, 75, distantWz, Blocks.DIAMOND_ORE.getDefaultState());
+        boolean mutated = manager.setBlockStateAt(distantWx, 75, distantWz, Blocks.ANDESITE.getDefaultState());
         assert mutated : "Valid unloaded chunk mutation must succeed";
         Chunk distantChunk = manager.getChunk(10, 10);
         assert distantChunk != null : "Mutated chunk must be instantiated";
-        assert distantChunk.getBlockState(5, 75, 5).is(Blocks.DIAMOND_ORE) : "Voxel state must match mutated block";
+        assert distantChunk.getBlockState(5, 75, 5).is(Blocks.ANDESITE) : "Voxel state must match mutated block";
         assert distantChunk.isDirty() : "Chunk must be marked dirty";
 
         // 3. Repeated mutation must reuse existing instance without duplicate objects
@@ -583,7 +583,7 @@ public class FiniteWorldIntegrationAndStabilityTest {
         // Reload world and verify distant block states persisted on disk
         ChunkManager reloaded = new ChunkManager(2, 424242L, worldDir, WorldBounds.DEFAULT);
         Chunk loadedDistant = reloaded.getChunkGenerator().generateChunk(new ChunkPos(10, 10));
-        assert loadedDistant.getBlockState(5, 75, 5).is(Blocks.DIAMOND_ORE) : "Mutated block 1 must persist across save/reload";
+        assert loadedDistant.getBlockState(5, 75, 5).is(Blocks.ANDESITE) : "Mutated block 1 must persist across save/reload";
         assert loadedDistant.getBlockState(5, 76, 5).is(Blocks.COBBLESTONE) : "Mutated block 2 must persist across save/reload";
         for (int i = 0; i < 20; i++) {
             Chunk c = reloaded.getChunkGenerator().generateChunk(new ChunkPos(i, 2));

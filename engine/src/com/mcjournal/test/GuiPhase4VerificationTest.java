@@ -23,7 +23,7 @@ import static org.lwjgl.opengl.GL30.*;
  * 2. Logical GUI scale adherence and integer scaling (Auto, 1x, 2x, 3x, 4x).
  * 3. Viewport resizing & multi-aspect ratio adaptability.
  * 4. Crosshair centering and dynamic block-targeting feedback.
- * 5. Health indicator reflection across varying HP values and hurt flash.
+ * 5. Exploration player state validation (non-survival model).
  * 6. Hotbar inventory reflection (9 slots, active selection frame, item representation, stack counts).
  * 7. World information accuracy and string cache zero-allocation invariant.
  * 8. Contextual target feedback (block name and mining progress bar).
@@ -196,8 +196,6 @@ public class GuiPhase4VerificationTest {
 
         assert HudTheme.HOTBAR_WIDTH == 202 : "Hotbar width must be 202px for 22px slots";
         assert HudTheme.HOTBAR_HEIGHT == 26 : "Hotbar height must be 26px";
-        assert HudTheme.STATUS_BAR_WIDTH == 99 : "Status bar width (10 icons) must be 99px";
-        assert HudTheme.STATUS_BAR_WIDTH <= HudTheme.HOTBAR_WIDTH : "Status bars must comfortably fit within hotbar span";
 
         Player player = new Player();
         assert player.hotbarBlocks.length == 9 : "Hotbar must have exactly 9 slots";
@@ -245,7 +243,7 @@ public class GuiPhase4VerificationTest {
         settings.showFps = true;
 
         HudContext ctx = hud.getContext();
-        ctx.update(player, null, atmo, settings, null, 0.0f, "Desert", 0, 120, 16, 64, 0.0f, 480, 270);
+        ctx.update(player, null, atmo, settings, null, "Desert", 0, 120, 16, 64, 0.0f, 480, 270);
 
         assert ctx.player.getX() == 1250.5f;
         assert ctx.currentBiome.equals("Desert");
@@ -259,7 +257,7 @@ public class GuiPhase4VerificationTest {
     // 8. Contextual Target Feedback
     // -------------------------------------------------------------------------
     private static void testContextualTargetFeedback() {
-        System.out.print("[Phase 4.8] Contextual target feedback (block name & break progress)... ");
+        System.out.print("[Phase 4.8] Contextual target feedback (targeted block)... ");
 
         HudContext ctx = new HudContext();
         assert !ctx.hasTarget() : "Must report no target when hit is null";
@@ -267,11 +265,9 @@ public class GuiPhase4VerificationTest {
         // Target Stone block
         Raycast.Hit hit = new Raycast.Hit(100, 65, 200, 0, 1, 0, Blocks.STONE.getDefaultState(), 2.0f);
         ctx.targetedBlock = hit;
-        ctx.breakProgress = 0.55f;
 
         assert ctx.hasTarget() : "Must report hasTarget = true";
         assert ctx.targetedBlock.state.getBlock() == Blocks.STONE;
-        assert ctx.breakProgress == 0.55f : "Break progress must be preserved";
 
         System.out.println("PASSED");
     }

@@ -252,7 +252,7 @@ public class GuiPhase1VerificationTest {
     // 8. FontRenderer glyphs and formatting codes
     // -------------------------------------------------------------------------
     private static void testFontRendererGlyphsAndColors() {
-        System.out.print("[Phase 1.8] FontRenderer extended glyphs (°, ⚔, ▶) & § formatting... ");
+        System.out.print("[Phase 1.8] FontRenderer extended glyphs (°, ▶) & § formatting... ");
 
         // Headless GLFW window for font texture upload
         long window = createHeadlessWindow();
@@ -264,8 +264,6 @@ public class GuiPhase1VerificationTest {
             assert FontRenderer.getGlyphIndex('°') == 176 : "Degree symbol must resolve to Latin-1 index 176";
             assert FontRenderer.getGlyphIndex('§') == 167 : "Section symbol must resolve to Latin-1 index 167";
             assert FontRenderer.getGlyphIndex('▶') == FontRenderer.SLOT_PLAY : "Play symbol must map to SLOT_PLAY";
-            assert FontRenderer.getGlyphIndex('⚔') == FontRenderer.SLOT_SWORD : "Sword symbol must map to SLOT_SWORD";
-            assert FontRenderer.getGlyphIndex('♥') == FontRenderer.SLOT_HEART : "Heart symbol must map to SLOT_HEART";
 
             // Verify stripFormatting
             String formatted = "§eYellow §aGreen §rReset";

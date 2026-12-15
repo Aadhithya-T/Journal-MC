@@ -389,7 +389,7 @@ public class FiniteWorldPersistenceTest {
             // Populate test voxels in valid portion
             original.setBlockState(0, 0, 0, Blocks.BEDROCK.getDefaultState());
             original.setBlockState(1, 64, 1, Blocks.STONE.getDefaultState());
-            original.setBlockState(2, 65, 2, Blocks.DIAMOND_ORE.getDefaultState());
+            original.setBlockState(2, 65, 2, Blocks.ANDESITE.getDefaultState());
             original.setBlockState(3, 70, 3, Blocks.WATER.getDefaultState());
 
             regionManager.saveChunk(original);
@@ -403,7 +403,7 @@ public class FiniteWorldPersistenceTest {
             assert reloaded.getCx() == cx && reloaded.getCz() == cz : "Chunk coordinates mismatch";
             assert reloaded.getBlockState(0, 0, 0).is(Blocks.BEDROCK) : "Bedrock mismatch at (" + cx + "," + cz + ")";
             assert reloaded.getBlockState(1, 64, 1).is(Blocks.STONE) : "Stone mismatch at (" + cx + "," + cz + ")";
-            assert reloaded.getBlockState(2, 65, 2).is(Blocks.DIAMOND_ORE) : "Diamond ore mismatch at (" + cx + "," + cz + ")";
+            assert reloaded.getBlockState(2, 65, 2).is(Blocks.ANDESITE) : "Diamond ore mismatch at (" + cx + "," + cz + ")";
             assert reloaded.getBlockState(3, 70, 3).isWater() : "Water mismatch at (" + cx + "," + cz + ")";
         }
 
@@ -563,7 +563,7 @@ public class FiniteWorldPersistenceTest {
         inBoundsChunk.setBlockState(0, 0, 0, Blocks.BEDROCK.getDefaultState());
         inBoundsChunk.setBlockState(1, 60, 1, Blocks.STONE.getDefaultState());
         inBoundsChunk.setBlockState(2, 63, 2, Blocks.DIRT.getDefaultState());
-        inBoundsChunk.setBlockState(0, 64, 0, Blocks.DIAMOND_ORE.getDefaultState());
+        inBoundsChunk.setBlockState(0, 64, 0, Blocks.ANDESITE.getDefaultState());
         inBoundsChunk.setBlockState(3, 70, 3, Blocks.WATER.getDefaultState());
         sourceRegionManager.saveChunk(inBoundsChunk);
 
@@ -579,7 +579,7 @@ public class FiniteWorldPersistenceTest {
         Chunk partialCorner = new Chunk(156, 156);
         partialCorner.setBlockState(0, 60, 0, Blocks.STONE.getDefaultState());       // valid (lx=0, lz=0)
         partialCorner.setBlockState(3, 60, 3, Blocks.COBBLESTONE.getDefaultState()); // valid (lx=3, lz=3)
-        partialCorner.setBlockState(4, 60, 4, Blocks.DIAMOND_ORE.getDefaultState()); // ILLEGAL (lx=4, lz=4)
+        partialCorner.setBlockState(4, 60, 4, Blocks.ANDESITE.getDefaultState()); // ILLEGAL (lx=4, lz=4)
         partialCorner.setBlockState(10, 60, 10, Blocks.SAND.getDefaultState());       // ILLEGAL (lx=10, lz=10)
         sourceRegionManager.saveChunk(partialCorner);
 
@@ -631,7 +631,7 @@ public class FiniteWorldPersistenceTest {
         assert loadedChunk5.getBlockState(0, 0, 0).is(Blocks.BEDROCK) : "Bedrock must be preserved";
         assert loadedChunk5.getBlockState(1, 60, 1).is(Blocks.STONE) : "Stone must be preserved";
         assert loadedChunk5.getBlockState(2, 63, 2).is(Blocks.DIRT) : "Dirt must be preserved";
-        assert loadedChunk5.getBlockState(0, 64, 0).is(Blocks.DIAMOND_ORE) : "Diamond ore must be preserved";
+        assert loadedChunk5.getBlockState(0, 64, 0).is(Blocks.ANDESITE) : "Diamond ore must be preserved";
         assert loadedChunk5.getBlockState(3, 70, 3).isWater() : "Water must be preserved";
 
         // Verify partial edge chunk sanitization for chunk (156, 156)

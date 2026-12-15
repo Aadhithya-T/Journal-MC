@@ -34,7 +34,7 @@ public class ChunkMeshingTest {
         west.setBlockState(15, 64, 5, Blocks.SAND.getDefaultState());
         north.setBlockState(5, 64, 0, Blocks.OAK_LOG.getDefaultState());
         south.setBlockState(5, 64, 15, Blocks.BEDROCK.getDefaultState());
-        northEast.setBlockState(0, 64, 0, Blocks.DIAMOND_ORE.getDefaultState());
+        northEast.setBlockState(0, 64, 0, Blocks.ANDESITE.getDefaultState());
 
         ChunkManager mockManager = new ChunkManager(2, 42L, null, com.mcjournal.world.WorldBounds.UNBOUNDED);
         mockManager.setChunk(new ChunkPos(0, 0), center);
@@ -57,7 +57,7 @@ public class ChunkMeshingTest {
         assert neighborhood.getBlockState(5, 64, -1).is(Blocks.BEDROCK) : "South neighbor (-Z boundary) failed";
 
         // 3. Diagonal corner neighbor query
-        assert neighborhood.getBlockState(16, 64, 16).is(Blocks.DIAMOND_ORE) : "NorthEast diagonal neighbor failed";
+        assert neighborhood.getBlockState(16, 64, 16).is(Blocks.ANDESITE) : "NorthEast diagonal neighbor failed";
 
         // 4. Out of world bounds queries (y < 0 or y >= 256)
         assert neighborhood.getStateId(0, -1, 0) == 0 : "Negative Y must return 0 (air)";

@@ -48,7 +48,6 @@ public class ProceduralTextureGenerator {
             case 7 -> generateOakLogSide(tile, rand);
             case 8 -> generateOakLogTop(tile, rand);
             case 9 -> generateOakLeaves(tile, rand);
-            case 10 -> generateDiamondOre(tile, rand);
             case 11 -> generateWater(tile, rand);
             case 12 -> generateTallGrass(tile, rand);
             case 13 -> generatePoppy(tile, rand);
@@ -624,53 +623,6 @@ public class ProceduralTextureGenerator {
                             setPixel(tile, px, py, 0, 0, 0, 0); // Strict binary alpha 0
                         }
                     }
-                }
-            }
-        }
-    }
-
-    // 10: Diamond Ore (Natural Stone mantle embedded with brilliant cyan gemstone crystals)
-    private static void generateDiamondOre(byte[] tile, Random rand) {
-        // 1. Generate calibrated neutral stone background
-        generateStone(tile, rand);
-
-        // 2. Embed 5 faceted diamond crystal clusters
-        int[][] gems = {
-            {14, 18, 7, 7},
-            {42, 14, 8, 8},
-            {22, 42, 9, 8},
-            {44, 40, 7, 7},
-            {30, 26, 8, 8}
-        };
-
-        for (int[] g : gems) {
-            int gx0 = g[0], gy0 = g[1], gw = g[2], gh = g[3];
-
-            for (int dy = 0; dy < gh; dy++) {
-                for (int dx = 0; dx < gw; dx++) {
-                    int px = (gx0 + dx) % TILE_SIZE;
-                    int py = (gy0 + dy) % TILE_SIZE;
-
-                    // Faceted diamond shape (diamond / hexagon mask)
-                    int mDist = Math.abs(dx - gw / 2) + Math.abs(dy - gh / 2);
-                    if (mDist > (gw / 2 + 1)) continue;
-
-                    int r, gr, b;
-                    if (mDist <= 1) {
-                        // Brilliant sparkle core
-                        r = 220; gr = 255; b = 255;
-                    } else if (dx <= gw / 2 && dy <= gh / 2) {
-                        // Lit top-left facet
-                        r = 110; gr = 240; b = 255;
-                    } else if (mDist == 2) {
-                        // Rich cyan body
-                        r = 46; gr = 204; b = 228;
-                    } else {
-                        // Deep crystal border shadow
-                        r = 22; gr = 136; b = 158;
-                    }
-
-                    setPixel(tile, px, py, r, gr, b, 255);
                 }
             }
         }

@@ -61,7 +61,7 @@ public class PersistenceMigrationAndAsyncTest {
 
         ChunkManager manager = new ChunkManager(4, 99999L, TEST_WORLD_DIR);
         Chunk chunk = new Chunk(0, 0);
-        chunk.setBlockState(5, 10, 5, Blocks.DIAMOND_ORE.getDefaultState());
+        chunk.setBlockState(5, 10, 5, Blocks.ANDESITE.getDefaultState());
         chunk.setBlockState(5, 11, 5, Blocks.COBBLESTONE.getDefaultState());
         manager.setChunk(new ChunkPos(0, 0), chunk);
 
@@ -101,7 +101,7 @@ public class PersistenceMigrationAndAsyncTest {
         // Verify chunk was persisted to .jmc region file and can be read back
         Chunk reloadedChunk = manager.getPersistence().loadFromDisk(0, 0);
         assert reloadedChunk != null : "Chunk (0, 0) must be persisted in .jmc region file";
-        assert reloadedChunk.getBlockState(5, 10, 5).is(Blocks.DIAMOND_ORE) : "Diamond ore must persist in .jmc chunk";
+        assert reloadedChunk.getBlockState(5, 10, 5).is(Blocks.ANDESITE) : "Diamond ore must persist in .jmc chunk";
         assert reloadedChunk.getBlockState(5, 11, 5).is(Blocks.COBBLESTONE) : "Cobblestone must persist in .jmc chunk";
 
         System.out.println("PASSED");

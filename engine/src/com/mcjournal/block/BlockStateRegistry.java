@@ -162,6 +162,10 @@ public final class BlockStateRegistry {
         // 3. Parse block_name[prop1=val1,prop2=val2]
         int bracketIndex = input.indexOf('[');
         if (bracketIndex < 0) {
+            // Backward compatibility: removed diamond_ore in legacy chunk palettes loads as stone
+            if ("diamond_ore".equalsIgnoreCase(input)) {
+                return Blocks.STONE.getDefaultState();
+            }
             for (BlockType block : Blocks.getAll()) {
                 if (block.getId().equalsIgnoreCase(input)) {
                     return block.getDefaultState();

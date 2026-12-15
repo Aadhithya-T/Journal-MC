@@ -121,7 +121,7 @@ public class FiniteStructureGenerationTest {
         StructureTemplate tpl = StructureTemplate.builder(36, 6, 36)
                 .fill(0, 0, 0, 35, 0, 35, Blocks.COBBLESTONE.getDefaultState())
                 .fillHollowBox(0, 1, 0, 35, 5, 35, Blocks.STONE.getDefaultState(), Blocks.AIR.getDefaultState())
-                .setBlock(18, 1, 18, Blocks.DIAMOND_ORE.getDefaultState()) // Center marker
+                .setBlock(18, 1, 18, Blocks.ANDESITE.getDefaultState()) // Center marker
                 .build();
 
         PlacementConstraints constraints = PlacementConstraints.builder()
@@ -553,7 +553,7 @@ public class FiniteStructureGenerationTest {
             for (int tz = 0; tz < transTpl.getDepth(); tz++) {
                 for (int tx = 0; tx < transTpl.getWidth(); tx++) {
                     BlockState s = transTpl.getBlock(tx, ty, tz);
-                    if (s != null && s.is(Blocks.DIAMOND_ORE)) {
+                    if (s != null && s.is(Blocks.ANDESITE)) {
                         diamondLocalX = tx;
                         diamondLocalY = ty;
                         diamondLocalZ = tz;
@@ -571,7 +571,7 @@ public class FiniteStructureGenerationTest {
         assert markerChunk != null;
         int mlx = WorldBounds.toLocalX(markerWx);
         int mlz = WorldBounds.toLocalZ(markerWz);
-        assert markerChunk.getBlockState(mlx, markerWy, mlz).is(Blocks.DIAMOND_ORE) :
+        assert markerChunk.getBlockState(mlx, markerWy, mlz).is(Blocks.ANDESITE) :
                 "Fixture C center diamond marker must exist at (" + markerWx + "," + markerWy + "," + markerWz + ")";
 
         System.out.println("PASSED (Spanning " + chunkList.size() + " chunks identically across forward/reverse orders)");
@@ -667,7 +667,7 @@ public class FiniteStructureGenerationTest {
         initialChunk.setBlockState(targetLx, targetY, targetLz, Blocks.AIR.getDefaultState());
 
         // Player places a DIAMOND_ORE block at (targetLx, targetY + 1, targetLz)
-        initialChunk.setBlockState(targetLx, targetY + 1, targetLz, Blocks.DIAMOND_ORE.getDefaultState());
+        initialChunk.setBlockState(targetLx, targetY + 1, targetLz, Blocks.ANDESITE.getDefaultState());
 
         // 2. Persist to disk
         regionManager.saveChunk(initialChunk);
@@ -683,7 +683,7 @@ public class FiniteStructureGenerationTest {
                 "Player broken block must remain AIR after reload";
 
         // Verify player placed block persisted
-        assert loadedChunk.getBlockState(targetLx, targetY + 1, targetLz).is(Blocks.DIAMOND_ORE) :
+        assert loadedChunk.getBlockState(targetLx, targetY + 1, targetLz).is(Blocks.ANDESITE) :
                 "Player placed diamond block must remain after reload";
 
         persistence.close();
@@ -1082,7 +1082,7 @@ public class FiniteStructureGenerationTest {
             // Player breaks block -> AIR
             chunk.setBlockState(breakX, breakY, breakZ, Blocks.AIR.getDefaultState());
             // Player places DIAMOND_ORE above it
-            chunk.setBlockState(breakX, breakY + 1, breakZ, Blocks.DIAMOND_ORE.getDefaultState());
+            chunk.setBlockState(breakX, breakY + 1, breakZ, Blocks.ANDESITE.getDefaultState());
 
             // Save chunk
             regionManager.saveChunk(chunk);
@@ -1095,7 +1095,7 @@ public class FiniteStructureGenerationTest {
 
             assert reloaded.getBlockState(breakX, breakY, breakZ).isAir() :
                     "Broken structure block must remain AIR after disk reload";
-            assert reloaded.getBlockState(breakX, breakY + 1, breakZ).is(Blocks.DIAMOND_ORE) :
+            assert reloaded.getBlockState(breakX, breakY + 1, breakZ).is(Blocks.ANDESITE) :
                     "Placed player block must remain DIAMOND_ORE after disk reload";
 
             persistence.close();

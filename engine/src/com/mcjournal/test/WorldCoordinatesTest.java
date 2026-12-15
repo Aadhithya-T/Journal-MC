@@ -134,7 +134,7 @@ public class WorldCoordinatesTest {
         Chunk posZ = new Chunk(0, 1);
         Chunk negZ = new Chunk(0, -1);
 
-        BlockState diamond = Blocks.DIAMOND_ORE.getDefaultState();
+        BlockState diamond = Blocks.ANDESITE.getDefaultState();
         BlockState cobble = Blocks.COBBLESTONE.getDefaultState();
         BlockState sand = Blocks.SAND.getDefaultState();
         BlockState log = Blocks.OAK_LOG.getDefaultState();

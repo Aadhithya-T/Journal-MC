@@ -41,7 +41,6 @@ public class TerrainGenerator {
     private final SimplexNoise boundaryNoise;
     private final SimplexNoise caveNoise1;
     private final SimplexNoise caveNoise2;
-    private final List<POI> pois = new ArrayList<>();
 
     private static final int ID_AIR = Blocks.AIR.getDefaultState().getStateId();
     private static final int ID_BEDROCK = Blocks.BEDROCK.getDefaultState().getStateId();
@@ -50,7 +49,6 @@ public class TerrainGenerator {
     private static final int ID_GRASS = Blocks.GRASS.getDefaultState().getStateId();
     private static final int ID_SAND = Blocks.SAND.getDefaultState().getStateId();
     private static final int ID_WATER = Blocks.WATER.getDefaultState().getStateId();
-    private static final int ID_DIAMOND_ORE = Blocks.DIAMOND_ORE.getDefaultState().getStateId();
     private static final int ID_COBBLESTONE = Blocks.COBBLESTONE.getDefaultState().getStateId();
     private static final int ID_POPPY = Blocks.POPPY.getDefaultState().getStateId();
     private static final int ID_DANDELION = Blocks.DANDELION.getDefaultState().getStateId();
@@ -73,8 +71,6 @@ public class TerrainGenerator {
         DARK_OAK,
         SPRUCE
     }
-
-    public record POI(String id, String name, String subtitle, String icon, int x, int z, String excerpt) {}
 
     public TerrainGenerator(long seed) {
         this(seed, WorldBounds.DEFAULT, BiomeRegistry.createDefaultRegistry(), TerrainModifierPipeline.empty(), new StructureRegistry());
@@ -105,8 +101,6 @@ public class TerrainGenerator {
         this.boundaryNoise = new SimplexNoise(seed + 5555L);
         this.caveNoise1 = new SimplexNoise(seed + 4242L);
         this.caveNoise2 = new SimplexNoise(seed + 8484L);
-
-        initPOIs();
     }
 
     public long getSeed() {
@@ -135,19 +129,6 @@ public class TerrainGenerator {
 
     public StructurePlacementManager getStructureManager() {
         return structureManager;
-    }
-
-    private void initPOIs() {
-        pois.add(new POI("spawn_lectern", "Adventurer's Lectern", "River Clearing", "📜", 6, -10, "A hand-carved oak pedestal holding an open journal."));
-        pois.add(new POI("crystal_lake", "Crystal Lake Study", "Mirror Water's Edge", "🌊", 14, 28, "A tranquil research post set up beside clear spring waters."));
-        pois.add(new POI("shrine", "Forgotten Stone Shrine", "Eastern Overlook", "🏛️", 22, 16, "An ancient stone altar flanked by moss-weathered pillars."));
-        pois.add(new POI("wanderer_cache", "Wanderer's Cache", "Dense Birch Border", "📦", -18, -24, "A sturdy chest resting beside a cluster of oak logs."));
-        pois.add(new POI("mineshaft_entrance", "Abandoned Mine Entrance", "Deep Ravine Edge", "⛏️", 32, -28, "Weathered oak beam scaffolding leading into a dark mineral-rich tunnel."));
-        pois.add(new POI("deep_ridge", "Deep Ridge Mineral Pocket", "Southern Granite Crags", "💎", -26, 32, "Exposed veins of blue diamond ore glittering under the mountain sun."));
-    }
-
-    public List<POI> getPois() {
-        return Collections.unmodifiableList(pois);
     }
 
     /**
@@ -286,17 +267,8 @@ public class TerrainGenerator {
                             }
                         }
 
-                        // Diamond Ore (peak density near bedrock, Y <= 16)
-                        if (y <= 16) {
-                            double diamondNoise = detailNoise.noise2D(wx * 0.45, wz * 0.45 + y * 0.3);
-                            if (diamondNoise > 0.72) {
-                                chunk.setStateId(lx, y, lz, ID_DIAMOND_ORE);
-                                continue;
-                            }
-                        }
-
                         // Natural Mineral Vein Clusters in Deep Mantle (Y <= 128)
-                        // In survival, Andesite, Diorite, and Gravel generate in veins embedded within Stone
+                        // Andesite, Diorite, and Gravel generate in veins embedded within Stone
                         double andesiteNoise = detailNoise.noise2D(wx * 0.07 + 311.0, wz * 0.07 + y * 0.08 + 177.0);
                         double dioriteNoise = baseNoise.noise2D(wx * 0.07 - 723.0, wz * 0.07 + y * 0.08 - 419.0);
                         double gravelNoise = detailNoise.noise2D(wx * 0.06 + 841.0, wz * 0.06 + y * 0.07 + 953.0);

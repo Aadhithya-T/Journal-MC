@@ -197,7 +197,7 @@ public class GameRenderer {
 
                     hudRenderer.getContext().update(
                             player, worldSession, timeSystem, settings,
-                            currentHit, 0.0f,
+                            currentHit,
                             worldSession.getCurrentBiome(),
                             atlas != null ? atlas.getTextureId() : 0,
                             currentFps, renderedCount, loadedCount, (float) partialTick,

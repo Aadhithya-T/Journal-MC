@@ -36,11 +36,6 @@ public final class HudTheme {
     public static final int SLOT_BORDER_OUTER = 0x3c3c4a;
     public static final int SLOT_BORDER_INNER = 0x0c0c12;
 
-    // Icon Metrics
-    public static final int ICON_SIZE = 9;
-    public static final int ICON_GAP = 1;
-    public static final int STATUS_BAR_WIDTH = (10 * ICON_SIZE) + (9 * ICON_GAP); // 99px
-
     // Typography & Information
     public static final int TEXT_PRIMARY = 0xffffff;
     public static final int TEXT_SECONDARY = 0xd4d4dc;

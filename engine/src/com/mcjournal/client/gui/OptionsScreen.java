@@ -177,7 +177,7 @@ public class OptionsScreen extends Screen {
 
         gui.drawBevelBox(cardX, cardY, cardW, cardH, 0x18181c, 0x484852, 0x202024);
         font.drawString(gui, "§7Move:§r WASD  |  §7Jump:§r Space  |  §7Sneak:§r L-Shift", cardX + 8, cardY + 8, 0.48f, 0xcccccc, false);
-        font.drawString(gui, "§7Pause:§r Escape  |  §7Break:§r Left Click  |  §7Place:§r Right Click", cardX + 8, cardY + 22, 0.48f, 0xaaaaaa, false);
+        font.drawString(gui, "§7Pause:§r Escape  |  §7Place:§r Right Click  |  §7Journal:§r J", cardX + 8, cardY + 22, 0.48f, 0xaaaaaa, false);
 
         // 4. Render Widgets
         super.render(gui, font, mouseX, mouseY, deltaTime);
