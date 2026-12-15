@@ -53,10 +53,14 @@ public class ChunkManager {
     }
 
     public ChunkManager(int renderDistance, long seed, File worldDir, WorldBounds bounds) {
+        this(renderDistance, seed, worldDir, bounds, null);
+    }
+
+    ChunkManager(int renderDistance, long seed, File worldDir, WorldBounds bounds, ChunkGenerator customGenerator) {
         this.bounds = (bounds != null) ? bounds : WorldBounds.DEFAULT;
         this.streamer = new ChunkStreamer(renderDistance, this.bounds);
         this.persistence = new ChunkPersistence(worldDir, this.bounds);
-        this.generator = new ChunkGenerator(seed, this.persistence, this.bounds);
+        this.generator = (customGenerator != null) ? customGenerator : new ChunkGenerator(seed, this.persistence, this.bounds);
         this.uploadQueue = new ChunkUploadQueue();
         this.mesher = new ChunkMesher(this.chunks, this.meshes, this.chunkStatuses, this.uploadQueue);
         this.dirtyChunks = new DirtyChunkSet(this.bounds);
@@ -205,31 +209,33 @@ public class ChunkManager {
             ChunkPos pos = loadQueue.poll();
             submitWorkerTask(() -> {
                 try {
-                    if (Thread.currentThread().isInterrupted() || chunkWorkers.isShutdown()) return;
-                    // Cancellation check: abort if player moved away before task executed
-                    if (chunkStatuses.get(pos) != ChunkStatus.QUEUED) return;
-                    ChunkPos lastPos = streamer.getLastPlayerChunkPos();
-                    if (lastPos != null && pos.distanceChebyshev(lastPos) > unloadDistance) {
-                        chunkStatuses.remove(pos);
+                    if (Thread.currentThread().isInterrupted() || chunkWorkers.isShutdown()) {
+                        cancelQueuedOrGeneratingChunk(pos);
+                        return;
+                    }
+                    // Pre-generation cancellation check
+                    ChunkPos prePos = streamer.getLastPlayerChunkPos();
+                    if (prePos != null && pos.distanceChebyshev(prePos) > unloadDistance) {
+                        cancelQueuedOrGeneratingChunk(pos);
+                        return;
+                    }
+                    if (!chunkStatuses.replace(pos, ChunkStatus.QUEUED, ChunkStatus.GENERATING)) {
                         return;
                     }
 
-                    chunkStatuses.put(pos, ChunkStatus.GENERATING);
                     long t0 = System.nanoTime();
                     Chunk chunk = generator.generateChunk(pos);
                     com.mcjournal.client.EngineMetrics.getInstance().recordChunkGenTime((System.nanoTime() - t0) / 1_000_000.0);
 
-                    if (Thread.currentThread().isInterrupted() || chunkWorkers.isShutdown()) {
-                        chunkStatuses.remove(pos);
+                    // Re-read latest player position after terrain generation
+                    ChunkPos latestPos = streamer.getLastPlayerChunkPos();
+                    if (Thread.currentThread().isInterrupted() || chunkWorkers.isShutdown()
+                            || (latestPos != null && pos.distanceChebyshev(latestPos) > unloadDistance)) {
+                        cancelQueuedOrGeneratingChunk(pos);
                         return;
                     }
 
-                    chunks.put(pos, chunk);
-                    chunkStatuses.put(pos, ChunkStatus.GENERATED);
-
-                    // Cancellation check before meshing
-                    if (lastPos != null && pos.distanceChebyshev(lastPos) > unloadDistance) {
-                        chunkStatuses.remove(pos);
+                    if (!publishGeneratedChunk(pos, chunk)) {
                         return;
                     }
 
@@ -243,7 +249,7 @@ public class ChunkManager {
                     if (bounds.isValidChunk(px, pz - 1)) mesher.rebuildNeighborIfLoaded(new ChunkPos(px, pz - 1), this, chunkWorkers);
                     if (bounds.isValidChunk(px, pz + 1)) mesher.rebuildNeighborIfLoaded(new ChunkPos(px, pz + 1), this, chunkWorkers);
                 } catch (Exception e) {
-                    chunkStatuses.remove(pos);
+                    cancelQueuedOrGeneratingChunk(pos);
                     e.printStackTrace();
                 }
             });
@@ -254,12 +260,49 @@ public class ChunkManager {
         if (lastPos == null || !lastPos.equals(currentPos) || chunks.size() > streamer.getSpiralOffsets().size()) {
             streamer.setLastPlayerChunkPos(currentPos);
             for (ChunkPos pos : streamer.computeChunksToUnload(currentPos, chunks.keySet())) {
-                ChunkStatus status = chunkStatuses.get(pos);
-                if (status != null && status.isUnloading()) continue;
-                chunkStatuses.put(pos, ChunkStatus.UNLOAD_QUEUED);
-                uploadQueue.queueUnload(pos);
+                chunkStatuses.compute(pos, (p, status) -> {
+                    if (status == null || status.isUnloading() || !chunks.containsKey(p)) {
+                        return status;
+                    }
+                    uploadQueue.queueUnload(p);
+                    return ChunkStatus.UNLOAD_QUEUED;
+                });
             }
         }
+    }
+
+    /**
+     * Atomically publishes a generated chunk into both the chunk map and status map
+     * only if the position is still in GENERATING state.
+     */
+    public boolean publishGeneratedChunk(ChunkPos pos, Chunk chunk) {
+        if (pos == null || chunk == null) return false;
+        final boolean[] published = {false};
+        chunkStatuses.compute(pos, (p, status) -> {
+            if (status == ChunkStatus.GENERATING) {
+                chunks.put(p, chunk);
+                published[0] = true;
+                return ChunkStatus.GENERATED;
+            }
+            return status;
+        });
+        return published[0];
+    }
+
+    /**
+     * Atomically cancels a queued or generating chunk, ensuring no orphaned entry
+     * remains in chunks without a lifecycle status.
+     */
+    public void cancelQueuedOrGeneratingChunk(ChunkPos pos) {
+        if (pos == null) return;
+        chunkStatuses.compute(pos, (p, status) -> {
+            if (status == ChunkStatus.QUEUED || status == ChunkStatus.GENERATING) {
+                chunks.remove(p);
+                meshes.remove(p);
+                return null;
+            }
+            return status;
+        });
     }
 
     public ChunkPos pollPendingMeshUpload() {
@@ -340,13 +383,15 @@ public class ChunkManager {
 
     public void confirmGpuUnloaded(ChunkPos pos) {
         if (pos == null) return;
-        chunkStatuses.put(pos, ChunkStatus.GPU_UNLOADED);
-        Chunk chunk = chunks.remove(pos);
-        if (chunk != null && chunk.isDirty()) {
-            submitWorkerTask(() -> persistence.saveToDisk(chunk));
+        final Chunk[] removedChunk = {null};
+        chunkStatuses.compute(pos, (p, status) -> {
+            removedChunk[0] = chunks.remove(p);
+            meshes.remove(p);
+            return null; // -> UNLOADED (absent = unloaded)
+        });
+        if (removedChunk[0] != null && removedChunk[0].isDirty()) {
+            submitWorkerTask(() -> persistence.saveToDisk(removedChunk[0]));
         }
-        meshes.remove(pos);
-        chunkStatuses.remove(pos); // -> UNLOADED (absent = unloaded)
     }
 
     public Chunk getChunk(int cx, int cz) {
@@ -566,23 +611,7 @@ public class ChunkManager {
 
         for (ChunkPos pos : dirty) {
             if (!bounds.isValidChunk(pos)) continue;
-            Chunk chunk = chunks.get(pos);
-            ChunkStatus status = chunkStatuses.getOrDefault(pos, ChunkStatus.UNLOADED);
-            if (chunk != null && !status.isUnloading()) {
-                submitWorkerTask(() -> {
-                    if (Thread.currentThread().isInterrupted() || chunkWorkers.isShutdown()) return;
-                    if (chunks.containsKey(pos)) {
-                        chunkStatuses.put(pos, ChunkStatus.MESHING);
-                        long t0 = System.nanoTime();
-                        ChunkMeshBuilder.MeshData mesh = ChunkMeshBuilder.buildMesh(ChunkNeighborhood.of(chunk, this));
-                        com.mcjournal.client.EngineMetrics.getInstance().recordMeshGenTime((System.nanoTime() - t0) / 1_000_000.0);
-                        if (Thread.currentThread().isInterrupted() || chunkWorkers.isShutdown()) return;
-                        meshes.put(pos, mesh);
-                        uploadQueue.queueUpload(pos, mesh.getTotalBytes());
-                        chunkStatuses.put(pos, ChunkStatus.MESHED);
-                    }
-                });
-            }
+            mesher.scheduleMeshRebuild(pos, this, chunkWorkers);
         }
     }
 

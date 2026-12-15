@@ -4,6 +4,9 @@ import com.mcjournal.block.BlockState;
 import com.mcjournal.block.BlockStateRegistry;
 import com.mcjournal.block.Blocks;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
 
 public class Chunk {
     public static final int SIZE = 16;
@@ -14,6 +17,8 @@ public class Chunk {
     private final int cz;
     private final short[] stateIds;
     private boolean isDirty = false;
+    private final AtomicLong meshRevision = new AtomicLong(0);
+    private final AtomicBoolean remeshRequested = new AtomicBoolean(false);
 
     public Chunk(int cx, int cz) {
         this.cx = cx;
@@ -77,6 +82,7 @@ public class Chunk {
         }
         stateIds[getIndex(x, y, z)] = (short) stateId;
         isDirty = true;
+        meshRevision.incrementAndGet();
     }
 
     public BlockState getBlockState(int x, int y, int z) {
@@ -97,5 +103,25 @@ public class Chunk {
 
     public void setDirty(boolean dirty) {
         isDirty = dirty;
+    }
+
+    public long getMeshRevision() {
+        return meshRevision.get();
+    }
+
+    public long bumpMeshRevision() {
+        return meshRevision.incrementAndGet();
+    }
+
+    public void requestRemesh() {
+        remeshRequested.set(true);
+    }
+
+    public boolean consumeRemeshRequest() {
+        return remeshRequested.getAndSet(false);
+    }
+
+    public boolean isRemeshRequested() {
+        return remeshRequested.get();
     }
 }
