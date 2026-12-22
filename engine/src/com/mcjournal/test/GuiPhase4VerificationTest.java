@@ -352,7 +352,7 @@ public class GuiPhase4VerificationTest {
         // 10,000 simulated frames with identical coordinates
         long start = System.nanoTime();
         for (int i = 0; i < 10000; i++) {
-            ctx.update(player, null, atmo, settings, null, 0.0f, "Plains", 0, 60, 16, 64, 0.0f, 480, 270);
+            ctx.update(player, null, atmo, settings, null, "Plains", 0, 60, 16, 64, 0.0f, 480, 270);
         }
         long elapsedNs = System.nanoTime() - start;
         double usPerFrame = (elapsedNs / 10000.0) / 1000.0;
@@ -464,7 +464,7 @@ public class GuiPhase4VerificationTest {
                         scaleManager.getViewportWidth(), scaleManager.getViewportHeight());
 
                 hud.getContext().update(
-                        player, null, atmo, settings, hit, 0.40f,
+                        player, null, atmo, settings, hit,
                         "Plains", 0, 144, 24, 72, 0.0f, guiW, guiH
                 );
                 hud.render(gui, font, hud.getContext());

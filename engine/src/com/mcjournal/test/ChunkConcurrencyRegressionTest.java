@@ -135,7 +135,7 @@ public class ChunkConcurrencyRegressionTest {
                 private final AtomicInteger reads = new AtomicInteger(0);
 
                 @Override
-                public int getStateId(int x, int y, int z) {
+                public short[] getStateIds() {
                     if (reads.getAndIncrement() == 0) {
                         firstMeshStarted.countDown();
                         try {
@@ -144,7 +144,7 @@ public class ChunkConcurrencyRegressionTest {
                             Thread.currentThread().interrupt();
                         }
                     }
-                    return super.getStateId(x, y, z);
+                    return super.getStateIds();
                 }
             };
             manager.setChunk(pos, gatedChunk);
@@ -227,8 +227,8 @@ public class ChunkConcurrencyRegressionTest {
 
             Chunk editableChunk = new Chunk(2, 2) {
                 @Override
-                public int getStateId(int x, int y, int z) {
-                    if (x == 0 && y == 0 && z == 0 && buildCount.getAndIncrement() == 0) {
+                public short[] getStateIds() {
+                    if (buildCount.getAndIncrement() == 0) {
                         firstPassStarted.countDown();
                         try {
                             allowFirstPassFinish.await(5, TimeUnit.SECONDS);
@@ -236,7 +236,7 @@ public class ChunkConcurrencyRegressionTest {
                             Thread.currentThread().interrupt();
                         }
                     }
-                    return super.getStateId(x, y, z);
+                    return super.getStateIds();
                 }
             };
             manager.setChunk(pos, editableChunk);
@@ -286,7 +286,7 @@ public class ChunkConcurrencyRegressionTest {
                 private final AtomicInteger reads = new AtomicInteger(0);
 
                 @Override
-                public int getStateId(int x, int y, int z) {
+                public short[] getStateIds() {
                     if (reads.getAndIncrement() == 0) {
                         oldWorkerStarted.countDown();
                         try {
@@ -295,7 +295,7 @@ public class ChunkConcurrencyRegressionTest {
                             Thread.currentThread().interrupt();
                         }
                     }
-                    return super.getStateId(x, y, z);
+                    return super.getStateIds();
                 }
             };
             manager.setChunk(pos, oldChunk);

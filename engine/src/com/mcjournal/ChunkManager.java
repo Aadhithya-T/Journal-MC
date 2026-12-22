@@ -56,7 +56,7 @@ public class ChunkManager {
         this(renderDistance, seed, worldDir, bounds, null);
     }
 
-    ChunkManager(int renderDistance, long seed, File worldDir, WorldBounds bounds, ChunkGenerator customGenerator) {
+    public ChunkManager(int renderDistance, long seed, File worldDir, WorldBounds bounds, ChunkGenerator customGenerator) {
         this.bounds = (bounds != null) ? bounds : WorldBounds.DEFAULT;
         this.streamer = new ChunkStreamer(renderDistance, this.bounds);
         this.persistence = new ChunkPersistence(worldDir, this.bounds);
