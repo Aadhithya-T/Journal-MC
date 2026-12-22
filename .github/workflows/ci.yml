@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest ]
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
 
     steps:
       - name: Checkout repository
@@ -29,6 +29,23 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.2.0'
+
+      - name: Verify resolved LWJGL native classifier
+        shell: bash
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            NATIVES=$(./gradlew -q printLwjglNatives --no-daemon)
+          else
+            NATIVES=$(gradle -q printLwjglNatives --no-daemon)
+          fi
+          echo "Resolved LWJGL natives on ${{ runner.os }}: $NATIVES"
+          case "${{ runner.os }}" in
+            Linux)   [[ "$NATIVES" == natives-linux* ]] ;;
+            Windows) [[ "$NATIVES" == natives-windows* ]] ;;
+            macOS)   [[ "$NATIVES" == natives-macos* ]] ;;
+            *)       echo "Unexpected runner OS: ${{ runner.os }}"; exit 1 ;;
+          esac
 
       - name: Build and run headless test suites
         shell: bash

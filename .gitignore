@@ -34,6 +34,7 @@ engine/bin/
 engine/scratch/
 *.exe
 .gradle/
+.lwjgl/
 build/
 
 # Media Binaries
