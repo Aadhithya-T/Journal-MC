@@ -27,9 +27,9 @@ repositories {
 }
 
 def osName = System.getProperty('os.name', '').toLowerCase(Locale.ROOT)
-boolean isWindowsOs = osName.contains('win')
-boolean isLinuxOs = osName.contains('linux')
 boolean isMacOs = osName.contains('mac') || osName.contains('darwin')
+boolean isWindowsOs = !isMacOs && osName.startsWith('windows')
+boolean isLinuxOs = !isMacOs && !isWindowsOs && (osName.contains('linux') || osName.contains('nux'))
 
 def resolveLwjglNatives = {
     if (project.hasProperty('lwjglNatives')) {
@@ -118,6 +118,15 @@ tasks.register('fullTest', JavaExec) {
     jvmArgs '-ea'
     if (isMacOs) {
         jvmArgs '-XstartOnFirstThread'
+    }
+}
+
+tasks.register('printLwjglNatives') {
+    group = 'help'
+    description = 'Prints the resolved LWJGL native classifier for the current OS and architecture.'
+    def resolved = lwjglNatives
+    doLast {
+        println resolved
     }
 }
 
