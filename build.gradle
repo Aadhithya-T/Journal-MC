@@ -1,5 +1,3 @@
-import org.gradle.internal.os.OperatingSystem
-
 plugins {
     id 'application'
     id 'java'
@@ -28,28 +26,32 @@ repositories {
     mavenCentral()
 }
 
+def osName = System.getProperty('os.name', '').toLowerCase(Locale.ROOT)
+boolean isWindowsOs = osName.contains('win')
+boolean isLinuxOs = osName.contains('linux')
+boolean isMacOs = osName.contains('mac') || osName.contains('darwin')
+
 def resolveLwjglNatives = {
     if (project.hasProperty('lwjglNatives')) {
         return project.property('lwjglNatives').toString()
     }
-    def os = OperatingSystem.current()
     def arch = System.getProperty('os.arch', '').toLowerCase(Locale.ROOT)
     boolean isArm64 = arch.contains('aarch64') || arch.contains('arm64')
     boolean isArm32 = arch.startsWith('arm') && !isArm64
     boolean isX86 = arch == 'x86' || arch == 'i386' || arch == 'i686'
 
-    if (os.isWindows()) {
+    if (isWindowsOs) {
         if (isArm64) return 'natives-windows-arm64'
         if (isX86) return 'natives-windows-x86'
         return 'natives-windows'
-    } else if (os.isLinux()) {
+    } else if (isLinuxOs) {
         if (isArm64) return 'natives-linux-arm64'
         if (isArm32) return 'natives-linux-arm32'
         return 'natives-linux'
-    } else if (os.isMacOsX()) {
+    } else if (isMacOs) {
         return isArm64 ? 'natives-macos-arm64' : 'natives-macos'
     }
-    throw new GradleException("Unsupported OS for LWJGL natives: ${os.name} (${arch}). Override with -PlwjglNatives=<classifier>.")
+    throw new GradleException("Unsupported OS for LWJGL natives: ${osName} (${arch}). Override with -PlwjglNatives=<classifier>.")
 }
 
 ext {
@@ -90,7 +92,7 @@ tasks.withType(JavaCompile).configureEach {
 tasks.named('run', JavaExec) {
     workingDir = project.projectDir
     standardInput = System.in
-    if (OperatingSystem.current().isMacOsX()) {
+    if (isMacOs) {
         jvmArgs '-XstartOnFirstThread'
     }
 }
@@ -114,7 +116,7 @@ tasks.register('fullTest', JavaExec) {
     mainClass = 'com.mcjournal.test.MasterTestSuite'
     workingDir = project.projectDir
     jvmArgs '-ea'
-    if (OperatingSystem.current().isMacOsX()) {
+    if (isMacOs) {
         jvmArgs '-XstartOnFirstThread'
     }
 }
