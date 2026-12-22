@@ -25,6 +25,9 @@ public class ChunkConcurrencyRegressionTest {
         testOverlappingNeighborRebuildsCoalesceAtomically();
         testInFlightEditDuringMeshingRejectsStaleGeometry();
         testUnloadReloadIsolatesOldWorkerFromNewChunkInstance();
+        testSyncRebuildRetriesOnInFlightEdit();
+        testSyncRebuildDelegatesToActiveAsyncWorker();
+        testSyncRebuildIgnoresUnloadingChunk();
 
         System.out.println("\n>>> ALL CHUNK CONCURRENCY REGRESSION TESTS PASSED! <<<\n");
     }
@@ -320,6 +323,140 @@ public class ChunkConcurrencyRegressionTest {
             assert manager.getChunk(pos) == newChunk : "New chunk instance must remain active";
             assert manager.getChunkMesh(pos) == newMesh : "Old worker must NOT overwrite new chunk's mesh";
             assert manager.getChunkStatus(pos) == ChunkStatus.MESHED : "New chunk status must remain MESHED";
+        } finally {
+            manager.shutdown();
+        }
+
+        System.out.println("PASSED");
+    }
+
+    /**
+     * PR 2 [B4]: Forces an edit mid-rebuildSingleMesh(). Verifies the stale empty mesh is
+     * discarded and rebuildSingleMesh retries synchronously to publish the updated Stone geometry.
+     */
+    private static void testSyncRebuildRetriesOnInFlightEdit() throws Exception {
+        System.out.print("[B4] Sync rebuildSingleMesh retries on in-flight edit... ");
+
+        ChunkPos pos = new ChunkPos(4, 4);
+        ChunkManager manager = new ChunkManager(2, 42L, null, WorldBounds.DEFAULT);
+        try {
+            CountDownLatch firstPassStarted = new CountDownLatch(1);
+            CountDownLatch editCommitted = new CountDownLatch(1);
+            AtomicInteger snapshotCount = new AtomicInteger(0);
+
+            Chunk editableChunk = new Chunk(4, 4) {
+                @Override
+                public VoxelSnapshot createSnapshot() {
+                    if (snapshotCount.getAndIncrement() == 0) {
+                        firstPassStarted.countDown();
+                        try {
+                            editCommitted.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    return super.createSnapshot();
+                }
+            };
+            manager.setChunk(pos, editableChunk);
+
+            // Run synchronous rebuild on a separate thread so main thread can inject mid-build edit
+            Future<?> syncRebuild = CompletableFuture.runAsync(() -> manager.rebuildSingleMesh(pos));
+            assert firstPassStarted.await(5, TimeUnit.SECONDS) : "Sync rebuild did not start";
+
+            editableChunk.setBlockState(8, 64, 8, Blocks.STONE.getDefaultState());
+            editCommitted.countDown();
+
+            syncRebuild.get(5, TimeUnit.SECONDS);
+
+            ChunkMeshBuilder.MeshData finalMesh = manager.getChunkMesh(pos);
+            assert snapshotCount.get() >= 2 : "Sync rebuild must retry after revision change, got attempts=" + snapshotCount.get();
+            assert finalMesh != null && finalMesh.getTotalBytes() > 0 : "Latest Stone geometry must be published";
+            assert manager.getChunkStatus(pos) == ChunkStatus.MESHED : "Status must finish at MESHED";
+        } finally {
+            manager.shutdown();
+        }
+
+        System.out.println("PASSED");
+    }
+
+    /**
+     * PR 2 [B5]: Calling rebuildSingleMesh while an async worker owns MESHING delegates via
+     * bumpMeshRevision + requestRemesh so no competing rebuild runs and latest geometry wins.
+     */
+    private static void testSyncRebuildDelegatesToActiveAsyncWorker() throws Exception {
+        System.out.print("[B5] Sync rebuildSingleMesh delegates to active async worker... ");
+
+        ChunkPos pos = new ChunkPos(5, 5);
+        ChunkManager manager = new ChunkManager(2, 42L, null, WorldBounds.DEFAULT);
+        try {
+            CountDownLatch workerStarted = new CountDownLatch(1);
+            CountDownLatch allowWorkerFinish = new CountDownLatch(1);
+            AtomicInteger snapshotCount = new AtomicInteger(0);
+
+            Chunk chunk = new Chunk(5, 5) {
+                @Override
+                public VoxelSnapshot createSnapshot() {
+                    if (snapshotCount.getAndIncrement() == 0) {
+                        workerStarted.countDown();
+                        try {
+                            allowWorkerFinish.await(5, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                    return super.createSnapshot();
+                }
+            };
+            manager.setChunk(pos, chunk);
+
+            manager.getMesher().scheduleMeshRebuild(pos, manager, manager.getWorkerExecutorForTest());
+            assert workerStarted.await(5, TimeUnit.SECONDS) : "Async worker did not start";
+
+            // Edit block and invoke rebuildSingleMesh while async worker holds MESHING
+            chunk.setBlockState(6, 64, 6, Blocks.STONE.getDefaultState());
+            manager.rebuildSingleMesh(pos);
+            assert chunk.isRemeshRequested() : "rebuildSingleMesh must delegate via requestRemesh when MESHING";
+
+            // Release active worker and wait for it to retry and publish latest geometry
+            allowWorkerFinish.countDown();
+            long deadline = System.currentTimeMillis() + 5000;
+            while (manager.getChunkStatus(pos) != ChunkStatus.MESHED && System.currentTimeMillis() < deadline) {
+                Thread.sleep(10);
+            }
+
+            assert manager.getChunkStatus(pos) == ChunkStatus.MESHED : "Async worker must complete at MESHED";
+            assert !chunk.isRemeshRequested() : "remeshRequested must be cleared after worker retry";
+            assert snapshotCount.get() >= 2 : "Worker must have rebuilt after delegated remesh";
+            ChunkMeshBuilder.MeshData mesh = manager.getChunkMesh(pos);
+            assert mesh != null && mesh.getTotalBytes() > 0 : "Delegated rebuild must publish Stone geometry";
+        } finally {
+            manager.shutdown();
+        }
+
+        System.out.println("PASSED");
+    }
+
+    /**
+     * PR 2 [B6]: rebuildSingleMesh must not resurrect or publish meshes for an unloading chunk.
+     */
+    private static void testSyncRebuildIgnoresUnloadingChunk() {
+        System.out.print("[B6] Sync rebuildSingleMesh ignores unloading chunk... ");
+
+        ChunkPos pos = new ChunkPos(6, 6);
+        ChunkManager manager = new ChunkManager(2, 42L, null, WorldBounds.DEFAULT);
+        try {
+            Chunk chunk = new Chunk(6, 6);
+            chunk.setBlockState(6, 64, 6, Blocks.STONE.getDefaultState());
+            manager.setChunk(pos, chunk);
+
+            // Transition chunk to UNLOAD_QUEUED via player moving far away
+            manager.updatePlayerPosition(50, 50);
+            assert manager.getChunkStatus(pos) == ChunkStatus.UNLOAD_QUEUED : "Chunk must be UNLOAD_QUEUED";
+
+            manager.rebuildSingleMesh(pos);
+            assert manager.getChunkStatus(pos) == ChunkStatus.UNLOAD_QUEUED : "Status must remain UNLOAD_QUEUED";
+            assert manager.getChunkMesh(pos) == null : "No mesh must be published for unloading chunk";
         } finally {
             manager.shutdown();
         }

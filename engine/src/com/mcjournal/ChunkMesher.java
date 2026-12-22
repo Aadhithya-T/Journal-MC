@@ -8,6 +8,8 @@ import java.util.concurrent.ExecutorService;
  * Enforces world bounds so invalid out-of-world chunk meshes are never requested or built.
  */
 public class ChunkMesher {
+    private static final int MAX_SYNC_RETRIES = 8;
+
     private final ConcurrentMap<ChunkPos, Chunk> chunks;
     private final ConcurrentMap<ChunkPos, ChunkMeshBuilder.MeshData> meshes;
     private final ConcurrentMap<ChunkPos, ChunkStatus> chunkStatuses;
@@ -40,33 +42,57 @@ public class ChunkMesher {
         });
 
         if (targetChunk[0] != null) {
-            buildAndPublishMesh(pos, targetChunk[0], world, null);
+            buildAndPublishMesh(pos, targetChunk[0], world, null, 0);
         }
     }
 
+    /**
+     * Synchronously rebuilds a single chunk's mesh using the same atomic MESHING claim
+     * and revision-check retry loop as asynchronous rebuilds.
+     * - If an async worker already owns MESHING, flags remesh so the worker republishes latest state.
+     * - If concurrent edits exhaust MAX_SYNC_RETRIES, hands the MESHING slot off to the worker pool.
+     * - Never resurrects unloading, queued, generating, or replaced chunk instances.
+     */
     public void rebuildSingleMesh(ChunkPos pos, ChunkManager world) {
         if (pos == null || (world != null && !world.getWorldBounds().isValidChunk(pos))) {
             return;
         }
-        Chunk chunk = chunks.get(pos);
-        if (chunk == null) return;
-
-        long capturedRev = chunk.getMeshRevision();
-        long t0 = System.nanoTime();
-        ChunkMeshBuilder.MeshData mesh = ChunkMeshBuilder.buildMesh(chunk, world);
-        com.mcjournal.client.EngineMetrics.getInstance().recordMeshGenTime((System.nanoTime() - t0) / 1_000_000.0);
+        final Chunk[] targetChunk = {null};
+        final boolean[] delegatedToActiveWorker = {false};
 
         chunkStatuses.compute(pos, (p, status) -> {
-            if (chunks.get(p) != chunk || status == null || status.isUnloading()) {
+            Chunk chunk = chunks.get(p);
+            if (chunk == null || status == null || status.isUnloading()
+                    || status == ChunkStatus.QUEUED || status == ChunkStatus.GENERATING) {
                 return status;
             }
-            if (chunk.getMeshRevision() != capturedRev) {
+            if (status == ChunkStatus.MESHING) {
+                chunk.bumpMeshRevision();
+                chunk.requestRemesh();
+                delegatedToActiveWorker[0] = true;
                 return status;
             }
-            meshes.put(p, mesh);
-            uploadQueue.queueUpload(p, mesh.getTotalBytes());
-            return (status == ChunkStatus.GENERATED) ? ChunkStatus.MESHED : status;
+            targetChunk[0] = chunk;
+            return ChunkStatus.MESHING;
         });
+
+        if (delegatedToActiveWorker[0] || targetChunk[0] == null) {
+            return;
+        }
+
+        boolean needsAsyncFallback = buildAndPublishMesh(pos, targetChunk[0], world, null, MAX_SYNC_RETRIES);
+        if (needsAsyncFallback) {
+            ExecutorService workers = (world != null) ? world.getWorkerExecutorForTest() : null;
+            if (workers != null && !workers.isShutdown()) {
+                try {
+                    workers.submit(() -> buildAndPublishMesh(pos, targetChunk[0], world, workers, 0));
+                } catch (Exception e) {
+                    restoreStatusOnAbort(pos, targetChunk[0]);
+                }
+            } else {
+                restoreStatusOnAbort(pos, targetChunk[0]);
+            }
+        }
     }
 
     public void rebuildNeighborIfLoaded(ChunkPos neighborPos, ChunkManager world, ExecutorService workers) {
@@ -110,7 +136,7 @@ public class ChunkMesher {
         }
 
         try {
-            workers.submit(() -> buildAndPublishMesh(pos, targetChunk[0], world, workers));
+            workers.submit(() -> buildAndPublishMesh(pos, targetChunk[0], world, workers, 0));
             return true;
         } catch (Exception e) {
             restoreStatusOnAbort(pos, targetChunk[0]);
@@ -118,18 +144,26 @@ public class ChunkMesher {
         }
     }
 
-    private void buildAndPublishMesh(ChunkPos pos, Chunk chunk, ChunkManager world, ExecutorService workers) {
+    /**
+     * Builds and publishes a chunk mesh only if the owning chunk instance, status, and
+     * revision still match. Returns true if maxAttempts (> 0) was exhausted and the caller
+     * should hand the MESHING slot off to an async worker.
+     */
+    private boolean buildAndPublishMesh(ChunkPos pos, Chunk chunk, ChunkManager world,
+                                        ExecutorService workers, int maxAttempts) {
+        int attempts = 0;
         while (true) {
             if (Thread.currentThread().isInterrupted() || (workers != null && workers.isShutdown())) {
                 restoreStatusOnAbort(pos, chunk);
-                return;
+                return false;
             }
             if (chunks.get(pos) != chunk) {
-                return;
+                return false;
             }
 
             chunk.consumeRemeshRequest();
             long capturedRev = chunk.getMeshRevision();
+            attempts++;
 
             long t0 = System.nanoTime();
             ChunkMeshBuilder.MeshData mesh = ChunkMeshBuilder.buildMesh(chunk, world);
@@ -137,15 +171,21 @@ public class ChunkMesher {
 
             if (Thread.currentThread().isInterrupted() || (workers != null && workers.isShutdown())) {
                 restoreStatusOnAbort(pos, chunk);
-                return;
+                return false;
             }
 
             final boolean[] retry = {false};
+            final boolean[] handoff = {false};
+            final int currentAttempt = attempts;
             chunkStatuses.compute(pos, (p, status) -> {
                 if (chunks.get(p) != chunk || status != ChunkStatus.MESHING) {
                     return status;
                 }
                 if (chunk.getMeshRevision() != capturedRev || chunk.isRemeshRequested()) {
+                    if (maxAttempts > 0 && currentAttempt >= maxAttempts) {
+                        handoff[0] = true;
+                        return ChunkStatus.MESHING;
+                    }
                     retry[0] = true;
                     return ChunkStatus.MESHING;
                 }
@@ -154,8 +194,11 @@ public class ChunkMesher {
                 return ChunkStatus.MESHED;
             });
 
+            if (handoff[0]) {
+                return true;
+            }
             if (!retry[0]) {
-                return;
+                return false;
             }
         }
     }
