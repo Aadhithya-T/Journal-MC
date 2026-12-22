@@ -65,9 +65,10 @@ public class ChunkPersistence {
 
     /**
      * Asynchronous dirty chunk saving (P9.4).
-     * 1. Synchronously snapshots dirty chunk state arrays on the caller thread (fast, non-blocking).
-     * 2. Clears dirty flag on active world chunks immediately.
+     * 1. Synchronously captures consistent Chunk.VoxelSnapshots under each chunk's stateLock.
+     * 2. Tracks each snapshot version as in-flight via beginSave(version) without clearing dirty early.
      * 3. Dispatches compression and disk writes to a background worker.
+     * 4. Calls completeSave(version, succeeded) so only durably saved versions advance persistedVersion.
      *
      * @param chunks Collection of chunks to inspect for dirty states
      * @return CompletableFuture completing when disk write is finalized
@@ -78,17 +79,18 @@ public class ChunkPersistence {
         }
 
         // 1. Snapshot dirty chunks synchronously on the caller thread
-        record PendingSnapshot(Chunk original, Chunk snapshot) {}
+        record PendingSnapshot(Chunk original, Chunk.VoxelSnapshot snapshot) {}
         List<PendingSnapshot> snapshots = new ArrayList<>();
         for (Chunk chunk : chunks) {
-            if (chunk != null && chunk.isDirty()) {
-                if (bounds != null && bounds.isBounded() && !bounds.isValidChunk(chunk.getCx(), chunk.getCz())) {
-                    continue; // Skip out-of-world chunks
-                }
-                short[] rawStates = chunk.getStateIds();
-                short[] copy = Arrays.copyOf(rawStates, rawStates.length);
-                snapshots.add(new PendingSnapshot(chunk, new Chunk(chunk.getCx(), chunk.getCz(), copy)));
-                chunk.setDirty(false); // Clear dirty on game thread immediately
+            if (chunk == null || !chunk.hasUnsnapshottedChanges()) {
+                continue;
+            }
+            if (bounds != null && bounds.isBounded() && !bounds.isValidChunk(chunk.getCx(), chunk.getCz())) {
+                continue; // Skip out-of-world chunks
+            }
+            Chunk.VoxelSnapshot snapshot = chunk.createSnapshot();
+            if (chunk.beginSave(snapshot.version())) {
+                snapshots.add(new PendingSnapshot(chunk, snapshot));
             }
         }
 
@@ -99,10 +101,11 @@ public class ChunkPersistence {
         // 2. Offload serialization and disk write to background I/O thread
         return CompletableFuture.runAsync(() -> {
             for (PendingSnapshot entry : snapshots) {
-                boolean saved = regionManager.trySaveChunk(entry.snapshot());
-                if (!saved) {
-                    // Restore dirty flag so the next save pass retries the failed chunk
-                    entry.original().setDirty(true);
+                boolean saved = false;
+                try {
+                    saved = regionManager.trySaveSnapshot(entry.snapshot());
+                } finally {
+                    entry.original().completeSave(entry.snapshot().version(), saved);
                 }
             }
         }, saveExecutor);

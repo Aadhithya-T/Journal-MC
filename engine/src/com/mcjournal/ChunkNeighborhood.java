@@ -55,7 +55,7 @@ public class ChunkNeighborhood {
                 }
                 chunks[dx + 1][dz + 1] = chunk;
                 if (chunk != null) {
-                    stateArrays[dx + 1][dz + 1] = chunk.getStateIds();
+                    stateArrays[dx + 1][dz + 1] = chunk.createSnapshot().ownedStateIds();
                 }
             }
         }
