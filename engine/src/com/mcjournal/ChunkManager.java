@@ -390,7 +390,9 @@ public class ChunkManager {
             return null; // -> UNLOADED (absent = unloaded)
         });
         if (removedChunk[0] != null && removedChunk[0].isDirty()) {
-            submitWorkerTask(() -> persistence.saveToDisk(removedChunk[0]));
+            // Serialize unload saves through ChunkPersistence's single-threaded saveExecutor
+            // so a previously queued older snapshot can never overwrite this newer unload save.
+            persistence.saveToDiskAsync(removedChunk[0]);
         }
     }
 
