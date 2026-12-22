@@ -70,19 +70,17 @@ public class ChunkGenerator {
         // Apply any saved block state deltas for this chunk, bounded strictly by valid coordinates
         Map<Integer, BlockState> deltas = chunkDeltas.get(pos);
         if (deltas != null) {
-            short[] blockStates = chunk.getBlockStates();
             for (Map.Entry<Integer, BlockState> entry : deltas.entrySet()) {
                 int idx = entry.getKey();
-                if (idx >= 0 && idx < blockStates.length) {
+                if (idx >= 0 && idx < Chunk.TOTAL_VOXELS) {
                     int lx = idx % 16;
                     int rem = idx / 16;
                     int lz = rem % 16;
                     if (lx < maxLx && lz < maxLz) {
-                        blockStates[idx] = (short) entry.getValue().getStateId();
+                        chunk.setStateIdAtIndex(idx, entry.getValue().getStateId());
                     }
                 }
             }
-            chunk.setDirty(true);
         }
 
         return chunk;

@@ -24,28 +24,36 @@ public class ChunkSerializer {
     }
 
     public static byte[] serialize(Chunk chunk, byte version) throws IOException {
+        return serialize(chunk.createSnapshot(), version);
+    }
+
+    public static byte[] serialize(Chunk.VoxelSnapshot snapshot) throws IOException {
+        return serialize(snapshot, CURRENT_FORMAT_VERSION);
+    }
+
+    public static byte[] serialize(Chunk.VoxelSnapshot snapshot, byte version) throws IOException {
         if (version == FORMAT_VERSION_V1) {
-            return serializeV1(chunk);
+            return serializeV1(snapshot);
         } else if (version == FORMAT_VERSION_V2 || version == FORMAT_VERSION_V3) {
-            return serializePaletted(chunk, version);
+            return serializePaletted(snapshot, version);
         } else {
             throw new IllegalArgumentException("Unsupported chunk serialization version: " + version);
         }
     }
 
-    private static byte[] serializeV1(Chunk chunk) throws IOException {
+    private static byte[] serializeV1(Chunk.VoxelSnapshot snapshot) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream(4096);
         DataOutputStream dos = new DataOutputStream(baos);
 
         dos.writeByte(FORMAT_VERSION_V1);
-        dos.writeInt(chunk.getCx());
-        dos.writeInt(chunk.getCz());
+        dos.writeInt(snapshot.cx());
+        dos.writeInt(snapshot.cz());
 
         byte[] compressedData;
         ByteArrayOutputStream chunkBuffer = new ByteArrayOutputStream(4096);
         try (DeflaterOutputStream deflater = new DeflaterOutputStream(chunkBuffer);
              DataOutputStream chunkDos = new DataOutputStream(deflater)) {
-            short[] states = chunk.getStateIds();
+            short[] states = snapshot.ownedStateIds();
             for (int i = 0; i < Chunk.TOTAL_VOXELS; i++) {
                 chunkDos.writeShort(states[i]);
             }
@@ -61,15 +69,15 @@ public class ChunkSerializer {
         return baos.toByteArray();
     }
 
-    private static byte[] serializePaletted(Chunk chunk, byte version) throws IOException {
+    private static byte[] serializePaletted(Chunk.VoxelSnapshot snapshot, byte version) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream(4096);
         DataOutputStream dos = new DataOutputStream(baos);
 
         dos.writeByte(version);
-        dos.writeInt(chunk.getCx());
-        dos.writeInt(chunk.getCz());
+        dos.writeInt(snapshot.cx());
+        dos.writeInt(snapshot.cz());
 
-        short[] globalStates = chunk.getStateIds();
+        short[] globalStates = snapshot.ownedStateIds();
 
         // 1. Build local palette of unique BlockStates in this chunk
         Map<Integer, Integer> globalToLocal = new HashMap<>();

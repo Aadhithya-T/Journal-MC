@@ -191,13 +191,18 @@ public class PersistenceMigrationAndAsyncTest {
         double callMs = callDurationNs / 1_000_000.0;
         assert callMs < 100.0 : "saveAllDirtyAsync must return immediately without blocking caller, took " + callMs + " ms";
 
-        // Dirty flags on the active chunks must have been cleared immediately on caller thread
+        // Snapshot must be marked in-flight immediately on caller thread, while remaining dirty until persisted
         for (Chunk c : chunks) {
-            assert !c.isDirty() : "Active chunk dirty flag must be reset immediately during snapshotting";
+            assert !c.hasUnsnapshottedChanges() : "Active chunk snapshot must be marked in-flight immediately";
         }
 
         // Wait for background persistence thread to finish writing to .jmc disk
         future.get(5, TimeUnit.SECONDS);
+
+        // Now that the save succeeded on disk, dirty flag must be cleared
+        for (Chunk c : chunks) {
+            assert !c.isDirty() : "Active chunk dirty flag must clear once background save succeeds";
+        }
 
         // Verify all 5 chunks are safely readable from disk
         for (int i = 0; i < 5; i++) {

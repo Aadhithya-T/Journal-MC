@@ -135,7 +135,7 @@ public class ChunkConcurrencyRegressionTest {
                 private final AtomicInteger reads = new AtomicInteger(0);
 
                 @Override
-                public short[] getStateIds() {
+                public VoxelSnapshot createSnapshot() {
                     if (reads.getAndIncrement() == 0) {
                         firstMeshStarted.countDown();
                         try {
@@ -144,7 +144,7 @@ public class ChunkConcurrencyRegressionTest {
                             Thread.currentThread().interrupt();
                         }
                     }
-                    return super.getStateIds();
+                    return super.createSnapshot();
                 }
             };
             manager.setChunk(pos, gatedChunk);
@@ -227,7 +227,7 @@ public class ChunkConcurrencyRegressionTest {
 
             Chunk editableChunk = new Chunk(2, 2) {
                 @Override
-                public short[] getStateIds() {
+                public VoxelSnapshot createSnapshot() {
                     if (buildCount.getAndIncrement() == 0) {
                         firstPassStarted.countDown();
                         try {
@@ -236,7 +236,7 @@ public class ChunkConcurrencyRegressionTest {
                             Thread.currentThread().interrupt();
                         }
                     }
-                    return super.getStateIds();
+                    return super.createSnapshot();
                 }
             };
             manager.setChunk(pos, editableChunk);
@@ -286,7 +286,7 @@ public class ChunkConcurrencyRegressionTest {
                 private final AtomicInteger reads = new AtomicInteger(0);
 
                 @Override
-                public short[] getStateIds() {
+                public VoxelSnapshot createSnapshot() {
                     if (reads.getAndIncrement() == 0) {
                         oldWorkerStarted.countDown();
                         try {
@@ -295,7 +295,7 @@ public class ChunkConcurrencyRegressionTest {
                             Thread.currentThread().interrupt();
                         }
                     }
-                    return super.getStateIds();
+                    return super.createSnapshot();
                 }
             };
             manager.setChunk(pos, oldChunk);
