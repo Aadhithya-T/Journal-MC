@@ -78,7 +78,8 @@ public class ChunkPersistence {
         }
 
         // 1. Snapshot dirty chunks synchronously on the caller thread
-        List<Chunk> snapshots = new ArrayList<>();
+        record PendingSnapshot(Chunk original, Chunk snapshot) {}
+        List<PendingSnapshot> snapshots = new ArrayList<>();
         for (Chunk chunk : chunks) {
             if (chunk != null && chunk.isDirty()) {
                 if (bounds != null && bounds.isBounded() && !bounds.isValidChunk(chunk.getCx(), chunk.getCz())) {
@@ -86,7 +87,7 @@ public class ChunkPersistence {
                 }
                 short[] rawStates = chunk.getStateIds();
                 short[] copy = Arrays.copyOf(rawStates, rawStates.length);
-                snapshots.add(new Chunk(chunk.getCx(), chunk.getCz(), copy));
+                snapshots.add(new PendingSnapshot(chunk, new Chunk(chunk.getCx(), chunk.getCz(), copy)));
                 chunk.setDirty(false); // Clear dirty on game thread immediately
             }
         }
@@ -97,8 +98,12 @@ public class ChunkPersistence {
 
         // 2. Offload serialization and disk write to background I/O thread
         return CompletableFuture.runAsync(() -> {
-            for (Chunk snapshot : snapshots) {
-                regionManager.saveChunk(snapshot);
+            for (PendingSnapshot entry : snapshots) {
+                boolean saved = regionManager.trySaveChunk(entry.snapshot());
+                if (!saved) {
+                    // Restore dirty flag so the next save pass retries the failed chunk
+                    entry.original().setDirty(true);
+                }
             }
         }, saveExecutor);
     }

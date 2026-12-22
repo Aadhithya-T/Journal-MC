@@ -15,8 +15,21 @@ public class MasterTestSuite {
     private static int totalSuites = 0;
 
     public static void main(String[] args) {
+        boolean headless = false;
+        if (args != null) {
+            for (String arg : args) {
+                if ("--headless".equalsIgnoreCase(arg)) {
+                    headless = true;
+                    break;
+                }
+            }
+        }
+
         System.out.println("===============================================================================");
         System.out.println("            MINECRAFT JOURNAL - ENGINE MASTER AUTOMATED TEST SUITE             ");
+        if (headless) {
+            System.out.println("                (MODE: HEADLESS - skipping GLFW/OpenGL suites)                 ");
+        }
         System.out.println("===============================================================================\n");
 
         long suiteStartTime = System.currentTimeMillis();
@@ -36,6 +49,9 @@ public class MasterTestSuite {
         // Phase 4: World Metadata V4, Persistence & Legacy Save Compatibility
         runSuite("Phase 4: World Metadata V4, Persistence & Legacy Save Compatibility", () -> FiniteWorldPersistenceTest.main(new String[0]));
 
+        // Region File Robustness: Envelope V2, CRC32, Header Validation & COW Allocation (Finding C)
+        runSuite("Region File Robustness & Crash-Safety (C)", () -> RegionFileRobustnessTest.main(new String[0]));
+
         // Phase 5: Terrain & Biome Architecture
         runSuite("Phase 5: Terrain & Biome Architecture", () -> FiniteTerrainGenerationTest.main(new String[0]));
 
@@ -45,26 +61,32 @@ public class MasterTestSuite {
         // Phase 7: Finite World Final Integration & Stability
         runSuite("Phase 7: Finite World Final Integration & Stability", () -> FiniteWorldIntegrationAndStabilityTest.main(new String[0]));
 
-        // GUI Overhaul Phase 0: GuiRenderer Verification & Stability
-        runSuite("GUI Overhaul Phase 0: GuiRenderer Verification & Stability", () -> GuiRendererVerificationTest.main(new String[0]));
+        if (!headless) {
+            // GUI Overhaul Phase 0: GuiRenderer Verification & Stability
+            runSuite("GUI Overhaul Phase 0: GuiRenderer Verification & Stability", () -> GuiRendererVerificationTest.main(new String[0]));
 
-        // GUI Overhaul Phase 1: Virtual Resolution & Foundation
-        runSuite("GUI Overhaul Phase 1: Virtual Resolution & Foundation", () -> GuiPhase1VerificationTest.main(new String[0]));
+            // GUI Overhaul Phase 1: Virtual Resolution & Foundation
+            runSuite("GUI Overhaul Phase 1: Virtual Resolution & Foundation", () -> GuiPhase1VerificationTest.main(new String[0]));
 
-        // GUI Overhaul Phase 2: Widget Toolkit & Screen Management
-        runSuite("GUI Overhaul Phase 2: Widget Toolkit & Screen Management", () -> GuiPhase2VerificationTest.main(new String[0]));
+            // GUI Overhaul Phase 2: Widget Toolkit & Screen Management
+            runSuite("GUI Overhaul Phase 2: Widget Toolkit & Screen Management", () -> GuiPhase2VerificationTest.main(new String[0]));
+        }
 
         // GUI Overhaul Phase 3: Screen Redesign & Branding
         runSuite("GUI Overhaul Phase 3: Screen Redesign & Branding", () -> GuiPhase3VerificationTest.main(new String[0]));
 
-        // GUI Overhaul Phase 4: Gameplay HUD
-        runSuite("GUI Overhaul Phase 4: Gameplay HUD", () -> GuiPhase4VerificationTest.main(new String[0]));
+        if (!headless) {
+            // GUI Overhaul Phase 4: Gameplay HUD
+            runSuite("GUI Overhaul Phase 4: Gameplay HUD", () -> GuiPhase4VerificationTest.main(new String[0]));
+        }
 
         // GUI Typography and Layout Overhaul: Phase 4 Overlap Diagnostics
         runSuite("GUI Overhaul: Phase 4 Layout and Overlap Diagnostics", () -> GuiPhase4OverlapDiagnosticTest.main(new String[0]));
 
-        // GUI Deep Review: Texture Binding, HiDPI/Scaling, Resize State, Focus, Unicode & Atomic Editing
-        runSuite("GUI Deep Review: Reliability, Focus, HiDPI & Unicode Regression Suite", () -> GuiDeepReviewRegressionTest.main(new String[0]));
+        if (!headless) {
+            // GUI Deep Review: Texture Binding, HiDPI/Scaling, Resize State, Focus, Unicode & Atomic Editing
+            runSuite("GUI Deep Review: Reliability, Focus, HiDPI & Unicode Regression Suite", () -> GuiDeepReviewRegressionTest.main(new String[0]));
+        }
 
         // Non-Mining & Exploration: Block Protection, Pickup & Item Invariants
         runSuite("Non-Mining & Exploration: Block Protection, Pickup & Item Invariants", () -> NonMiningExplorationTest.main(new String[0]));

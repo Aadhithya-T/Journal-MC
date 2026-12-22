@@ -1,3 +1,5 @@
+import org.gradle.internal.os.OperatingSystem
+
 plugins {
     id 'application'
     id 'java'
@@ -7,9 +9,8 @@ group = 'com.mcjournal'
 version = '1.0.0'
 
 java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
-    }
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
 }
 
 sourceSets {
@@ -27,10 +28,35 @@ repositories {
     mavenCentral()
 }
 
+def resolveLwjglNatives = {
+    if (project.hasProperty('lwjglNatives')) {
+        return project.property('lwjglNatives').toString()
+    }
+    def os = OperatingSystem.current()
+    def arch = System.getProperty('os.arch', '').toLowerCase(Locale.ROOT)
+    boolean isArm64 = arch.contains('aarch64') || arch.contains('arm64')
+    boolean isArm32 = arch.startsWith('arm') && !isArm64
+    boolean isX86 = arch == 'x86' || arch == 'i386' || arch == 'i686'
+
+    if (os.isWindows()) {
+        if (isArm64) return 'natives-windows-arm64'
+        if (isX86) return 'natives-windows-x86'
+        return 'natives-windows'
+    } else if (os.isLinux()) {
+        if (isArm64) return 'natives-linux-arm64'
+        if (isArm32) return 'natives-linux-arm32'
+        return 'natives-linux'
+    } else if (os.isMacOsX()) {
+        return isArm64 ? 'natives-macos-arm64' : 'natives-macos'
+    }
+    throw new GradleException("Unsupported OS for LWJGL natives: ${os.name} (${arch}). Override with -PlwjglNatives=<classifier>.")
+}
+
 ext {
     lwjglVersion = '3.3.3'
     jomlVersion = '1.10.8'
-    lwjglNatives = 'natives-windows'
+    gsonVersion = '2.11.0'
+    lwjglNatives = resolveLwjglNatives()
 }
 
 dependencies {
@@ -49,7 +75,7 @@ dependencies {
     runtimeOnly "org.lwjgl:lwjgl-openal::$lwjglNatives"
 
     implementation "org.joml:joml:$jomlVersion"
-    implementation "com.google.code.gson:gson:2.11.0"
+    implementation "com.google.code.gson:gson:$gsonVersion"
 }
 
 application {
@@ -58,8 +84,42 @@ application {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.release = 21
 }
 
 tasks.named('run', JavaExec) {
+    workingDir = project.projectDir
     standardInput = System.in
+    if (OperatingSystem.current().isMacOsX()) {
+        jvmArgs '-XstartOnFirstThread'
+    }
+}
+
+tasks.register('headlessTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs all non-OpenGL automated test suites (CI-safe headless mode).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.mcjournal.test.MasterTestSuite'
+    workingDir = project.projectDir
+    args '--headless'
+    jvmArgs '-ea', '-Djava.awt.headless=true'
+}
+
+tasks.register('fullTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the complete MasterTestSuite including GLFW/OpenGL GUI suites.'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.mcjournal.test.MasterTestSuite'
+    workingDir = project.projectDir
+    jvmArgs '-ea'
+    if (OperatingSystem.current().isMacOsX()) {
+        jvmArgs '-XstartOnFirstThread'
+    }
+}
+
+tasks.named('test') {
+    // MasterTestSuite is the authoritative test runner; default `test` runs headless CI-safe suites.
+    dependsOn tasks.named('headlessTest')
 }

@@ -75,21 +75,27 @@ public class RegionManager implements AutoCloseable {
     }
 
     public void saveChunk(Chunk chunk) {
-        if (chunk == null) return;
+        trySaveChunk(chunk);
+    }
+
+    public boolean trySaveChunk(Chunk chunk) {
+        if (chunk == null) return false;
         if (bounds != null && bounds.isBounded() && !bounds.isValidChunk(chunk.getCx(), chunk.getCz())) {
             System.err.println("[RegionManager] Rejected save of out-of-world chunk: (" + chunk.getCx() + ", " + chunk.getCz() + ")");
-            return;
+            return false;
         }
         RegionPos rpos = RegionPos.fromChunkCoords(chunk.getCx(), chunk.getCz());
         RegionFile region = getRegionFile(rpos);
-        if (region == null) return;
+        if (region == null) return false;
 
         try {
             byte[] data = ChunkSerializer.serialize(chunk);
             region.writeChunkData(rpos.getLocalChunkX(chunk.getCx()), rpos.getLocalChunkZ(chunk.getCz()), data);
             chunk.setDirty(false);
+            return true;
         } catch (IOException e) {
             System.err.println("[RegionManager] Failed to save chunk (" + chunk.getCx() + ", " + chunk.getCz() + "): " + e.getMessage());
+            return false;
         }
     }
 
