@@ -46,6 +46,9 @@ public class MasterTestSuite {
         // PR 1: Synchronized Chunk Snapshots & Persistence Dirty-Flag Race
         runSuite("PR 1: Chunk Snapshot & Persistence Dirty-Flag Race", () -> ChunkSnapshotAndPersistenceRaceTest.main(new String[0]));
 
+        // PR 4: Lifecycle & Interrupted-Persistence Stress / Overlap Integration Tests
+        runSuite("PR 4: Chunk Lifecycle & Persistence Stress / Overlap", () -> ChunkLifecycleAndPersistenceStressTest.main(new String[0]));
+
         // Phase 3: Physical World Containment, Raycasting & Boundary Systems
         runSuite("Phase 3: Physical World Containment, Raycasting & Boundary Systems", () -> FiniteBoundaryPhysicsTest.main(new String[0]));
 

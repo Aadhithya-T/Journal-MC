@@ -47,8 +47,60 @@ public class ChunkPersistence {
             System.err.println("[ChunkPersistence] Refusing to persist invalid chunk: (" + chunk.getCx() + ", " + chunk.getCz() + ")");
             return;
         }
-        if (regionManager != null) {
-            regionManager.saveChunk(chunk);
+        if (regionManager == null) return;
+
+        Chunk.VoxelSnapshot snapshot = chunk.createSnapshot();
+        CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
+            boolean saved = false;
+            try {
+                saved = regionManager.trySaveSnapshot(snapshot);
+            } finally {
+                chunk.completeSave(snapshot.version(), saved);
+            }
+        }, saveExecutor);
+        try {
+            future.get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            System.err.println("[ChunkPersistence] Synchronous save failed for (" + chunk.getCx() + ", " + chunk.getCz() + "): " + e.getMessage());
+        }
+    }
+
+    /**
+     * Queues a single chunk save onto the single-threaded saveExecutor so unload saves
+     * and periodic async saves execute strictly in FIFO snapshot order (preventing an older
+     * queued snapshot from overwriting a newer save on disk).
+     */
+    public CompletableFuture<Void> saveToDiskAsync(Chunk chunk) {
+        if (regionManager == null || chunk == null) {
+            return CompletableFuture.completedFuture(null);
+        }
+        if (bounds != null && bounds.isBounded() && !bounds.isValidChunk(chunk.getCx(), chunk.getCz())) {
+            System.err.println("[ChunkPersistence] Refusing to persist invalid chunk: (" + chunk.getCx() + ", " + chunk.getCz() + ")");
+            return CompletableFuture.completedFuture(null);
+        }
+        Chunk.VoxelSnapshot snapshot = chunk.createSnapshot();
+        if (!chunk.beginSave(snapshot.version())) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return CompletableFuture.runAsync(() -> {
+            boolean saved = false;
+            try {
+                saved = regionManager.trySaveSnapshot(snapshot);
+            } finally {
+                chunk.completeSave(snapshot.version(), saved);
+            }
+        }, saveExecutor);
+    }
+
+    /**
+     * Blocks until all previously queued saves on saveExecutor have completed.
+     */
+    public void flushPendingSaves() {
+        if (saveExecutor.isShutdown()) return;
+        try {
+            saveExecutor.submit(() -> {}).get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            System.err.println("[ChunkPersistence] Flush failed: " + e.getMessage());
         }
     }
 
