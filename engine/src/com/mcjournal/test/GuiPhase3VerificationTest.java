@@ -218,7 +218,7 @@ public class GuiPhase3VerificationTest {
         assert optionsBtn.getText().equals("Options...");
 
         Button quitBtn = (Button) escape.getWidgets().get(3);
-        assert quitBtn.getText().equals("Save and Quit to Title");
+        assert quitBtn.getText().equals("Save and Quit to Worlds");
 
         System.out.println("PASSED");
     }

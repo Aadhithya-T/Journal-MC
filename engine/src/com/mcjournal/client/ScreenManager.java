@@ -18,6 +18,9 @@ public class ScreenManager {
     private FontRenderer lastFontRenderer = null;
     private final GuiScaleManager scaleManager = new GuiScaleManager();
     private Window window;
+    private boolean handlingMouseClick = false;
+    private long ignoreClicksUntilNanos = 0L;
+    private static final long SCREEN_TRANSITION_CLICK_GUARD_NANOS = 250_000_000L;
 
     public void setFontRenderer(FontRenderer fontRenderer) {
         this.lastFontRenderer = fontRenderer;
@@ -61,6 +64,9 @@ public class ScreenManager {
         }
 
         this.currentScreen = screen;
+        if (handlingMouseClick) {
+            ignoreClicksUntilNanos = System.nanoTime() + SCREEN_TRANSITION_CLICK_GUARD_NANOS;
+        }
         if (screen != null) {
             screenStack.push(screen);
             if (window != null) {
@@ -94,6 +100,9 @@ public class ScreenManager {
 
         screenStack.push(child);
         this.currentScreen = child;
+        if (handlingMouseClick) {
+            ignoreClicksUntilNanos = System.nanoTime() + SCREEN_TRANSITION_CLICK_GUARD_NANOS;
+        }
 
         if (window != null) {
             window.lockCursor(false);
@@ -120,6 +129,9 @@ public class ScreenManager {
         Screen closing = screenStack.pop();
         closing.onClosed();
         closing.dispose();
+        if (handlingMouseClick) {
+            ignoreClicksUntilNanos = System.nanoTime() + SCREEN_TRANSITION_CLICK_GUARD_NANOS;
+        }
 
         if (!screenStack.isEmpty()) {
             currentScreen = screenStack.peek();
@@ -164,17 +176,25 @@ public class ScreenManager {
 
     public boolean handleMouseClick(double mouseX, double mouseY, int button) {
         if (currentScreen == null) return false;
-        if (currentScreen.usesLogicalCoordinates()) {
-            if (!scaleManager.isMouseInViewport(mouseX, mouseY)) {
-                return false;
+        if (System.nanoTime() - ignoreClicksUntilNanos < 0) {
+            return false;
+        }
+        handlingMouseClick = true;
+        try {
+            if (currentScreen.usesLogicalCoordinates()) {
+                if (!scaleManager.isMouseInViewport(mouseX, mouseY)) {
+                    return false;
+                }
+                double guiX = scaleManager.windowToGuiX(mouseX);
+                double guiY = scaleManager.windowToGuiY(mouseY);
+                currentScreen.update(guiX, guiY);
+                return currentScreen.mouseClicked(guiX, guiY, button);
+            } else {
+                currentScreen.update(mouseX, mouseY);
+                return currentScreen.mouseClicked(mouseX, mouseY, button);
             }
-            double guiX = scaleManager.windowToGuiX(mouseX);
-            double guiY = scaleManager.windowToGuiY(mouseY);
-            currentScreen.update(guiX, guiY);
-            return currentScreen.mouseClicked(guiX, guiY, button);
-        } else {
-            currentScreen.update(mouseX, mouseY);
-            return currentScreen.mouseClicked(mouseX, mouseY, button);
+        } finally {
+            handlingMouseClick = false;
         }
     }
 

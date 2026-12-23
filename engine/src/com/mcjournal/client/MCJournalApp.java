@@ -177,6 +177,11 @@ public class MCJournalApp {
         setScreen(new TitleScreen(this));
     }
 
+    public void saveAndQuitToWorlds() {
+        worldSession.saveAndQuit(player, atmosphericSystem.getWorldTimeTicks());
+        setScreen(new WorldSelectScreen(this));
+    }
+
     public void quitGame() {
         window.close();
     }

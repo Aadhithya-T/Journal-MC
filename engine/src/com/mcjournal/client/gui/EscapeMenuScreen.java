@@ -45,9 +45,9 @@ public class EscapeMenuScreen extends Screen {
         });
         addWidget(optionsBtn);
 
-        // 4. Save and Quit to Title
-        quitBtn = new Button(4, "Save and Quit to Title", 0, 0, 200, 20, () -> {
-            if (app != null) app.saveAndQuitToTitle();
+        // 4. Save and Quit to Worlds
+        quitBtn = new Button(4, "Save and Quit to Worlds", 0, 0, 200, 20, () -> {
+            if (app != null) app.saveAndQuitToWorlds();
         });
         addWidget(quitBtn);
 

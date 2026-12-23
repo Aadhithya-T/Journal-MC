@@ -473,18 +473,18 @@ public class WorldSession implements WorldContextProvider {
             inWorld = false;
             EventBus.getInstance().post(new WorldUnloadedEvent(wid));
         }
+        if (chunkManager != null) {
+            chunkManager.shutdown();
+            chunkManager = null;
+        }
+        currentPlayer = null;
+        prevBlockX = Integer.MIN_VALUE;
+        prevBlockY = Integer.MIN_VALUE;
+        prevBlockZ = Integer.MIN_VALUE;
     }
 
     public void shutdown(Player player, double worldTimeTicks) {
-        if (inWorld) {
-            save(player, worldTimeTicks);
-            String wid = getWorldId();
-            inWorld = false;
-            EventBus.getInstance().post(new WorldUnloadedEvent(wid));
-        }
-        if (chunkManager != null) {
-            chunkManager.shutdown();
-        }
+        saveAndQuit(player, worldTimeTicks);
         itemEntityManager.cleanup();
         particleManager.cleanup();
     }
