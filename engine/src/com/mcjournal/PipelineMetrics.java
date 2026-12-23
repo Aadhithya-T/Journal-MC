@@ -8,15 +8,47 @@ package com.mcjournal;
  * <p>Implementations must be fast, thread-safe, and must not alter scheduling or locking behavior.
  * Per-operation percentile collection (p50/p95/max) is intentionally kept in standalone benchmarks
  * rather than in global runtime metrics.</p>
+ *
+ * <h3>Persistence Queue Semantics</h3>
+ * <ul>
+ *   <li><b>Batch-level:</b> {@code batchesSubmitted} (accepted by executor), {@code rejectedBatches}
+ *       (rejected with {@code RejectedExecutionException}), {@code pendingBatches} (accepted, not yet
+ *       executing), {@code activeBatches} (currently executing), {@code peakPendingBatches}.</li>
+ *   <li><b>Chunk-level:</b> A chunk enters {@code pendingChunks} when its batch is accepted by the
+ *       executor and leaves {@code pendingChunks} when that individual chunk's save finishes (or is
+ *       rolled back immediately if the batch submission is rejected). {@code chunksSubmitted},
+ *       {@code pendingChunks}, {@code peakPendingChunks}, {@code chunksCompleted}, and
+ *       {@code chunksFailed} track individual chunks independently from batch counts.</li>
+ * </ul>
  */
 public interface PipelineMetrics {
     PipelineMetrics NOOP = new PipelineMetrics() {};
 
+    enum MeshOutcome {
+        PUBLISHED,
+        STALE_DISCARDED,
+        CANCELLED,
+        FAILED
+    }
+
     // --- Meshing ---
 
-    default void recordMeshGenTime(double ms) {}
+    /**
+     * Records a single execution attempt of {@code ChunkMeshBuilder.buildMesh},
+     * including attempts that are later discarded or retried.
+     */
+    default void recordMeshBuildAttempt(double execMs) {}
 
-    default void recordMeshPublished(double ms, int interleavedBytes) {}
+    /**
+     * Records a mesh successfully published into the chunk mesh map and upload queue.
+     */
+    default void recordMeshPublished(double execMs, int interleavedBytes) {}
+
+    /**
+     * Records the terminal outcome of a scheduled mesh rebuild using its original
+     * scheduling timestamp (retries do not reset the timer or record extra outcomes).
+     */
+    default void recordMeshEndToEnd(double e2eMs, MeshOutcome outcome) {}
 
     default void recordMeshRetry() {}
 
@@ -24,24 +56,39 @@ public interface PipelineMetrics {
 
     default void recordMeshSyncToAsyncHandoff() {}
 
-    // --- Persistence ---
-    // Semantics:
-    //   submitted = tasks accepted by the executor (rejected submissions never increment it)
-    //   pending   = tasks accepted (or being handed to executor) and not yet executing
-    //   active    = tasks currently executing on the persistence worker
-    //   peak      = maximum observed pending queue depth for accepted tasks
+    // --- Persistence (batch-level and chunk-level separated) ---
 
-    default int recordSaveTaskEnqueuing() {
-        return 0;
+    /**
+     * Called immediately before submitting a batch to the executor.
+     * Returns a packed {@code long} ({@code (pendingBatches << 32) | (pendingChunks & 0xFFFFFFFFL)})
+     * to be passed to {@link #recordSaveBatchAccepted(int, long)} if accepted.
+     */
+    default long recordSaveBatchEnqueuing(int chunkCount) {
+        return 0L;
     }
 
-    default void recordSaveTaskAccepted(int pendingAtEnqueue) {}
+    default void recordSaveBatchAccepted(int chunkCount, long packedPendingAtEnqueue) {}
 
-    default void recordSaveTaskRejected() {}
+    default void recordSaveBatchRejected(int chunkCount) {}
 
-    default void recordSaveTaskStarted() {}
+    default void recordSaveBatchStarted() {}
 
-    default void recordSaveTaskFinished() {}
+    default void recordSaveBatchFinished() {}
 
-    default void recordChunkSave(double ms, long logicalPayloadBytes, boolean succeeded) {}
+    /**
+     * Called after {@code chunk.completeSave(...)} for each chunk in a batch.
+     */
+    default void recordChunkSaveFinished(double ms, long logicalPayloadBytes, boolean succeeded) {}
+
+    static int unpackPendingBatches(long packed) {
+        return (int) (packed >>> 32);
+    }
+
+    static int unpackPendingChunks(long packed) {
+        return (int) packed;
+    }
+
+    static long packPending(int pendingBatches, int pendingChunks) {
+        return (((long) pendingBatches) << 32) | (pendingChunks & 0xFFFFFFFFL);
+    }
 }

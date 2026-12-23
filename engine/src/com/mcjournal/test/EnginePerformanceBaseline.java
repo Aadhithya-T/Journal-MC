@@ -22,10 +22,13 @@ import java.util.stream.Collectors;
  *
  * Categories:
  *   1. Microbenchmarks: isolated snapshot capture, 3x3 neighborhood construction, mesh building,
- *      revision-mismatch retry/discard contention, serialization, RegionFile writes (syncOnWrite
- *      true vs false), and ChunkPersistence batch saving.
- *   2. Sustained exploration simulation (headless): linear player travel across multiple regions
- *      with chunk loading/unloading, block edits, meshing, and syncOnWrite=true persistence.
+ *      revision-mismatch retry/discard contention (execution vs end-to-end latency), serialization,
+ *      RegionFile writes (syncOnWrite true vs false), and ChunkPersistence batch saving (split
+ *      batch-level vs chunk-level queue metrics).
+ *   2. Sustained exploration simulation (headless, 3 repeated seeded runs): linear player travel
+ *      across multiple regions with chunk loading/unloading, block edits, meshing, and
+ *      syncOnWrite=true persistence. Reports per-run stats and min/avg/max across run-level values
+ *      (never averaging percentiles into a synthetic overall percentile).
  *      Does NOT exercise OpenGL rendering, GPU buffer uploads, shaders, or player physics.
  */
 public class EnginePerformanceBaseline {
@@ -38,6 +41,7 @@ public class EnginePerformanceBaseline {
     private static final int MEASURE_SERIALIZE = 100;
     private static final int MEASURE_REGION_SYNC = 60;
     private static final int MEASURE_REGION_NOSYNC = 120;
+    private static final int EXPLORATION_RUNS = 3;
     private static final int EXPLORATION_RENDER_DISTANCE = 4;
     private static final int EXPLORATION_STEPS = 48; // 48 chunk steps along +X crossing region boundaries
 
@@ -45,49 +49,83 @@ public class EnginePerformanceBaseline {
      * Thread-safe sample-collecting PipelineMetrics for exact percentile calculations.
      */
     private static final class SamplingMetrics implements PipelineMetrics {
-        private final List<Double> meshBuildSamplesMs = Collections.synchronizedList(new ArrayList<>());
+        private final List<Double> meshExecSamplesMs = Collections.synchronizedList(new ArrayList<>());
+        private final List<Double> meshE2eSamplesMs = Collections.synchronizedList(new ArrayList<>());
         private final List<Double> chunkSaveSamplesMs = Collections.synchronizedList(new ArrayList<>());
 
+        private final AtomicLong meshBuildAttempts = new AtomicLong(0);
         private final AtomicLong meshPublished = new AtomicLong(0);
         private final AtomicLong meshRetries = new AtomicLong(0);
         private final AtomicLong meshStaleDiscards = new AtomicLong(0);
         private final AtomicLong meshSyncHandoffs = new AtomicLong(0);
         private final AtomicLong meshInterleavedBytes = new AtomicLong(0);
 
-        private final AtomicLong saveTasksSubmitted = new AtomicLong(0);
-        private final AtomicInteger saveTasksPending = new AtomicInteger(0);
-        private final AtomicInteger saveTasksActive = new AtomicInteger(0);
-        private final AtomicInteger savePeakPending = new AtomicInteger(0);
-        private final AtomicLong chunksSaved = new AtomicLong(0);
+        private final AtomicLong e2ePublished = new AtomicLong(0);
+        private final AtomicLong e2eStaleDiscarded = new AtomicLong(0);
+        private final AtomicLong e2eCancelled = new AtomicLong(0);
+        private final AtomicLong e2eFailed = new AtomicLong(0);
+
+        private final AtomicLong batchesSubmitted = new AtomicLong(0);
+        private final AtomicLong rejectedBatches = new AtomicLong(0);
+        private final AtomicInteger pendingBatches = new AtomicInteger(0);
+        private final AtomicInteger activeBatches = new AtomicInteger(0);
+        private final AtomicInteger peakPendingBatches = new AtomicInteger(0);
+
+        private final AtomicLong chunksSubmitted = new AtomicLong(0);
+        private final AtomicInteger pendingChunks = new AtomicInteger(0);
+        private final AtomicInteger peakPendingChunks = new AtomicInteger(0);
+        private final AtomicLong chunksCompleted = new AtomicLong(0);
         private final AtomicLong chunksFailed = new AtomicLong(0);
         private final AtomicLong logicalSaveBytes = new AtomicLong(0);
 
         void reset() {
-            meshBuildSamplesMs.clear();
+            meshExecSamplesMs.clear();
+            meshE2eSamplesMs.clear();
             chunkSaveSamplesMs.clear();
+            meshBuildAttempts.set(0);
             meshPublished.set(0);
             meshRetries.set(0);
             meshStaleDiscards.set(0);
             meshSyncHandoffs.set(0);
             meshInterleavedBytes.set(0);
-            saveTasksSubmitted.set(0);
-            saveTasksPending.set(0);
-            saveTasksActive.set(0);
-            savePeakPending.set(0);
-            chunksSaved.set(0);
+            e2ePublished.set(0);
+            e2eStaleDiscarded.set(0);
+            e2eCancelled.set(0);
+            e2eFailed.set(0);
+            batchesSubmitted.set(0);
+            rejectedBatches.set(0);
+            pendingBatches.set(0);
+            activeBatches.set(0);
+            peakPendingBatches.set(0);
+            chunksSubmitted.set(0);
+            pendingChunks.set(0);
+            peakPendingChunks.set(0);
+            chunksCompleted.set(0);
             chunksFailed.set(0);
             logicalSaveBytes.set(0);
         }
 
         @Override
-        public void recordMeshGenTime(double ms) {
-            meshBuildSamplesMs.add(ms);
+        public void recordMeshBuildAttempt(double execMs) {
+            meshBuildAttempts.incrementAndGet();
+            meshExecSamplesMs.add(execMs);
         }
 
         @Override
-        public void recordMeshPublished(double ms, int interleavedBytes) {
+        public void recordMeshPublished(double execMs, int interleavedBytes) {
             meshPublished.incrementAndGet();
             meshInterleavedBytes.addAndGet(Math.max(0, interleavedBytes));
+        }
+
+        @Override
+        public void recordMeshEndToEnd(double e2eMs, MeshOutcome outcome) {
+            meshE2eSamplesMs.add(e2eMs);
+            switch (outcome) {
+                case PUBLISHED -> e2ePublished.incrementAndGet();
+                case STALE_DISCARDED -> e2eStaleDiscarded.incrementAndGet();
+                case CANCELLED -> e2eCancelled.incrementAndGet();
+                case FAILED -> e2eFailed.incrementAndGet();
+            }
         }
 
         @Override
@@ -106,37 +144,46 @@ public class EnginePerformanceBaseline {
         }
 
         @Override
-        public int recordSaveTaskEnqueuing() {
-            return saveTasksPending.incrementAndGet();
+        public long recordSaveBatchEnqueuing(int chunkCount) {
+            int pb = pendingBatches.incrementAndGet();
+            int pc = pendingChunks.addAndGet(Math.max(0, chunkCount));
+            return PipelineMetrics.packPending(pb, pc);
         }
 
         @Override
-        public void recordSaveTaskAccepted(int pendingAtEnqueue) {
-            saveTasksSubmitted.incrementAndGet();
-            savePeakPending.accumulateAndGet(Math.max(0, pendingAtEnqueue), Math::max);
+        public void recordSaveBatchAccepted(int chunkCount, long packedPendingAtEnqueue) {
+            batchesSubmitted.incrementAndGet();
+            chunksSubmitted.addAndGet(Math.max(0, chunkCount));
+            peakPendingBatches.accumulateAndGet(
+                    Math.max(0, PipelineMetrics.unpackPendingBatches(packedPendingAtEnqueue)), Math::max);
+            peakPendingChunks.accumulateAndGet(
+                    Math.max(0, PipelineMetrics.unpackPendingChunks(packedPendingAtEnqueue)), Math::max);
         }
 
         @Override
-        public void recordSaveTaskRejected() {
-            saveTasksPending.decrementAndGet();
+        public void recordSaveBatchRejected(int chunkCount) {
+            pendingBatches.decrementAndGet();
+            pendingChunks.addAndGet(-Math.max(0, chunkCount));
+            rejectedBatches.incrementAndGet();
         }
 
         @Override
-        public void recordSaveTaskStarted() {
-            saveTasksPending.decrementAndGet();
-            saveTasksActive.incrementAndGet();
+        public void recordSaveBatchStarted() {
+            pendingBatches.decrementAndGet();
+            activeBatches.incrementAndGet();
         }
 
         @Override
-        public void recordSaveTaskFinished() {
-            saveTasksActive.decrementAndGet();
+        public void recordSaveBatchFinished() {
+            activeBatches.decrementAndGet();
         }
 
         @Override
-        public void recordChunkSave(double ms, long logicalPayloadBytes, boolean succeeded) {
+        public void recordChunkSaveFinished(double ms, long logicalPayloadBytes, boolean succeeded) {
+            pendingChunks.decrementAndGet();
             chunkSaveSamplesMs.add(ms);
             if (succeeded) {
-                chunksSaved.incrementAndGet();
+                chunksCompleted.incrementAndGet();
                 logicalSaveBytes.addAndGet(Math.max(0L, logicalPayloadBytes));
             } else {
                 chunksFailed.incrementAndGet();
@@ -149,9 +196,10 @@ public class EnginePerformanceBaseline {
             if (raw == null || raw.isEmpty()) {
                 return new Stats(0, 0, 0, 0, 0, 0);
             }
-            double[] arr = new double[raw.size()];
+            double[] arr;
             double sum = 0;
             synchronized (raw) {
+                arr = new double[raw.size()];
                 for (int i = 0; i < raw.size(); i++) {
                     double v = raw.get(i);
                     arr[i] = v;
@@ -184,6 +232,45 @@ public class EnginePerformanceBaseline {
         }
     }
 
+    private record ExplorationRunResult(
+            int runIndex,
+            double wallSec,
+            int edits,
+            int unloadsDuringSim,
+            int unloadsFinalDrain,
+            int maxDuringSim,
+            int loadedAfterDrain,
+            int loadedAfterUnload,
+            Stats meshExec,
+            Stats meshE2e,
+            long meshAttempts,
+            long meshPublished,
+            long meshRetries,
+            long meshStaleDiscards,
+            long meshSyncHandoffs,
+            long e2ePublished,
+            long e2eStale,
+            long e2eCancelled,
+            long e2eFailed,
+            long interleavedBytes,
+            Stats saveLatency,
+            double saveThroughputChunksPerSec,
+            long batchesSubmitted,
+            long rejectedBatches,
+            int peakPendingBatches,
+            long chunksSubmitted,
+            int peakPendingChunks,
+            long chunksCompleted,
+            long chunksFailed,
+            long logicalSaveBytes,
+            long diskBytes,
+            int jmcFiles,
+            int journalFiles,
+            double heapBeforeMiB,
+            double heapPeakMiB,
+            double heapAfterMiB
+    ) {}
+
     public static void main(String[] args) throws Exception {
         System.out.println("===============================================================================");
         System.out.println("             JOURNAL-MC PR 6 — PERFORMANCE BASELINE REPORT                     ");
@@ -192,7 +279,6 @@ public class EnginePerformanceBaseline {
 
         File tempDir = Files.createTempDirectory("mcj_pr6_perf_").toFile();
         try {
-            // Prepare a deterministic 3x3 chunk fixture near spawn (chunks 70..72)
             ChunkManager fixtureMgr = new ChunkManager(2, SEED, null, WorldBounds.DEFAULT);
             int centerCx = 71;
             int centerCz = 71;
@@ -206,11 +292,25 @@ public class EnginePerformanceBaseline {
             runMeshingContentionMicro();
             runSerializationMicro(centerChunk);
             runRegionFileMicro(tempDir, centerChunk);
-            runPersistenceBatchMicro(tempDir, fixtureMgr);
+            runPersistenceBatchMicro(tempDir);
             fixtureMgr.shutdown();
 
-            System.out.println("\n--- CATEGORY 2: SUSTAINED EXPLORATION SIMULATION (HEADLESS) ---");
-            runSustainedExplorationSimulation(tempDir);
+            System.out.println("\n--- CATEGORY 2: SUSTAINED EXPLORATION SIMULATION (HEADLESS, " + EXPLORATION_RUNS + " RUNS) ---");
+            System.out.println("  Scope: HEADLESS simulation of linear travel (+X) across " + EXPLORATION_STEPS
+                    + " chunks (renderDistance=" + EXPLORATION_RENDER_DISTANCE + ", unloadDistance="
+                    + (EXPLORATION_RENDER_DISTANCE + ChunkManager.UNLOAD_PADDING) + ").");
+            System.out.println("  Exercises: TerrainGenerator, ChunkStreamer, chunk loading/unloading, block edits, ChunkMesher, syncOnWrite=true persistence.");
+            System.out.println("  Excludes:  OpenGL rendering, GPU buffer upload, shaders, player physics, input, audio.");
+            System.out.println("  Queue def: A chunk enters pendingChunks when its batch is accepted by saveExecutor and leaves when its individual save finishes.");
+
+            List<ExplorationRunResult> runs = new ArrayList<>();
+            for (int r = 1; r <= EXPLORATION_RUNS; r++) {
+                File runDir = new File(tempDir, "exploration_run_" + r);
+                ExplorationRunResult res = runSingleExploration(runDir, r);
+                runs.add(res);
+                printExplorationRun(res);
+            }
+            printExplorationSummary(runs);
 
             System.out.println("\n===============================================================================");
             System.out.println("                          BASELINE RUN COMPLETE                                ");
@@ -238,8 +338,8 @@ public class EnginePerformanceBaseline {
         System.out.printf("GC:            %s%n", gcNames);
         System.out.printf("JVM Flags:     %s%n", jvmFlags);
         System.out.printf("Seed:          %d%n", SEED);
-        System.out.printf("Warmup / Iter: micro warmup=%d, snapshot=%d, neighborhood=%d, mesh=%d, serialize=%d%n",
-                WARMUP_MICRO, MEASURE_SNAPSHOT, MEASURE_NEIGHBORHOOD, MEASURE_MESH, MEASURE_SERIALIZE);
+        System.out.printf("Warmup / Iter: micro warmup=%d, snapshot=%d, neighborhood=%d, mesh=%d, serialize=%d, explorationRuns=%d%n",
+                WARMUP_MICRO, MEASURE_SNAPSHOT, MEASURE_NEIGHBORHOOD, MEASURE_MESH, MEASURE_SERIALIZE, EXPLORATION_RUNS);
         System.out.printf("Disk Sync:     RegionFile syncOnWrite=true (production) and false (comparison), clearly labeled%n");
     }
 
@@ -337,7 +437,7 @@ public class EnginePerformanceBaseline {
     }
 
     private static void runMeshingContentionMicro() throws Exception {
-        System.out.println("\n[M4] Meshing Retry & Stale Discard Under Concurrent Edits (500 ms window)");
+        System.out.println("\n[M4] Meshing Retry & Stale Discard Under Concurrent Edits");
         ChunkManager mgr = new ChunkManager(1, SEED, null, WorldBounds.DEFAULT);
         SamplingMetrics sm = new SamplingMetrics();
         mgr.getMesher().setMetrics(sm);
@@ -365,9 +465,13 @@ public class EnginePerformanceBaseline {
         mutator.join(2000);
         mgr.shutdown();
 
-        System.out.printf("  syncCalls=%d | published=%d | retries=%d | staleDiscards=%d | syncToAsyncHandoffs=%d%n",
-                syncCalls, sm.meshPublished.get(), sm.meshRetries.get(),
-                sm.meshStaleDiscards.get(), sm.meshSyncHandoffs.get());
+        System.out.printf("  syncCalls=%d | attempts=%d | published=%d | retries=%d | staleDiscards=%d | syncToAsyncHandoffs=%d%n",
+                syncCalls, sm.meshBuildAttempts.get(), sm.meshPublished.get(),
+                sm.meshRetries.get(), sm.meshStaleDiscards.get(), sm.meshSyncHandoffs.get());
+        System.out.println("  exec time:    " + Stats.compute(sm.meshExecSamplesMs).formatMs());
+        System.out.printf("  end-to-end:   %s | outcomes(pub=%d, stale=%d, cancel=%d, fail=%d)%n",
+                Stats.compute(sm.meshE2eSamplesMs).formatMs(),
+                sm.e2ePublished.get(), sm.e2eStaleDiscarded.get(), sm.e2eCancelled.get(), sm.e2eFailed.get());
     }
 
     private static void runSerializationMicro(Chunk center) throws Exception {
@@ -394,7 +498,6 @@ public class EnginePerformanceBaseline {
         System.out.println("\n[M6] RegionFile Write Latency & Disk Overhead (PR 5 COW + JMCR V2 + Journal)");
         byte[] payload = ChunkSerializer.serialize(center);
 
-        // Production mode: syncOnWrite = true
         File syncFile = new File(tempDir, "r.perf_sync.jmc");
         File syncJournal = new File(tempDir, "r.perf_sync.jmc.journal");
         List<Double> syncSamples = new ArrayList<>(MEASURE_REGION_SYNC);
@@ -416,7 +519,6 @@ public class EnginePerformanceBaseline {
                 MEASURE_REGION_SYNC / syncWallSec, (syncLogicalTotal / 1024.0) / syncWallSec,
                 payload.length, syncFile.length(), syncJournal.length(), syncDiskTotal);
 
-        // Comparison mode: syncOnWrite = false
         File nosyncFile = new File(tempDir, "r.perf_nosync.jmc");
         File nosyncJournal = new File(tempDir, "r.perf_nosync.jmc.journal");
         List<Double> nosyncSamples = new ArrayList<>(MEASURE_REGION_NOSYNC);
@@ -439,8 +541,8 @@ public class EnginePerformanceBaseline {
                 nosyncFile.length(), nosyncJournal.length(), nosyncFile.length() + nosyncJournal.length());
     }
 
-    private static void runPersistenceBatchMicro(File tempDir, ChunkManager mgr) throws Exception {
-        System.out.println("\n[M7] ChunkPersistence Batch Async Save (syncOnWrite=true, 25 dirty chunks)");
+    private static void runPersistenceBatchMicro(File tempDir) throws Exception {
+        System.out.println("\n[M7] ChunkPersistence Batch Async Save (syncOnWrite=true, 25 dirty chunks in 5 batches of 5)");
         File worldDir = new File(tempDir, "batch_world");
         ChunkPersistence persistence = new ChunkPersistence(worldDir, WorldBounds.DEFAULT);
         SamplingMetrics sm = new SamplingMetrics();
@@ -455,7 +557,6 @@ public class EnginePerformanceBaseline {
             }
         }
 
-        // Submit 5 staggered batches of 5 chunks to observe pending queue depth
         long t0 = System.nanoTime();
         List<CompletableFuture<Void>> futures = new ArrayList<>();
         for (int b = 0; b < 5; b++) {
@@ -468,23 +569,19 @@ public class EnginePerformanceBaseline {
 
         long diskBytes = dirSizeBytes(new File(worldDir, "regions"));
         System.out.println("  per-chunk save (incl. serialize):     " + Stats.compute(sm.chunkSaveSamplesMs).formatMs());
-        System.out.printf("  tasks: submitted=%d | active=%d | pending=%d | peakPending=%d | saved=%d | failed=%d%n",
-                sm.saveTasksSubmitted.get(), sm.saveTasksActive.get(), sm.saveTasksPending.get(),
-                sm.savePeakPending.get(), sm.chunksSaved.get(), sm.chunksFailed.get());
+        System.out.printf("  batches: submitted=%d | rejected=%d | active=%d | pending=%d | peakPendingBatches=%d%n",
+                sm.batchesSubmitted.get(), sm.rejectedBatches.get(), sm.activeBatches.get(),
+                sm.pendingBatches.get(), sm.peakPendingBatches.get());
+        System.out.printf("  chunks:  submitted=%d | pending=%d | peakPendingChunks=%d | completed=%d | failed=%d%n",
+                sm.chunksSubmitted.get(), sm.pendingChunks.get(), sm.peakPendingChunks.get(),
+                sm.chunksCompleted.get(), sm.chunksFailed.get());
         System.out.printf("  wall=%.1f ms | throughput=%.1f chunks/s | logicalPayload=%,d B | diskTotal=%,d B (overhead %.2fx)%n",
-                wallMs, sm.chunksSaved.get() / (wallMs / 1000.0),
+                wallMs, sm.chunksCompleted.get() / (wallMs / 1000.0),
                 sm.logicalSaveBytes.get(), diskBytes,
                 sm.logicalSaveBytes.get() > 0 ? (double) diskBytes / sm.logicalSaveBytes.get() : 0.0);
     }
 
-    private static void runSustainedExplorationSimulation(File tempDir) throws Exception {
-        System.out.println("  Scope: HEADLESS simulation of linear travel (+X) across " + EXPLORATION_STEPS
-                + " chunks (renderDistance=" + EXPLORATION_RENDER_DISTANCE + ", unloadDistance="
-                + (EXPLORATION_RENDER_DISTANCE + ChunkManager.UNLOAD_PADDING) + ").");
-        System.out.println("  Exercises: TerrainGenerator, ChunkStreamer, chunk loading/unloading, block edits, ChunkMesher, syncOnWrite=true persistence.");
-        System.out.println("  Excludes:  OpenGL rendering, GPU buffer upload, shaders, player physics, input, audio.");
-
-        File worldDir = new File(tempDir, "exploration_world");
+    private static ExplorationRunResult runSingleExploration(File worldDir, int runIndex) throws Exception {
         ChunkManager mgr = new ChunkManager(EXPLORATION_RENDER_DISTANCE, SEED, worldDir, WorldBounds.DEFAULT);
         SamplingMetrics sm = new SamplingMetrics();
         mgr.getMesher().setMetrics(sm);
@@ -493,22 +590,20 @@ public class EnginePerformanceBaseline {
         int startCx = 40;
         int cz = 64;
 
-        // Warmup at spawn
         mgr.waitForInitialChunks(startCx, cz, EXPLORATION_RENDER_DISTANCE);
         sm.reset();
 
         long heapBefore = measuredUsedHeapAfterGc();
         long peakHeap = heapBefore;
-        int totalUnloads = 0;
+        int unloadsDuringSim = 0;
         int totalEdits = 0;
-        int maxLoadedChunks = mgr.getLoadedChunkCount();
+        int maxDuringSim = mgr.getLoadedChunkCount();
 
         long t0 = System.nanoTime();
         for (int step = 0; step < EXPLORATION_STEPS; step++) {
             int cx = startCx + step;
             mgr.updatePlayerPosition(cx, cz, 1.0f, 0.0f);
 
-            // Simulate light continuous world edits (1 edit per step at player chunk)
             int wx = cx * 16 + 8;
             int wz = cz * 16 + 8;
             if (mgr.isChunkLoaded(cx, cz)) {
@@ -517,29 +612,31 @@ public class EnginePerformanceBaseline {
             }
 
             mgr.processDirtyChunks();
-            totalUnloads += mgr.processGpuUnloads(null);
+            unloadsDuringSim += mgr.processGpuUnloads(null);
             mgr.processGpuUploads(null);
 
-            // Periodic save every 8 chunk steps (plus unload saves triggered automatically)
             if (step > 0 && step % 8 == 0) {
                 mgr.saveAllModifiedChunksAsync();
             }
 
-            // Allow background workers a realistic brief slice (~40ms per chunk step at sprint speed)
             Thread.sleep(40);
-            maxLoadedChunks = Math.max(maxLoadedChunks, mgr.getLoadedChunkCount());
+            maxDuringSim = Math.max(maxDuringSim, mgr.getLoadedChunkCount());
             if (step % 12 == 0) {
                 peakHeap = Math.max(peakHeap, usedHeapRaw());
             }
         }
 
-        // Flush remaining dirty chunks & drain unload queue cleanly
+        // Phase 1 drain: wait for workers to finish & flush pending saves
         mgr.saveAllModifiedChunksAsync().get(60, TimeUnit.SECONDS);
-        mgr.processGpuUnloads(null);
+        mgr.getPersistence().flushPendingSaves();
+        int loadedAfterDrain = mgr.getLoadedChunkCount();
+
+        // Phase 2 unload completion: drain any remaining unload queue & flush triggered unload saves
+        int unloadsFinalDrain = mgr.processGpuUnloads(null);
         mgr.getPersistence().flushPendingSaves();
         double wallSec = (System.nanoTime() - t0) / 1_000_000_000.0;
 
-        int endLoaded = mgr.getLoadedChunkCount();
+        int loadedAfterUnload = mgr.getLoadedChunkCount();
         long heapAfter = measuredUsedHeapAfterGc();
         long regionBytes = dirSizeBytes(new File(worldDir, "regions"));
         File[] regionFiles = new File(worldDir, "regions").listFiles();
@@ -554,21 +651,84 @@ public class EnginePerformanceBaseline {
 
         mgr.shutdown();
 
-        System.out.printf("  Duration:      %.2f s | edits=%d | unloads=%d | loaded(end=%d, max=%d)%n",
-                wallSec, totalEdits, totalUnloads, endLoaded, maxLoadedChunks);
-        System.out.println("  Meshing:       " + Stats.compute(sm.meshBuildSamplesMs).formatMs());
-        System.out.printf("    published=%d | retries=%d | staleDiscards=%d | syncHandoffs=%d | interleavedBytes=%,d B%n",
-                sm.meshPublished.get(), sm.meshRetries.get(), sm.meshStaleDiscards.get(),
-                sm.meshSyncHandoffs.get(), sm.meshInterleavedBytes.get());
-        System.out.println("  Persistence:   " + Stats.compute(sm.chunkSaveSamplesMs).formatMs());
-        System.out.printf("    tasks: submitted=%d | pending=%d | active=%d | peakPending=%d | saved=%d | failed=%d%n",
-                sm.saveTasksSubmitted.get(), sm.saveTasksPending.get(), sm.saveTasksActive.get(),
-                sm.savePeakPending.get(), sm.chunksSaved.get(), sm.chunksFailed.get());
-        System.out.printf("    logicalPayload=%,d B | diskTotal=%,d B (%d .jmc, %d .jmc.journal)%n",
-                sm.logicalSaveBytes.get(), regionBytes, jmcCount, journalCount);
-        System.out.printf("  [MEASURED] Heap (GC-dependent): before=%.1f MiB | sampledPeak=%.1f MiB | after=%.1f MiB (delta=%+.1f MiB)%n",
-                heapBefore / (1024.0 * 1024.0), peakHeap / (1024.0 * 1024.0),
-                heapAfter / (1024.0 * 1024.0), (heapAfter - heapBefore) / (1024.0 * 1024.0));
+        Stats saveStats = Stats.compute(sm.chunkSaveSamplesMs);
+        double saveThroughput = wallSec > 0 ? sm.chunksCompleted.get() / wallSec : 0.0;
+
+        return new ExplorationRunResult(
+                runIndex, wallSec, totalEdits, unloadsDuringSim, unloadsFinalDrain,
+                maxDuringSim, loadedAfterDrain, loadedAfterUnload,
+                Stats.compute(sm.meshExecSamplesMs),
+                Stats.compute(sm.meshE2eSamplesMs),
+                sm.meshBuildAttempts.get(), sm.meshPublished.get(),
+                sm.meshRetries.get(), sm.meshStaleDiscards.get(), sm.meshSyncHandoffs.get(),
+                sm.e2ePublished.get(), sm.e2eStaleDiscarded.get(), sm.e2eCancelled.get(), sm.e2eFailed.get(),
+                sm.meshInterleavedBytes.get(),
+                saveStats, saveThroughput,
+                sm.batchesSubmitted.get(), sm.rejectedBatches.get(), sm.peakPendingBatches.get(),
+                sm.chunksSubmitted.get(), sm.peakPendingChunks.get(),
+                sm.chunksCompleted.get(), sm.chunksFailed.get(),
+                sm.logicalSaveBytes.get(), regionBytes, jmcCount, journalCount,
+                heapBefore / (1024.0 * 1024.0),
+                peakHeap / (1024.0 * 1024.0),
+                heapAfter / (1024.0 * 1024.0)
+        );
+    }
+
+    private static void printExplorationRun(ExplorationRunResult r) {
+        System.out.printf("%n  [Run %d] wall=%.2f s | edits=%d | unloads(sim=%d, final=%d)%n",
+                r.runIndex, r.wallSec, r.edits, r.unloadsDuringSim, r.unloadsFinalDrain);
+        System.out.printf("    loaded:          maxDuringSim=%d | loadedAfterDrain=%d | loadedAfterUnload=%d%n",
+                r.maxDuringSim, r.loadedAfterDrain, r.loadedAfterUnload);
+        System.out.println("    mesh exec:       " + r.meshExec.formatMs());
+        System.out.println("    mesh end-to-end: " + r.meshE2e.formatMs());
+        System.out.printf("      attempts=%d | published=%d | retries=%d | staleDiscards=%d | syncHandoffs=%d | interleavedBytes=%,d B%n",
+                r.meshAttempts, r.meshPublished, r.meshRetries, r.meshStaleDiscards, r.meshSyncHandoffs, r.interleavedBytes);
+        System.out.printf("      e2e outcomes:  published=%d | stale=%d | cancelled=%d | failed=%d%n",
+                r.e2ePublished, r.e2eStale, r.e2eCancelled, r.e2eFailed);
+        System.out.println("    save latency:    " + r.saveLatency.formatMs());
+        System.out.printf("      batches: submitted=%d | rejected=%d | peakPendingBatches=%d%n",
+                r.batchesSubmitted, r.rejectedBatches, r.peakPendingBatches);
+        System.out.printf("      chunks:  submitted=%d | peakPendingChunks=%d | completed=%d | failed=%d | throughput=%.2f chunks/s%n",
+                r.chunksSubmitted, r.peakPendingChunks, r.chunksCompleted, r.chunksFailed, r.saveThroughputChunksPerSec);
+        System.out.printf("      bytes:   logicalPayload=%,d B | diskTotal=%,d B (%d .jmc, %d .jmc.journal)%n",
+                r.logicalSaveBytes, r.diskBytes, r.jmcFiles, r.journalFiles);
+        System.out.printf("    [MEASURED] Heap (GC-dependent): before=%.1f MiB | sampledPeak=%.1f MiB | after=%.1f MiB (delta=%+.1f MiB)%n",
+                r.heapBeforeMiB, r.heapPeakMiB, r.heapAfterMiB, r.heapAfterMiB - r.heapBeforeMiB);
+    }
+
+    private static void printExplorationSummary(List<ExplorationRunResult> runs) {
+        System.out.println("\n  [3-Run Variability Summary — min / avg / max of run-level values]");
+        System.out.println("  (Run-level p50/p95 are summarized as min/avg/max across runs, NOT pooled into a synthetic overall percentile.)");
+        printMinAvgMax("wall (s)", runs.stream().mapToDouble(ExplorationRunResult::wallSec).toArray());
+        printMinAvgMax("mesh exec avg (ms)", runs.stream().mapToDouble(r -> r.meshExec.avg).toArray());
+        printMinAvgMax("mesh exec p50 (ms)", runs.stream().mapToDouble(r -> r.meshExec.p50).toArray());
+        printMinAvgMax("mesh exec p95 (ms)", runs.stream().mapToDouble(r -> r.meshExec.p95).toArray());
+        printMinAvgMax("mesh e2e avg (ms)", runs.stream().mapToDouble(r -> r.meshE2e.avg).toArray());
+        printMinAvgMax("mesh e2e p50 (ms)", runs.stream().mapToDouble(r -> r.meshE2e.p50).toArray());
+        printMinAvgMax("mesh e2e p95 (ms)", runs.stream().mapToDouble(r -> r.meshE2e.p95).toArray());
+        printMinAvgMax("mesh attempts", runs.stream().mapToDouble(r -> r.meshAttempts).toArray());
+        printMinAvgMax("mesh retries", runs.stream().mapToDouble(r -> r.meshRetries).toArray());
+        printMinAvgMax("mesh stale discards", runs.stream().mapToDouble(r -> r.meshStaleDiscards).toArray());
+        printMinAvgMax("save latency avg (ms)", runs.stream().mapToDouble(r -> r.saveLatency.avg).toArray());
+        printMinAvgMax("save latency p95 (ms)", runs.stream().mapToDouble(r -> r.saveLatency.p95).toArray());
+        printMinAvgMax("save throughput (chunks/s)", runs.stream().mapToDouble(ExplorationRunResult::saveThroughputChunksPerSec).toArray());
+        printMinAvgMax("peakPendingBatches", runs.stream().mapToDouble(r -> r.peakPendingBatches).toArray());
+        printMinAvgMax("peakPendingChunks", runs.stream().mapToDouble(r -> r.peakPendingChunks).toArray());
+        printMinAvgMax("heap sampledPeak (MiB)", runs.stream().mapToDouble(ExplorationRunResult::heapPeakMiB).toArray());
+        printMinAvgMax("heap delta (MiB)", runs.stream().mapToDouble(r -> r.heapAfterMiB - r.heapBeforeMiB).toArray());
+    }
+
+    private static void printMinAvgMax(String label, double[] values) {
+        double min = Double.POSITIVE_INFINITY;
+        double max = Double.NEGATIVE_INFINITY;
+        double sum = 0.0;
+        for (double v : values) {
+            min = Math.min(min, v);
+            max = Math.max(max, v);
+            sum += v;
+        }
+        double avg = values.length > 0 ? sum / values.length : 0.0;
+        System.out.printf("    %-28s min=%.2f | avg=%.2f | max=%.2f%n", label, min, avg, max);
     }
 
     private static long arrayBytes(float[] arr) {

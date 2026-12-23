@@ -60,11 +60,11 @@ public class ChunkPersistence {
 
         Chunk.VoxelSnapshot snapshot = chunk.createSnapshot();
         PipelineMetrics m = this.metrics;
-        int pendingAtEnqueue = m.recordSaveTaskEnqueuing();
+        long packedPending = m.recordSaveBatchEnqueuing(1);
         CompletableFuture<Void> future;
         try {
             future = CompletableFuture.runAsync(() -> {
-                m.recordSaveTaskStarted();
+                m.recordSaveBatchStarted();
                 long t0 = System.nanoTime();
                 long logicalBytes = -1L;
                 boolean saved = false;
@@ -73,14 +73,14 @@ public class ChunkPersistence {
                     saved = logicalBytes >= 0L;
                 } finally {
                     double ms = (System.nanoTime() - t0) / 1_000_000.0;
-                    m.recordChunkSave(ms, Math.max(0L, logicalBytes), saved);
-                    m.recordSaveTaskFinished();
                     chunk.completeSave(snapshot.version(), saved);
+                    m.recordChunkSaveFinished(ms, Math.max(0L, logicalBytes), saved);
+                    m.recordSaveBatchFinished();
                 }
             }, saveExecutor);
-            m.recordSaveTaskAccepted(pendingAtEnqueue);
+            m.recordSaveBatchAccepted(1, packedPending);
         } catch (RejectedExecutionException e) {
-            m.recordSaveTaskRejected();
+            m.recordSaveBatchRejected(1);
             throw e;
         }
         try {
@@ -108,10 +108,10 @@ public class ChunkPersistence {
             return CompletableFuture.completedFuture(null);
         }
         PipelineMetrics m = this.metrics;
-        int pendingAtEnqueue = m.recordSaveTaskEnqueuing();
+        long packedPending = m.recordSaveBatchEnqueuing(1);
         try {
             CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
-                m.recordSaveTaskStarted();
+                m.recordSaveBatchStarted();
                 long t0 = System.nanoTime();
                 long logicalBytes = -1L;
                 boolean saved = false;
@@ -120,15 +120,15 @@ public class ChunkPersistence {
                     saved = logicalBytes >= 0L;
                 } finally {
                     double ms = (System.nanoTime() - t0) / 1_000_000.0;
-                    m.recordChunkSave(ms, Math.max(0L, logicalBytes), saved);
-                    m.recordSaveTaskFinished();
                     chunk.completeSave(snapshot.version(), saved);
+                    m.recordChunkSaveFinished(ms, Math.max(0L, logicalBytes), saved);
+                    m.recordSaveBatchFinished();
                 }
             }, saveExecutor);
-            m.recordSaveTaskAccepted(pendingAtEnqueue);
+            m.recordSaveBatchAccepted(1, packedPending);
             return future;
         } catch (RejectedExecutionException e) {
-            m.recordSaveTaskRejected();
+            m.recordSaveBatchRejected(1);
             throw e;
         }
     }
@@ -193,10 +193,11 @@ public class ChunkPersistence {
 
         // 2. Offload serialization and disk write to background I/O thread
         PipelineMetrics m = this.metrics;
-        int pendingAtEnqueue = m.recordSaveTaskEnqueuing();
+        int batchSize = snapshots.size();
+        long packedPending = m.recordSaveBatchEnqueuing(batchSize);
         try {
             CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
-                m.recordSaveTaskStarted();
+                m.recordSaveBatchStarted();
                 try {
                     for (PendingSnapshot entry : snapshots) {
                         long t0 = System.nanoTime();
@@ -207,18 +208,18 @@ public class ChunkPersistence {
                             saved = logicalBytes >= 0L;
                         } finally {
                             double ms = (System.nanoTime() - t0) / 1_000_000.0;
-                            m.recordChunkSave(ms, Math.max(0L, logicalBytes), saved);
                             entry.original().completeSave(entry.snapshot().version(), saved);
+                            m.recordChunkSaveFinished(ms, Math.max(0L, logicalBytes), saved);
                         }
                     }
                 } finally {
-                    m.recordSaveTaskFinished();
+                    m.recordSaveBatchFinished();
                 }
             }, saveExecutor);
-            m.recordSaveTaskAccepted(pendingAtEnqueue);
+            m.recordSaveBatchAccepted(batchSize, packedPending);
             return future;
         } catch (RejectedExecutionException e) {
-            m.recordSaveTaskRejected();
+            m.recordSaveBatchRejected(batchSize);
             throw e;
         }
     }
