@@ -14,6 +14,7 @@ public class ChunkPersistence {
     private final WorldBounds bounds;
     private final RegionManager regionManager;
     private final ExecutorService saveExecutor;
+    private volatile PipelineMetrics metrics = PipelineMetrics.NOOP;
 
     public ChunkPersistence(File worldDir) {
         this(worldDir, WorldBounds.UNBOUNDED);
@@ -27,6 +28,14 @@ public class ChunkPersistence {
             t.setDaemon(true);
             return t;
         });
+    }
+
+    public void setMetrics(PipelineMetrics metrics) {
+        this.metrics = (metrics != null) ? metrics : PipelineMetrics.NOOP;
+    }
+
+    public PipelineMetrics getMetrics() {
+        return metrics;
     }
 
     public WorldBounds getWorldBounds() {
@@ -50,14 +59,30 @@ public class ChunkPersistence {
         if (regionManager == null) return;
 
         Chunk.VoxelSnapshot snapshot = chunk.createSnapshot();
-        CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
-            boolean saved = false;
-            try {
-                saved = regionManager.trySaveSnapshot(snapshot);
-            } finally {
-                chunk.completeSave(snapshot.version(), saved);
-            }
-        }, saveExecutor);
+        PipelineMetrics m = this.metrics;
+        int pendingAtEnqueue = m.recordSaveTaskEnqueuing();
+        CompletableFuture<Void> future;
+        try {
+            future = CompletableFuture.runAsync(() -> {
+                m.recordSaveTaskStarted();
+                long t0 = System.nanoTime();
+                long logicalBytes = -1L;
+                boolean saved = false;
+                try {
+                    logicalBytes = regionManager.saveSnapshotWithPayloadBytes(snapshot);
+                    saved = logicalBytes >= 0L;
+                } finally {
+                    double ms = (System.nanoTime() - t0) / 1_000_000.0;
+                    m.recordChunkSave(ms, Math.max(0L, logicalBytes), saved);
+                    m.recordSaveTaskFinished();
+                    chunk.completeSave(snapshot.version(), saved);
+                }
+            }, saveExecutor);
+            m.recordSaveTaskAccepted(pendingAtEnqueue);
+        } catch (RejectedExecutionException e) {
+            m.recordSaveTaskRejected();
+            throw e;
+        }
         try {
             future.get(10, TimeUnit.SECONDS);
         } catch (Exception e) {
@@ -82,14 +107,30 @@ public class ChunkPersistence {
         if (!chunk.beginSave(snapshot.version())) {
             return CompletableFuture.completedFuture(null);
         }
-        return CompletableFuture.runAsync(() -> {
-            boolean saved = false;
-            try {
-                saved = regionManager.trySaveSnapshot(snapshot);
-            } finally {
-                chunk.completeSave(snapshot.version(), saved);
-            }
-        }, saveExecutor);
+        PipelineMetrics m = this.metrics;
+        int pendingAtEnqueue = m.recordSaveTaskEnqueuing();
+        try {
+            CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
+                m.recordSaveTaskStarted();
+                long t0 = System.nanoTime();
+                long logicalBytes = -1L;
+                boolean saved = false;
+                try {
+                    logicalBytes = regionManager.saveSnapshotWithPayloadBytes(snapshot);
+                    saved = logicalBytes >= 0L;
+                } finally {
+                    double ms = (System.nanoTime() - t0) / 1_000_000.0;
+                    m.recordChunkSave(ms, Math.max(0L, logicalBytes), saved);
+                    m.recordSaveTaskFinished();
+                    chunk.completeSave(snapshot.version(), saved);
+                }
+            }, saveExecutor);
+            m.recordSaveTaskAccepted(pendingAtEnqueue);
+            return future;
+        } catch (RejectedExecutionException e) {
+            m.recordSaveTaskRejected();
+            throw e;
+        }
     }
 
     /**
@@ -151,16 +192,35 @@ public class ChunkPersistence {
         }
 
         // 2. Offload serialization and disk write to background I/O thread
-        return CompletableFuture.runAsync(() -> {
-            for (PendingSnapshot entry : snapshots) {
-                boolean saved = false;
+        PipelineMetrics m = this.metrics;
+        int pendingAtEnqueue = m.recordSaveTaskEnqueuing();
+        try {
+            CompletableFuture<Void> future = CompletableFuture.runAsync(() -> {
+                m.recordSaveTaskStarted();
                 try {
-                    saved = regionManager.trySaveSnapshot(entry.snapshot());
+                    for (PendingSnapshot entry : snapshots) {
+                        long t0 = System.nanoTime();
+                        long logicalBytes = -1L;
+                        boolean saved = false;
+                        try {
+                            logicalBytes = regionManager.saveSnapshotWithPayloadBytes(entry.snapshot());
+                            saved = logicalBytes >= 0L;
+                        } finally {
+                            double ms = (System.nanoTime() - t0) / 1_000_000.0;
+                            m.recordChunkSave(ms, Math.max(0L, logicalBytes), saved);
+                            entry.original().completeSave(entry.snapshot().version(), saved);
+                        }
+                    }
                 } finally {
-                    entry.original().completeSave(entry.snapshot().version(), saved);
+                    m.recordSaveTaskFinished();
                 }
-            }
-        }, saveExecutor);
+            }, saveExecutor);
+            m.recordSaveTaskAccepted(pendingAtEnqueue);
+            return future;
+        } catch (RejectedExecutionException e) {
+            m.recordSaveTaskRejected();
+            throw e;
+        }
     }
 
     public RegionManager getRegionManager() {

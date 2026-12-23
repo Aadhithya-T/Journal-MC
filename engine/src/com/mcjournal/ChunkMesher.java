@@ -14,6 +14,7 @@ public class ChunkMesher {
     private final ConcurrentMap<ChunkPos, ChunkMeshBuilder.MeshData> meshes;
     private final ConcurrentMap<ChunkPos, ChunkStatus> chunkStatuses;
     private final ChunkUploadQueue uploadQueue;
+    private volatile PipelineMetrics metrics = PipelineMetrics.NOOP;
 
     public ChunkMesher(ConcurrentMap<ChunkPos, Chunk> chunks,
                        ConcurrentMap<ChunkPos, ChunkMeshBuilder.MeshData> meshes,
@@ -23,6 +24,14 @@ public class ChunkMesher {
         this.meshes = meshes;
         this.chunkStatuses = chunkStatuses;
         this.uploadQueue = uploadQueue;
+    }
+
+    public void setMetrics(PipelineMetrics metrics) {
+        this.metrics = (metrics != null) ? metrics : PipelineMetrics.NOOP;
+    }
+
+    public PipelineMetrics getMetrics() {
+        return metrics;
     }
 
     public void meshChunk(ChunkPos pos, ChunkManager world) {
@@ -152,6 +161,7 @@ public class ChunkMesher {
     private boolean buildAndPublishMesh(ChunkPos pos, Chunk chunk, ChunkManager world,
                                         ExecutorService workers, int maxAttempts) {
         int attempts = 0;
+        PipelineMetrics m = this.metrics;
         while (true) {
             if (Thread.currentThread().isInterrupted() || (workers != null && workers.isShutdown())) {
                 restoreStatusOnAbort(pos, chunk);
@@ -167,21 +177,27 @@ public class ChunkMesher {
 
             long t0 = System.nanoTime();
             ChunkMeshBuilder.MeshData mesh = ChunkMeshBuilder.buildMesh(chunk, world);
-            com.mcjournal.client.EngineMetrics.getInstance().recordMeshGenTime((System.nanoTime() - t0) / 1_000_000.0);
+            double elapsedMs = (System.nanoTime() - t0) / 1_000_000.0;
+            m.recordMeshGenTime(elapsedMs);
 
             if (Thread.currentThread().isInterrupted() || (workers != null && workers.isShutdown())) {
+                m.recordMeshStaleDiscard();
                 restoreStatusOnAbort(pos, chunk);
                 return false;
             }
 
             final boolean[] retry = {false};
             final boolean[] handoff = {false};
+            final boolean[] published = {false};
+            final boolean[] discarded = {false};
             final int currentAttempt = attempts;
             chunkStatuses.compute(pos, (p, status) -> {
                 if (chunks.get(p) != chunk || status != ChunkStatus.MESHING) {
+                    discarded[0] = true;
                     return status;
                 }
                 if (chunk.getMeshRevision() != capturedRev || chunk.isRemeshRequested()) {
+                    discarded[0] = true;
                     if (maxAttempts > 0 && currentAttempt >= maxAttempts) {
                         handoff[0] = true;
                         return ChunkStatus.MESHING;
@@ -191,13 +207,23 @@ public class ChunkMesher {
                 }
                 meshes.put(p, mesh);
                 uploadQueue.queueUpload(p, mesh.getTotalBytes());
+                published[0] = true;
                 return ChunkStatus.MESHED;
             });
 
+            if (published[0]) {
+                m.recordMeshPublished(elapsedMs, mesh.getTotalBytes());
+            } else if (discarded[0]) {
+                m.recordMeshStaleDiscard();
+            }
+
             if (handoff[0]) {
+                m.recordMeshSyncToAsyncHandoff();
                 return true;
             }
-            if (!retry[0]) {
+            if (retry[0]) {
+                m.recordMeshRetry();
+            } else {
                 return false;
             }
         }

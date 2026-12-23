@@ -1,14 +1,19 @@
 package com.mcjournal.client;
 
+import com.mcjournal.PipelineMetrics;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Performance telemetry and engine metrics tracker (P12).
+ * Performance telemetry and engine metrics tracker (P12, PR 6).
  * Tracks real-time FPS, authoritative TPS, asynchronous generation/meshing/upload timings,
- * visible and loaded chunk counts, draw calls, and rendered vertices.
+ * aggregate meshing/persistence counters, visible and loaded chunk counts, draw calls,
+ * and rendered vertices.
+ *
+ * <p>Individual operation latency samples for percentiles (p50/p95/max) are intentionally
+ * collected by standalone benchmark harnesses rather than stored globally here.</p>
  */
-public class EngineMetrics {
+public class EngineMetrics implements PipelineMetrics {
     private static final EngineMetrics INSTANCE = new EngineMetrics();
 
     public static EngineMetrics getInstance() {
@@ -43,6 +48,24 @@ public class EngineMetrics {
     private volatile int lastGpuUploads = 0;
     private volatile int lastFluidUpdates = 0;
 
+    // Aggregate meshing counters (PR 6)
+    private final AtomicLong meshBuildsCompleted = new AtomicLong(0);
+    private final AtomicLong meshRebuildRetries = new AtomicLong(0);
+    private final AtomicLong meshStaleDiscards = new AtomicLong(0);
+    private final AtomicLong meshSyncToAsyncHandoffs = new AtomicLong(0);
+    private final AtomicLong meshInterleavedBytesPublished = new AtomicLong(0);
+
+    // Aggregate persistence counters (PR 6)
+    // Semantics: submitted = accepted by executor, active = executing, pending = queued not yet started, peak = max pending
+    private final AtomicLong persistenceTasksSubmitted = new AtomicLong(0);
+    private final AtomicInteger persistenceTasksPending = new AtomicInteger(0);
+    private final AtomicInteger persistenceTasksActive = new AtomicInteger(0);
+    private final AtomicInteger persistencePeakPending = new AtomicInteger(0);
+    private final AtomicLong persistenceChunksSaved = new AtomicLong(0);
+    private final AtomicLong persistenceChunksFailed = new AtomicLong(0);
+    private final AtomicLong persistenceLogicalBytesWritten = new AtomicLong(0);
+    private volatile double persistenceTotalSaveTimeMs = 0.0;
+
     // Debug overlay toggle (F3 key)
     private boolean debugOverlayVisible = false;
 
@@ -67,8 +90,84 @@ public class EngineMetrics {
         this.chunkGenTimeMs = (this.chunkGenTimeMs == 0.0) ? ms : (this.chunkGenTimeMs * 0.90 + ms * 0.10);
     }
 
+    @Override
     public void recordMeshGenTime(double ms) {
         this.meshGenTimeMs = (this.meshGenTimeMs == 0.0) ? ms : (this.meshGenTimeMs * 0.90 + ms * 0.10);
+    }
+
+    @Override
+    public void recordMeshPublished(double ms, int interleavedBytes) {
+        meshBuildsCompleted.incrementAndGet();
+        meshInterleavedBytesPublished.addAndGet(Math.max(0, interleavedBytes));
+    }
+
+    @Override
+    public void recordMeshRetry() {
+        meshRebuildRetries.incrementAndGet();
+    }
+
+    @Override
+    public void recordMeshStaleDiscard() {
+        meshStaleDiscards.incrementAndGet();
+    }
+
+    @Override
+    public void recordMeshSyncToAsyncHandoff() {
+        meshSyncToAsyncHandoffs.incrementAndGet();
+    }
+
+    @Override
+    public int recordSaveTaskEnqueuing() {
+        return persistenceTasksPending.incrementAndGet();
+    }
+
+    @Override
+    public void recordSaveTaskAccepted(int pendingAtEnqueue) {
+        persistenceTasksSubmitted.incrementAndGet();
+        persistencePeakPending.accumulateAndGet(Math.max(0, pendingAtEnqueue), Math::max);
+    }
+
+    @Override
+    public void recordSaveTaskRejected() {
+        persistenceTasksPending.decrementAndGet();
+    }
+
+    @Override
+    public void recordSaveTaskStarted() {
+        persistenceTasksPending.decrementAndGet();
+        persistenceTasksActive.incrementAndGet();
+    }
+
+    @Override
+    public void recordSaveTaskFinished() {
+        persistenceTasksActive.decrementAndGet();
+    }
+
+    @Override
+    public synchronized void recordChunkSave(double ms, long logicalPayloadBytes, boolean succeeded) {
+        persistenceTotalSaveTimeMs += ms;
+        if (succeeded) {
+            persistenceChunksSaved.incrementAndGet();
+            persistenceLogicalBytesWritten.addAndGet(Math.max(0L, logicalPayloadBytes));
+        } else {
+            persistenceChunksFailed.incrementAndGet();
+        }
+    }
+
+    public synchronized void resetBaselineCounters() {
+        meshBuildsCompleted.set(0);
+        meshRebuildRetries.set(0);
+        meshStaleDiscards.set(0);
+        meshSyncToAsyncHandoffs.set(0);
+        meshInterleavedBytesPublished.set(0);
+        persistenceTasksSubmitted.set(0);
+        persistenceTasksPending.set(0);
+        persistenceTasksActive.set(0);
+        persistencePeakPending.set(0);
+        persistenceChunksSaved.set(0);
+        persistenceChunksFailed.set(0);
+        persistenceLogicalBytesWritten.set(0);
+        persistenceTotalSaveTimeMs = 0.0;
     }
 
     public void recordGpuUploadTime(double ms) {
@@ -157,6 +256,58 @@ public class EngineMetrics {
 
     public double getGpuUploadTimeMs() {
         return gpuUploadTimeMs;
+    }
+
+    public long getMeshBuildsCompleted() {
+        return meshBuildsCompleted.get();
+    }
+
+    public long getMeshRebuildRetries() {
+        return meshRebuildRetries.get();
+    }
+
+    public long getMeshStaleDiscards() {
+        return meshStaleDiscards.get();
+    }
+
+    public long getMeshSyncToAsyncHandoffs() {
+        return meshSyncToAsyncHandoffs.get();
+    }
+
+    public long getMeshInterleavedBytesPublished() {
+        return meshInterleavedBytesPublished.get();
+    }
+
+    public long getPersistenceTasksSubmitted() {
+        return persistenceTasksSubmitted.get();
+    }
+
+    public int getPersistenceTasksPending() {
+        return persistenceTasksPending.get();
+    }
+
+    public int getPersistenceTasksActive() {
+        return persistenceTasksActive.get();
+    }
+
+    public int getPersistencePeakPending() {
+        return persistencePeakPending.get();
+    }
+
+    public long getPersistenceChunksSaved() {
+        return persistenceChunksSaved.get();
+    }
+
+    public long getPersistenceChunksFailed() {
+        return persistenceChunksFailed.get();
+    }
+
+    public long getPersistenceLogicalBytesWritten() {
+        return persistenceLogicalBytesWritten.get();
+    }
+
+    public double getPersistenceTotalSaveTimeMs() {
+        return persistenceTotalSaveTimeMs;
     }
 
     /**
