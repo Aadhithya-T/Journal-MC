@@ -14,6 +14,7 @@ public class ChunkMesher {
     private final ConcurrentMap<ChunkPos, ChunkMeshBuilder.MeshData> meshes;
     private final ConcurrentMap<ChunkPos, ChunkStatus> chunkStatuses;
     private final ChunkUploadQueue uploadQueue;
+    private volatile PipelineMetrics metrics = PipelineMetrics.NOOP;
 
     public ChunkMesher(ConcurrentMap<ChunkPos, Chunk> chunks,
                        ConcurrentMap<ChunkPos, ChunkMeshBuilder.MeshData> meshes,
@@ -25,10 +26,19 @@ public class ChunkMesher {
         this.uploadQueue = uploadQueue;
     }
 
+    public void setMetrics(PipelineMetrics metrics) {
+        this.metrics = (metrics != null) ? metrics : PipelineMetrics.NOOP;
+    }
+
+    public PipelineMetrics getMetrics() {
+        return metrics;
+    }
+
     public void meshChunk(ChunkPos pos, ChunkManager world) {
         if (pos == null || (world != null && !world.getWorldBounds().isValidChunk(pos))) {
             return;
         }
+        long scheduledNanos = System.nanoTime();
         final Chunk[] targetChunk = {null};
         chunkStatuses.compute(pos, (p, status) -> {
             Chunk chunk = chunks.get(p);
@@ -42,7 +52,7 @@ public class ChunkMesher {
         });
 
         if (targetChunk[0] != null) {
-            buildAndPublishMesh(pos, targetChunk[0], world, null, 0);
+            buildAndPublishMesh(pos, targetChunk[0], world, null, 0, scheduledNanos);
         }
     }
 
@@ -57,6 +67,7 @@ public class ChunkMesher {
         if (pos == null || (world != null && !world.getWorldBounds().isValidChunk(pos))) {
             return;
         }
+        long scheduledNanos = System.nanoTime();
         final Chunk[] targetChunk = {null};
         final boolean[] delegatedToActiveWorker = {false};
 
@@ -80,17 +91,20 @@ public class ChunkMesher {
             return;
         }
 
-        boolean needsAsyncFallback = buildAndPublishMesh(pos, targetChunk[0], world, null, MAX_SYNC_RETRIES);
+        boolean needsAsyncFallback = buildAndPublishMesh(pos, targetChunk[0], world, null, MAX_SYNC_RETRIES, scheduledNanos);
         if (needsAsyncFallback) {
+            PipelineMetrics m = this.metrics;
             ExecutorService workers = (world != null) ? world.getWorkerExecutorForTest() : null;
             if (workers != null && !workers.isShutdown()) {
                 try {
-                    workers.submit(() -> buildAndPublishMesh(pos, targetChunk[0], world, workers, 0));
+                    workers.submit(() -> buildAndPublishMesh(pos, targetChunk[0], world, workers, 0, scheduledNanos));
                 } catch (Exception e) {
                     restoreStatusOnAbort(pos, targetChunk[0]);
+                    m.recordMeshEndToEnd((System.nanoTime() - scheduledNanos) / 1_000_000.0, PipelineMetrics.MeshOutcome.FAILED);
                 }
             } else {
                 restoreStatusOnAbort(pos, targetChunk[0]);
+                m.recordMeshEndToEnd((System.nanoTime() - scheduledNanos) / 1_000_000.0, PipelineMetrics.MeshOutcome.CANCELLED);
             }
         }
     }
@@ -112,6 +126,7 @@ public class ChunkMesher {
             return false;
         }
 
+        long scheduledNanos = System.nanoTime();
         final Chunk[] targetChunk = {null};
         final boolean[] shouldSubmit = {false};
 
@@ -136,10 +151,11 @@ public class ChunkMesher {
         }
 
         try {
-            workers.submit(() -> buildAndPublishMesh(pos, targetChunk[0], world, workers, 0));
+            workers.submit(() -> buildAndPublishMesh(pos, targetChunk[0], world, workers, 0, scheduledNanos));
             return true;
         } catch (Exception e) {
             restoreStatusOnAbort(pos, targetChunk[0]);
+            this.metrics.recordMeshEndToEnd((System.nanoTime() - scheduledNanos) / 1_000_000.0, PipelineMetrics.MeshOutcome.FAILED);
             return false;
         }
     }
@@ -147,17 +163,20 @@ public class ChunkMesher {
     /**
      * Builds and publishes a chunk mesh only if the owning chunk instance, status, and
      * revision still match. Returns true if maxAttempts (> 0) was exhausted and the caller
-     * should hand the MESHING slot off to an async worker.
+     * should hand the MESHING slot off to an async worker (preserving {@code scheduledNanos}).
      */
     private boolean buildAndPublishMesh(ChunkPos pos, Chunk chunk, ChunkManager world,
-                                        ExecutorService workers, int maxAttempts) {
+                                        ExecutorService workers, int maxAttempts, long scheduledNanos) {
         int attempts = 0;
+        PipelineMetrics m = this.metrics;
         while (true) {
             if (Thread.currentThread().isInterrupted() || (workers != null && workers.isShutdown())) {
                 restoreStatusOnAbort(pos, chunk);
+                m.recordMeshEndToEnd((System.nanoTime() - scheduledNanos) / 1_000_000.0, PipelineMetrics.MeshOutcome.CANCELLED);
                 return false;
             }
             if (chunks.get(pos) != chunk) {
+                m.recordMeshEndToEnd((System.nanoTime() - scheduledNanos) / 1_000_000.0, PipelineMetrics.MeshOutcome.STALE_DISCARDED);
                 return false;
             }
 
@@ -167,21 +186,28 @@ public class ChunkMesher {
 
             long t0 = System.nanoTime();
             ChunkMeshBuilder.MeshData mesh = ChunkMeshBuilder.buildMesh(chunk, world);
-            com.mcjournal.client.EngineMetrics.getInstance().recordMeshGenTime((System.nanoTime() - t0) / 1_000_000.0);
+            double elapsedMs = (System.nanoTime() - t0) / 1_000_000.0;
+            m.recordMeshBuildAttempt(elapsedMs);
 
             if (Thread.currentThread().isInterrupted() || (workers != null && workers.isShutdown())) {
+                m.recordMeshStaleDiscard();
                 restoreStatusOnAbort(pos, chunk);
+                m.recordMeshEndToEnd((System.nanoTime() - scheduledNanos) / 1_000_000.0, PipelineMetrics.MeshOutcome.CANCELLED);
                 return false;
             }
 
             final boolean[] retry = {false};
             final boolean[] handoff = {false};
+            final boolean[] published = {false};
+            final boolean[] discarded = {false};
             final int currentAttempt = attempts;
             chunkStatuses.compute(pos, (p, status) -> {
                 if (chunks.get(p) != chunk || status != ChunkStatus.MESHING) {
+                    discarded[0] = true;
                     return status;
                 }
                 if (chunk.getMeshRevision() != capturedRev || chunk.isRemeshRequested()) {
+                    discarded[0] = true;
                     if (maxAttempts > 0 && currentAttempt >= maxAttempts) {
                         handoff[0] = true;
                         return ChunkStatus.MESHING;
@@ -191,13 +217,29 @@ public class ChunkMesher {
                 }
                 meshes.put(p, mesh);
                 uploadQueue.queueUpload(p, mesh.getTotalBytes());
+                published[0] = true;
                 return ChunkStatus.MESHED;
             });
 
+            if (published[0]) {
+                m.recordMeshPublished(elapsedMs, mesh.getTotalBytes());
+                m.recordMeshEndToEnd((System.nanoTime() - scheduledNanos) / 1_000_000.0, PipelineMetrics.MeshOutcome.PUBLISHED);
+                return false;
+            }
+            if (discarded[0]) {
+                m.recordMeshStaleDiscard();
+            }
+
             if (handoff[0]) {
+                // Keep original scheduledNanos so end-to-end records once at the async terminal outcome
+                m.recordMeshSyncToAsyncHandoff();
                 return true;
             }
-            if (!retry[0]) {
+            if (retry[0]) {
+                m.recordMeshRetry();
+            } else {
+                // Terminal stale discard (chunk replaced or status no longer MESHING)
+                m.recordMeshEndToEnd((System.nanoTime() - scheduledNanos) / 1_000_000.0, PipelineMetrics.MeshOutcome.STALE_DISCARDED);
                 return false;
             }
         }

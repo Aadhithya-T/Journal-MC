@@ -87,22 +87,30 @@ public class RegionManager implements AutoCloseable {
     }
 
     public boolean trySaveSnapshot(Chunk.VoxelSnapshot snapshot) {
-        if (snapshot == null) return false;
+        return saveSnapshotWithPayloadBytes(snapshot) >= 0L;
+    }
+
+    /**
+     * Package-private helper that persists a snapshot and returns its logical serialized payload
+     * size in bytes, or {@code -1} if validation/serialization/disk write failed.
+     */
+    long saveSnapshotWithPayloadBytes(Chunk.VoxelSnapshot snapshot) {
+        if (snapshot == null) return -1L;
         if (bounds != null && bounds.isBounded() && !bounds.isValidChunk(snapshot.cx(), snapshot.cz())) {
             System.err.println("[RegionManager] Rejected save of out-of-world chunk: (" + snapshot.cx() + ", " + snapshot.cz() + ")");
-            return false;
+            return -1L;
         }
         RegionPos rpos = RegionPos.fromChunkCoords(snapshot.cx(), snapshot.cz());
         RegionFile region = getRegionFile(rpos);
-        if (region == null) return false;
+        if (region == null) return -1L;
 
         try {
             byte[] data = ChunkSerializer.serialize(snapshot);
             region.writeChunkData(rpos.getLocalChunkX(snapshot.cx()), rpos.getLocalChunkZ(snapshot.cz()), data);
-            return true;
+            return data.length;
         } catch (IOException e) {
             System.err.println("[RegionManager] Failed to save chunk (" + snapshot.cx() + ", " + snapshot.cz() + "): " + e.getMessage());
-            return false;
+            return -1L;
         }
     }
 

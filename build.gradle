@@ -121,6 +121,16 @@ tasks.register('fullTest', JavaExec) {
     }
 }
 
+tasks.register('perfBaseline', JavaExec) {
+    group = 'verification'
+    description = 'Runs standalone headless microbenchmarks and sustained exploration baseline (PR 6).'
+    dependsOn tasks.named('classes')
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.mcjournal.test.EnginePerformanceBaseline'
+    workingDir = project.projectDir
+    jvmArgs '-Djava.awt.headless=true'
+}
+
 tasks.register('printLwjglNatives') {
     group = 'help'
     description = 'Prints the resolved LWJGL native classifier for the current OS and architecture.'
