@@ -69,8 +69,6 @@ The engine maintains strict thread separation to guarantee high performance and 
 - **Render Thread (Main)**: Sole owner of the OpenGL 3.3 context; executes budgeted GPU buffer uploads and draw calls.
 - **Persistence Worker (`WorldSave-Worker`)**: Single-threaded background I/O for binary chunk region writes.
 
-See [CONCURRENCY.md](CONCURRENCY.md) for detailed invariants and thread safety contracts.
-
 ---
 
 ## Controls
@@ -145,8 +143,6 @@ java -cp "engine/bin;engine/resources;engine/lib/*" com.mcjournal.client.MCJourn
 
 ```
 mc-journal/
-├── CONCURRENCY.md                 # Thread safety rules and synchronization invariants
-├── FINITE_WORLD_IMPLEMENTATION.md # Finite world boundary architecture & region grid specs
 ├── engine/
 │   ├── lib/                       # LWJGL 3.3.3 & JOML dependencies
 │   ├── resources/                 # Shaders, fonts, textures
