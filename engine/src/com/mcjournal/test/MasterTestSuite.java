@@ -58,6 +58,9 @@ public class MasterTestSuite {
         // Region File Robustness: Envelope V2, CRC32, Header Validation & COW Allocation (Finding C)
         runSuite("Region File Robustness & Crash-Safety (C)", () -> RegionFileRobustnessTest.main(new String[0]));
 
+        // PR 5: Region Metadata Journal Crash Recovery
+        runSuite("PR 5: Region Metadata Journal Crash Recovery", () -> RegionJournalRecoveryTest.main(new String[0]));
+
         // Phase 5: Terrain & Biome Architecture
         runSuite("Phase 5: Terrain & Biome Architecture", () -> FiniteTerrainGenerationTest.main(new String[0]));
 
