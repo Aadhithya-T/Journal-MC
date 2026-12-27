@@ -3,6 +3,7 @@ package com.mcjournal.client;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+import java.nio.file.Path;
 
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL12.*;
@@ -17,33 +18,56 @@ public class TextureAtlas {
     private static final int GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE;
 
     private int textureId;
+    private MaterialAtlasLoader.LoadReport lastLoadReport;
 
     public void init() {
+        String configured = System.getProperty(MaterialAtlasLoader.OVERRIDE_DIR_PROPERTY);
+        Path overrideDir = (configured != null && !configured.isBlank()) ? Path.of(configured.trim()) : null;
+        init(overrideDir);
+    }
+
+    public MaterialAtlasLoader.LoadReport init(Path overrideDir) {
         ByteBuffer atlasBuffer = MemoryUtil.memAlloc(ATLAS_SIZE * ATLAS_SIZE * 4);
+        MaterialAtlasLoader.LoadReport report = null;
 
-        // Generate procedural pixel-art atlas in memory
-        ProceduralTextureGenerator.generateAtlas(atlasBuffer, ATLAS_GRID);
-
-        textureId = glGenTextures();
-        glBindTexture(GL_TEXTURE_2D, textureId);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-
-        // Enable 8x/16x Anisotropic Filtering if supported
         try {
-            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8.0f);
-        } catch (Exception ignored) {}
+            // Generate procedural pixel-art atlas in memory (default fallback for all slots)
+            ProceduralTextureGenerator.generateAtlas(atlasBuffer, ATLAS_GRID);
 
-        // Upload as sRGB texture: GPU automatically converts to Linear RGB during texture sampling
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, ATLAS_SIZE, ATLAS_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, atlasBuffer);
-        glGenerateMipmap(GL_TEXTURE_2D);
+            // Optionally apply validated 64x64 RGBA PNG albedo overrides when configured
+            if (overrideDir != null) {
+                report = MaterialAtlasLoader.applyOverrides(atlasBuffer, ATLAS_GRID, overrideDir);
+                System.out.println("[TextureAtlas] Material overrides applied (" + report.summary() + ")");
+            }
 
-        MemoryUtil.memFree(atlasBuffer);
-        glBindTexture(GL_TEXTURE_2D, 0);
+            textureId = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, textureId);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
+            // Enable 8x/16x Anisotropic Filtering if supported
+            try {
+                glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8.0f);
+            } catch (Exception ignored) {}
+
+            // Upload as sRGB texture: GPU automatically converts to Linear RGB during texture sampling
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, ATLAS_SIZE, ATLAS_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, atlasBuffer);
+            glGenerateMipmap(GL_TEXTURE_2D);
+
+            glBindTexture(GL_TEXTURE_2D, 0);
+        } finally {
+            MemoryUtil.memFree(atlasBuffer);
+        }
+
+        this.lastLoadReport = report;
         System.out.println("[TextureAtlas] Procedural 64x Pixel-Art Atlas Generated & Uploaded (Texture ID: " + textureId + ")");
+        return report;
+    }
+
+    public MaterialAtlasLoader.LoadReport getLastLoadReport() {
+        return lastLoadReport;
     }
 
     public void bind(int textureUnit) {
