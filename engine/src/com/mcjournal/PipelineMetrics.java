@@ -56,6 +56,37 @@ public interface PipelineMetrics {
 
     default void recordMeshSyncToAsyncHandoff() {}
 
+    /**
+     * Records an incoming mesh rebuild or streaming invalidation request (before coalescing).
+     */
+    default void recordMeshRequest() {}
+
+    /**
+     * Records a mesh rebuild request absorbed into an already-pending or active MESHING chunk
+     * without submitting a duplicate worker job.
+     */
+    default void recordMeshCoalesced() {}
+
+    /**
+     * Records an actual worker task submitted to the mesh executor.
+     */
+    default void recordMeshScheduled() {}
+
+    /**
+     * Records the current combined mesh queue depth (pending coalesced + queued executor jobs).
+     */
+    default void recordMeshQueueDepth(int depth) {}
+
+    /**
+     * Records how long a scheduled mesh job waited in the executor queue before starting execution.
+     */
+    default void recordMeshQueueWait(double waitMs) {}
+
+    /**
+     * Records a published mesh successfully handed to GPU upload processing (or headless drain).
+     */
+    default void recordMeshUpload() {}
+
     // --- Persistence (batch-level and chunk-level separated) ---
 
     /**

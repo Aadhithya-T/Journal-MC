@@ -172,8 +172,12 @@ public class ChunkManager {
         }
     }
 
-    public ExecutorService getWorkerExecutorForTest() {
+    public ExecutorService getWorkerExecutor() {
         return chunkWorkers;
+    }
+
+    public ExecutorService getWorkerExecutorForTest() {
+        return getWorkerExecutor();
     }
 
     public void updatePlayerPosition(int playerCx, int playerCz) {
@@ -241,15 +245,9 @@ public class ChunkManager {
                         return;
                     }
 
-                    mesher.meshChunk(pos, this);
-
-                    // Rebuild loaded neighbor boundary meshes (only if within world bounds)
-                    int px = pos.x();
-                    int pz = pos.z();
-                    if (bounds.isValidChunk(px - 1, pz)) mesher.rebuildNeighborIfLoaded(new ChunkPos(px - 1, pz), this, chunkWorkers);
-                    if (bounds.isValidChunk(px + 1, pz)) mesher.rebuildNeighborIfLoaded(new ChunkPos(px + 1, pz), this, chunkWorkers);
-                    if (bounds.isValidChunk(px, pz - 1)) mesher.rebuildNeighborIfLoaded(new ChunkPos(px, pz - 1), this, chunkWorkers);
-                    if (bounds.isValidChunk(px, pz + 1)) mesher.rebuildNeighborIfLoaded(new ChunkPos(px, pz + 1), this, chunkWorkers);
+                    // Coalesce meshing for pos and its loaded cardinal neighbors until bursty
+                    // neighbor terrain generation completes (or anti-starvation deadline elapses).
+                    mesher.notifyChunkPublished(pos, this, chunkWorkers);
                 } catch (Exception e) {
                     cancelQueuedOrGeneratingChunk(pos);
                     e.printStackTrace();
@@ -269,8 +267,12 @@ public class ChunkManager {
                     uploadQueue.queueUnload(p);
                     return ChunkStatus.UNLOAD_QUEUED;
                 });
+                mesher.cancelPendingStreaming(pos);
             }
         }
+
+        // Drain any deferred streaming meshes whose neighbors finished or anti-starvation deadline elapsed.
+        mesher.drainReadyStreamingMeshes(this, chunkWorkers);
     }
 
     /**
@@ -305,6 +307,7 @@ public class ChunkManager {
             }
             return status;
         });
+        mesher.drainReadyStreamingMeshes(this, chunkWorkers);
     }
 
     public ChunkPos pollPendingMeshUpload() {
@@ -378,13 +381,13 @@ public class ChunkManager {
     }
 
     public void markGpuLoaded(ChunkPos pos) {
-        if (pos != null && chunkStatuses.containsKey(pos)) {
-            chunkStatuses.put(pos, ChunkStatus.GPU_LOADED);
-        }
+        if (pos == null) return;
+        chunkStatuses.computeIfPresent(pos, (p, status) -> status.isUnloading() ? status : ChunkStatus.GPU_LOADED);
     }
 
     public void confirmGpuUnloaded(ChunkPos pos) {
         if (pos == null) return;
+        mesher.cancelPendingStreaming(pos);
         final Chunk[] removedChunk = {null};
         chunkStatuses.compute(pos, (p, status) -> {
             removedChunk[0] = chunks.remove(p);
@@ -419,6 +422,7 @@ public class ChunkManager {
         if (pos == null || !bounds.isValidChunk(pos)) {
             return; // Reject chunks outside world bounds
         }
+        mesher.cancelPendingStreaming(pos);
         if (chunk != null) {
             chunks.put(pos, chunk);
             chunkStatuses.put(pos, ChunkStatus.GENERATED);
@@ -707,12 +711,13 @@ public class ChunkManager {
         );
 
         Set<ChunkPos> dirty = dirtyChunks.drainDirtyChunks();
-        if (dirty.isEmpty()) return;
-
-        for (ChunkPos pos : dirty) {
-            if (!bounds.isValidChunk(pos)) continue;
-            mesher.scheduleMeshRebuild(pos, this, chunkWorkers);
+        if (!dirty.isEmpty()) {
+            for (ChunkPos pos : dirty) {
+                if (!bounds.isValidChunk(pos)) continue;
+                mesher.scheduleMeshRebuild(pos, this, chunkWorkers);
+            }
         }
+        mesher.drainReadyStreamingMeshes(this, chunkWorkers);
     }
 
     /**
@@ -746,11 +751,13 @@ public class ChunkManager {
 
             ChunkPos pos = task.pos();
             ChunkMeshBuilder.MeshData mesh = meshes.get(pos);
-            if (mesh != null) {
+            ChunkStatus status = chunkStatuses.get(pos);
+            if (mesh != null && status != null && !status.isUnloading()) {
                 if (renderer != null) {
                     renderer.uploadChunkMesh(pos, mesh);
                 }
                 markGpuLoaded(pos);
+                mesher.getMetrics().recordMeshUpload();
                 bytesUploaded += mesh.getTotalBytes();
                 uploads++;
             }
@@ -833,6 +840,7 @@ public class ChunkManager {
     }
 
     public ChunkPersistence.ShutdownReport shutdown() {
+        mesher.cancelAllPendingStreaming();
         chunkWorkers.shutdown();
         try {
             if (!chunkWorkers.awaitTermination(3, TimeUnit.SECONDS)) {

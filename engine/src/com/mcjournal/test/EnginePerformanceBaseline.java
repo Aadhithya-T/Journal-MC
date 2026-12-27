@@ -51,8 +51,14 @@ public class EnginePerformanceBaseline {
     private static final class SamplingMetrics implements PipelineMetrics {
         private final List<Double> meshExecSamplesMs = Collections.synchronizedList(new ArrayList<>());
         private final List<Double> meshE2eSamplesMs = Collections.synchronizedList(new ArrayList<>());
+        private final List<Double> meshQueueWaitSamplesMs = Collections.synchronizedList(new ArrayList<>());
         private final List<Double> chunkSaveSamplesMs = Collections.synchronizedList(new ArrayList<>());
 
+        private final AtomicLong meshRequests = new AtomicLong(0);
+        private final AtomicLong meshCoalesced = new AtomicLong(0);
+        private final AtomicLong meshScheduled = new AtomicLong(0);
+        private final AtomicInteger meshPeakQueueDepth = new AtomicInteger(0);
+        private final AtomicLong meshUploads = new AtomicLong(0);
         private final AtomicLong meshBuildAttempts = new AtomicLong(0);
         private final AtomicLong meshPublished = new AtomicLong(0);
         private final AtomicLong meshRetries = new AtomicLong(0);
@@ -81,7 +87,13 @@ public class EnginePerformanceBaseline {
         void reset() {
             meshExecSamplesMs.clear();
             meshE2eSamplesMs.clear();
+            meshQueueWaitSamplesMs.clear();
             chunkSaveSamplesMs.clear();
+            meshRequests.set(0);
+            meshCoalesced.set(0);
+            meshScheduled.set(0);
+            meshPeakQueueDepth.set(0);
+            meshUploads.set(0);
             meshBuildAttempts.set(0);
             meshPublished.set(0);
             meshRetries.set(0);
@@ -141,6 +153,36 @@ public class EnginePerformanceBaseline {
         @Override
         public void recordMeshSyncToAsyncHandoff() {
             meshSyncHandoffs.incrementAndGet();
+        }
+
+        @Override
+        public void recordMeshRequest() {
+            meshRequests.incrementAndGet();
+        }
+
+        @Override
+        public void recordMeshCoalesced() {
+            meshCoalesced.incrementAndGet();
+        }
+
+        @Override
+        public void recordMeshScheduled() {
+            meshScheduled.incrementAndGet();
+        }
+
+        @Override
+        public void recordMeshQueueDepth(int depth) {
+            meshPeakQueueDepth.accumulateAndGet(Math.max(0, depth), Math::max);
+        }
+
+        @Override
+        public void recordMeshQueueWait(double waitMs) {
+            meshQueueWaitSamplesMs.add(waitMs);
+        }
+
+        @Override
+        public void recordMeshUpload() {
+            meshUploads.incrementAndGet();
         }
 
         @Override
@@ -243,6 +285,12 @@ public class EnginePerformanceBaseline {
             int loadedAfterUnload,
             Stats meshExec,
             Stats meshE2e,
+            Stats meshQueueWait,
+            long meshRequests,
+            long meshCoalesced,
+            long meshScheduled,
+            int meshPeakQueueDepth,
+            long meshUploads,
             long meshAttempts,
             long meshPublished,
             long meshRetries,
@@ -647,6 +695,9 @@ public class EnginePerformanceBaseline {
                 maxDuringSim, loadedAfterDrain, loadedAfterUnload,
                 Stats.compute(sm.meshExecSamplesMs),
                 Stats.compute(sm.meshE2eSamplesMs),
+                Stats.compute(sm.meshQueueWaitSamplesMs),
+                sm.meshRequests.get(), sm.meshCoalesced.get(), sm.meshScheduled.get(),
+                sm.meshPeakQueueDepth.get(), sm.meshUploads.get(),
                 sm.meshBuildAttempts.get(), sm.meshPublished.get(),
                 sm.meshRetries.get(), sm.meshStaleDiscards.get(), sm.meshSyncHandoffs.get(),
                 sm.e2ePublished.get(), sm.e2eStaleDiscarded.get(), sm.e2eCancelled.get(), sm.e2eFailed.get(),
@@ -669,6 +720,10 @@ public class EnginePerformanceBaseline {
                 r.maxDuringSim, r.loadedAfterDrain, r.loadedAfterUnload);
         System.out.println("    mesh exec:       " + r.meshExec.formatMs());
         System.out.println("    mesh end-to-end: " + r.meshE2e.formatMs());
+        System.out.println("    mesh queue wait: " + r.meshQueueWait.formatMs() + " | peakQueueDepth=" + r.meshPeakQueueDepth);
+        System.out.printf("      requests=%d | coalesced=%d | scheduled=%d | uploads=%d | staleRate=%.1f%%%n",
+                r.meshRequests, r.meshCoalesced, r.meshScheduled, r.meshUploads,
+                r.meshAttempts > 0 ? (100.0 * r.meshStaleDiscards / r.meshAttempts) : 0.0);
         System.out.printf("      attempts=%d | published=%d | retries=%d | staleDiscards=%d | syncHandoffs=%d | interleavedBytes=%,d B%n",
                 r.meshAttempts, r.meshPublished, r.meshRetries, r.meshStaleDiscards, r.meshSyncHandoffs, r.interleavedBytes);
         System.out.printf("      e2e outcomes:  published=%d | stale=%d | cancelled=%d | failed=%d%n",
@@ -694,9 +749,17 @@ public class EnginePerformanceBaseline {
         printMinAvgMax("mesh e2e avg (ms)", runs.stream().mapToDouble(r -> r.meshE2e.avg).toArray());
         printMinAvgMax("mesh e2e p50 (ms)", runs.stream().mapToDouble(r -> r.meshE2e.p50).toArray());
         printMinAvgMax("mesh e2e p95 (ms)", runs.stream().mapToDouble(r -> r.meshE2e.p95).toArray());
+        printMinAvgMax("mesh queue wait avg (ms)", runs.stream().mapToDouble(r -> r.meshQueueWait.avg).toArray());
+        printMinAvgMax("mesh queue wait p95 (ms)", runs.stream().mapToDouble(r -> r.meshQueueWait.p95).toArray());
+        printMinAvgMax("mesh requests", runs.stream().mapToDouble(r -> r.meshRequests).toArray());
+        printMinAvgMax("mesh coalesced", runs.stream().mapToDouble(r -> r.meshCoalesced).toArray());
+        printMinAvgMax("mesh scheduled", runs.stream().mapToDouble(r -> r.meshScheduled).toArray());
+        printMinAvgMax("mesh peakQueueDepth", runs.stream().mapToDouble(r -> r.meshPeakQueueDepth).toArray());
+        printMinAvgMax("mesh uploads", runs.stream().mapToDouble(r -> r.meshUploads).toArray());
         printMinAvgMax("mesh attempts", runs.stream().mapToDouble(r -> r.meshAttempts).toArray());
         printMinAvgMax("mesh retries", runs.stream().mapToDouble(r -> r.meshRetries).toArray());
         printMinAvgMax("mesh stale discards", runs.stream().mapToDouble(r -> r.meshStaleDiscards).toArray());
+        printMinAvgMax("mesh stale rate (%)", runs.stream().mapToDouble(r -> r.meshAttempts > 0 ? (100.0 * r.meshStaleDiscards / r.meshAttempts) : 0.0).toArray());
         printMinAvgMax("save latency avg (ms)", runs.stream().mapToDouble(r -> r.saveLatency.avg).toArray());
         printMinAvgMax("save latency p95 (ms)", runs.stream().mapToDouble(r -> r.saveLatency.p95).toArray());
         printMinAvgMax("save throughput (chunks/s)", runs.stream().mapToDouble(ExplorationRunResult::saveThroughputChunksPerSec).toArray());
