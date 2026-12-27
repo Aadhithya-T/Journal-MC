@@ -104,17 +104,24 @@ public class VisualCaptureHarness {
         String compareLabel = (args.length > 1 && !args[1].startsWith("--")) ? args[1] : null;
         boolean verifyRepro = false;
         boolean extraSunrise = false;
+        boolean m4Suite = false;
+        int benchRuns = 1;
         Float aoOverride = null;
         Boolean m2SkyOverride = null;
         Boolean m2CloudsOverride = null;
         Boolean m2FogOverride = null;
         Boolean m3VariationOverride = null;
+        Boolean m4WaterOverride = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if ("--verify-repro".equalsIgnoreCase(arg)) {
                 verifyRepro = true;
             } else if ("--extra-sunrise".equalsIgnoreCase(arg)) {
                 extraSunrise = true;
+            } else if ("--m4-suite".equalsIgnoreCase(arg)) {
+                m4Suite = true;
+            } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                benchRuns = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--ao".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 aoOverride = Float.parseFloat(args[++i]);
             } else if ("--m1-baseline".equalsIgnoreCase(arg)) {
@@ -129,6 +136,8 @@ public class VisualCaptureHarness {
                 m2FogOverride = parseToggle(args[++i], "--m2-fog");
             } else if ("--m3-variation".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 m3VariationOverride = parseToggle(args[++i], "--m3-variation");
+            } else if ("--m4-water".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m4WaterOverride = parseToggle(args[++i], "--m4-water");
             }
         }
         float prevAo = RenderingConfig.aoMinClamp;
@@ -137,6 +146,7 @@ public class VisualCaptureHarness {
         boolean prevM2Clouds = RenderingConfig.m2CloudsEnabled;
         boolean prevM2Fog = RenderingConfig.m2AtmosphericFogEnabled;
         boolean prevM3Var = RenderingConfig.m3SurfaceVariationEnabled;
+        boolean prevM4Water = RenderingConfig.m4StylizedWaterEnabled;
         if (aoOverride != null) {
             RenderingConfig.aoMinClamp = aoOverride;
         }
@@ -152,6 +162,9 @@ public class VisualCaptureHarness {
         if (m3VariationOverride != null) {
             RenderingConfig.m3SurfaceVariationEnabled = m3VariationOverride;
         }
+        if (m4WaterOverride != null) {
+            RenderingConfig.m4StylizedWaterEnabled = m4WaterOverride;
+        }
         RenderingConfig.fixedAnimationTime = 0.0f; // Freeze animation clock for pixel-identical captures
 
         Path outDir = OUT_ROOT.resolve(label);
@@ -161,14 +174,17 @@ public class VisualCaptureHarness {
         System.out.println("  JOURNAL-MC PHASE 2.5 VISUAL CAPTURE HARNESS (label=" + label + ")");
         System.out.println("  Seed=" + SEED + " | " + WIDTH + "x" + HEIGHT + " | RD=" + RENDER_DISTANCE
             + " | FOV=" + FOV + " | aoMinClamp=" + RenderingConfig.aoMinClamp + " | fixedTime=0.0");
-        System.out.println("  M2 toggles: sky=" + RenderingConfig.m2StylizedSkyEnabled
+        System.out.println("  Toggles: sky=" + RenderingConfig.m2StylizedSkyEnabled
             + " | clouds=" + RenderingConfig.m2CloudsEnabled
             + " | fog=" + RenderingConfig.m2AtmosphericFogEnabled
-            + " | M3 variation=" + RenderingConfig.m3SurfaceVariationEnabled);
+            + " | m3Var=" + RenderingConfig.m3SurfaceVariationEnabled
+            + " | m4Water=" + RenderingConfig.m4StylizedWaterEnabled
+            + " | benchRuns=" + benchRuns
+            + (m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
-        // Discover canonical viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = resolveCanonicalViewpoints();
+        // Discover viewpoints deterministically using TerrainGenerator
+        List<Viewpoint> viewpoints = m4Suite ? resolveM4WaterViewpoints() : resolveCanonicalViewpoints();
         for (Viewpoint vp : viewpoints) {
             System.out.printf("  [VP] %-22s pos=(%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f tick=%.0f%n",
                 vp.id, vp.x, vp.y, vp.z, vp.yaw, vp.pitch, vp.timeTicks);
@@ -229,7 +245,7 @@ public class VisualCaptureHarness {
             for (Viewpoint vp : viewpoints) {
                 ShotStats st = captureViewpoint(
                     vp, session, renderer, timeSystem, player, camera, screenManager, window, input, settings,
-                    outDir, run1Images
+                    outDir, run1Images, benchRuns
                 );
                 stats.add(st);
             }
@@ -242,7 +258,7 @@ public class VisualCaptureHarness {
                 for (Viewpoint vp : viewpoints) {
                     captureViewpoint(
                         vp, session, renderer, timeSystem, player, camera, screenManager, window, input, settings,
-                        null, run2Images
+                        null, run2Images, 1
                     );
                 }
                 for (Viewpoint vp : viewpoints) {
@@ -293,7 +309,7 @@ public class VisualCaptureHarness {
                 Viewpoint sunriseVp = new Viewpoint("extra_sunrise", "Open sunrise horizon check (tick 350)",
                     spot[0] + 0.5f, sy, spot[1] + 0.5f, sunriseYaw, -3.0f, 350.0);
                 captureViewpoint(sunriseVp, session, renderer, timeSystem, player, camera, screenManager, window, input, settings,
-                    outDir, new LinkedHashMap<>());
+                    outDir, new LinkedHashMap<>(), benchRuns);
             }
 
             writeReport(outDir.resolve("CAPTURE_REPORT.md"), label, stats, reproLines);
@@ -318,6 +334,7 @@ public class VisualCaptureHarness {
             RenderingConfig.m2CloudsEnabled = prevM2Clouds;
             RenderingConfig.m2AtmosphericFogEnabled = prevM2Fog;
             RenderingConfig.m3SurfaceVariationEnabled = prevM3Var;
+            RenderingConfig.m4StylizedWaterEnabled = prevM4Water;
             deleteDirectory(new File("saves/" + TEMP_WORLD_NAME));
         }
     }
@@ -421,6 +438,90 @@ public class VisualCaptureHarness {
             new Viewpoint("06_mountain_cave_edge", "Craggy mountain peaks, ridge silhouette & valley depth",
                 mtn[0] + 0.5f, mtnStandY, mtn[1] + 0.5f, mtnYaw, -2.0f, 7000.0)
         );
+    }
+
+    private static List<Viewpoint> resolveM4WaterViewpoints() {
+        TerrainGenerator gen = new TerrainGenerator(SEED, WorldBounds.DEFAULT);
+        int cx0 = EngineConstants.DEFAULT_SPAWN_X;
+        int cz0 = EngineConstants.DEFAULT_SPAWN_Z;
+
+        // Open sandy shoreline cove
+        int[] shore = findOpenShorelineSpot(gen, cx0, cz0, 500);
+        int shoreGroundY = Math.max(TerrainGenerator.SEA_LEVEL + 2, gen.computeHeight(shore[0], shore[1]));
+        float shoreYaw = yawToward(shore[2] - shore[0], shore[3] - shore[1]);
+
+        // Sunset & night directions aligned with WorldClock
+        AtmosphericTimeSystem tmpTime = new AtmosphericTimeSystem();
+        tmpTime.setWorldTimeTicks(11700.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f sunsetDir = new Vector3f(tmpTime.getSunDir());
+        float sunsetYaw = yawToward(sunsetDir.x, sunsetDir.z);
+        int[] sunsetSpot = findOpenLookSpot(gen, cx0, cz0, 500, sunsetDir.x, sunsetDir.z);
+        int sunsetY = Math.max(TerrainGenerator.SEA_LEVEL + 7, gen.computeHeight(sunsetSpot[0], sunsetSpot[1]) + 6);
+
+        tmpTime.setWorldTimeTicks(22200.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f moonDir = new Vector3f(tmpTime.getSunDir()).negate();
+        float nightYaw = yawToward(moonDir.x, moonDir.z);
+        int[] nightSpot = findOpenLookSpot(gen, cx0, cz0, 500, moonDir.x, moonDir.z);
+        int nightY = Math.max(TerrainGenerator.SEA_LEVEL + 6, gen.computeHeight(nightSpot[0], nightSpot[1]) + 5);
+
+        // Shallow sandy bed close-up right next to shore
+        int shallowX = shore[0];
+        int shallowZ = shore[1];
+        int shallowY = shoreGroundY + 2;
+
+        // Open deep ocean spot for horizon moire/aliasing & reflection validation
+        int[] deep = findDeepOceanSpot(gen, cx0, cz0, 900);
+        int[] uw = findDeepOceanSpot(gen, cx0, cz0, 900);
+
+        return List.of(
+            new Viewpoint("m4_01_shoreline_day", "Daytime shoreline cove, foam & depth gradient (noon)",
+                shore[0] + 0.5f, shoreGroundY + 5.0f, shore[1] + 0.5f, shoreYaw, 20.0f, 6000.0),
+            new Viewpoint("m4_02_shoreline_sunset", "Sunset shoreline, warm horizon reflection & sun shimmer",
+                sunsetSpot[0] + 0.5f, sunsetY, sunsetSpot[1] + 0.5f, sunsetYaw, -2.0f, 11700.0),
+            new Viewpoint("m4_03_shoreline_night", "Night shoreline, moon glint & dark sapphire water",
+                nightSpot[0] + 0.5f, nightY, nightSpot[1] + 0.5f, nightYaw, 4.0f, 22200.0),
+            new Viewpoint("m4_04_shallow_water", "Close shallow sandy cove, foam tendrils & Beer-Lambert clarity",
+                shallowX + 0.5f, shallowY, shallowZ + 0.5f, shoreYaw, 28.0f, 6000.0),
+            new Viewpoint("m4_05_deep_water", "Open deep ocean toward horizon (anti-aliasing & sky reflection)",
+                deep[0] + 0.5f, TerrainGenerator.SEA_LEVEL + 6.5f, deep[1] + 0.5f, 135.0f, 8.0f, 6000.0),
+            new Viewpoint("m4_06_underwater", "Submerged underwater view checking fog parity & water underside",
+                uw[0] + 0.5f, TerrainGenerator.SEA_LEVEL - 2.0f, uw[1] + 0.5f, shoreYaw, -12.0f, 6000.0)
+        );
+    }
+
+    private static int[] findDeepOceanSpot(TerrainGenerator gen, int cx0, int cz0, int maxRadius) {
+        int bestX = cx0, bestZ = cz0, bestScore = Integer.MIN_VALUE;
+        for (int r = 40; r <= maxRadius; r += 24) {
+            for (int dz = -r; dz <= r; dz += 24) {
+                for (int dx = -r; dx <= r; dx += 24) {
+                    if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
+                    int wx = cx0 + dx;
+                    int wz = cz0 + dz;
+                    if (wx < 300 || wx > 2200 || wz < 300 || wz > 2200) continue;
+                    int h = gen.computeHeight(wx, wz);
+                    if (h > TerrainGenerator.SEA_LEVEL - 5) continue;
+                    int deepCount = 0;
+                    int maxNearby = h;
+                    for (int oz = -48; oz <= 48; oz += 16) {
+                        for (int ox = -48; ox <= 48; ox += 16) {
+                            int nh = gen.computeHeight(wx + ox, wz + oz);
+                            if (nh > maxNearby) maxNearby = nh;
+                            if (nh <= TerrainGenerator.SEA_LEVEL - 5) deepCount++;
+                        }
+                    }
+                    if (maxNearby >= TerrainGenerator.SEA_LEVEL) continue;
+                    int score = deepCount * 4 + (TerrainGenerator.SEA_LEVEL - h);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestX = wx;
+                        bestZ = wz;
+                    }
+                }
+            }
+        }
+        return new int[]{bestX, bestZ};
     }
 
     private static int[] findBiomeSpot(TerrainGenerator gen, BiomeSampler bs, String targetId,
@@ -562,7 +663,8 @@ public class VisualCaptureHarness {
         InputHandler input,
         GameSettings settings,
         Path outDir,
-        Map<String, BufferedImage> imageStore
+        Map<String, BufferedImage> imageStore,
+        int benchRuns
     ) throws IOException {
         ChunkManager cm = session.getChunkManager();
 
@@ -588,19 +690,23 @@ public class VisualCaptureHarness {
         }
         glFinish();
 
-        // Timed frames (CPU + GPU wall time via glFinish)
-        long[] samples = new long[TIMED_FRAMES];
-        for (int i = 0; i < TIMED_FRAMES; i++) {
-            long t0 = System.nanoTime();
-            renderer.render(0.0, 1.0f, session, timeSystem, player, camera, screenManager, window, input, 60, settings);
-            glFinish();
-            samples[i] = System.nanoTime() - t0;
+        // Timed frames (CPU + GPU wall time via glFinish across benchRuns warmed-up passes)
+        int totalSamples = TIMED_FRAMES * Math.max(1, benchRuns);
+        long[] samples = new long[totalSamples];
+        int idx = 0;
+        for (int run = 0; run < Math.max(1, benchRuns); run++) {
+            for (int i = 0; i < TIMED_FRAMES; i++) {
+                long t0 = System.nanoTime();
+                renderer.render(0.0, 1.0f, session, timeSystem, player, camera, screenManager, window, input, 60, settings);
+                glFinish();
+                samples[idx++] = System.nanoTime() - t0;
+            }
         }
         Arrays.sort(samples);
         double avgMs = Arrays.stream(samples).average().orElse(0.0) / 1_000_000.0;
-        double p50Ms = samples[TIMED_FRAMES / 2] / 1_000_000.0;
-        double p95Ms = samples[Math.min(TIMED_FRAMES - 1, (int) Math.floor(TIMED_FRAMES * 0.95))] / 1_000_000.0;
-        double maxMs = samples[TIMED_FRAMES - 1] / 1_000_000.0;
+        double p50Ms = samples[totalSamples / 2] / 1_000_000.0;
+        double p95Ms = samples[Math.min(totalSamples - 1, (int) Math.floor(totalSamples * 0.95))] / 1_000_000.0;
+        double maxMs = samples[totalSamples - 1] / 1_000_000.0;
 
         // Read final frame buffer into BufferedImage
         BufferedImage img = readFramebuffer();
@@ -701,10 +807,11 @@ public class VisualCaptureHarness {
         sb.append("- **Load Radius:** `").append(CHUNK_LOAD_RADIUS).append("` chunks synchronously meshed/uploaded before each shot\n");
         sb.append("- **Timing:** `").append(WARMUP_FRAMES).append("` warmup + `").append(TIMED_FRAMES).append("` timed frames (`glFinish()`)\n");
         sb.append("- **AO Min Clamp:** `").append(RenderingConfig.aoMinClamp).append("` | **Fixed Animation Time:** `").append(RenderingConfig.fixedAnimationTime).append("`\n");
-        sb.append("- **M2/M3 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
+        sb.append("- **M2–M4 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
           .append("` | `clouds=").append(RenderingConfig.m2CloudsEnabled)
           .append("` | `fog=").append(RenderingConfig.m2AtmosphericFogEnabled)
-          .append("` | `m3Var=").append(RenderingConfig.m3SurfaceVariationEnabled).append("`\n");
+          .append("` | `m3Var=").append(RenderingConfig.m3SurfaceVariationEnabled)
+          .append("` | `m4Water=").append(RenderingConfig.m4StylizedWaterEnabled).append("`\n");
         sb.append("- **GL Renderer:** `").append(glGetString(GL_RENDERER)).append("` (`").append(glGetString(GL_VERSION)).append("`)\n\n");
 
         sb.append("## Canonical Viewpoints & Frame Times\n\n");

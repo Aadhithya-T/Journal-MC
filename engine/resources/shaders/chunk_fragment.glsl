@@ -38,6 +38,18 @@ uniform float uWaterSpecularStrength;
 uniform float uWaterAbsorptionMu;
 uniform float uAoMinClamp;
 uniform int uM3SurfaceVariation; // 0 = off, 1 = M3 analytical world-space tonal/strata variation
+uniform int uM4StylizedWater;    // 0 = M1 baseline water, 1 = M4 stylized water overhaul
+uniform int uCloudsEnabled;
+uniform vec3 uZenithColor;
+uniform vec3 uMidSkyColor;
+uniform vec3 uHorizonColor;
+uniform vec3 uWaterEdgeColor;
+uniform vec3 uWaterFoamColor;
+uniform vec3 uM4WaterShallowColor;
+uniform vec3 uM4WaterMidColor;
+uniform vec3 uM4WaterDeepColor;
+uniform float uM4WaterFresnelF0;
+uniform float uM4WaterAbsorptionMu;
 
 out vec4 fragColor;
 
@@ -119,30 +131,164 @@ void main() {
     vec3 specularReflection = vec3(0.0);
     vec3 waterBodyColor = vec3(0.0);
 
-    // 3. Water Optical Shading (Beer-Lambert Absorption, 3-Stop Depth Gradient, Fresnel Reflection, Specular)
-    if (uIsWater == 1) {
+    // 3. Water Optical Shading (M4 stylized water overhaul or M1 baseline when uM4StylizedWater == 0)
+    if (uIsWater == 1 && uM4StylizedWater == 1) {
+        // vColor.r = water column depth in 8-block units, vColor.g = symmetric shoreline factor,
+        // vColor.b = soft overhang corner AO (0 fallback -> 1.0)
+        waterDepth = clamp(vColor.r * 8.0, 0.25, 16.0);
+        float shorelineFactor = clamp(vColor.g, 0.0, 1.0);
+        float waterAO = (vColor.b > 0.01) ? vColor.b : 1.0;
+        vec3 viewDir = normalize(uCameraPos - vWorldPos);
+        bool isTopFace = (norm.y > 0.5);
+        bool isUnderside = (norm.y < -0.5);
+
+        vec3 rawSunDir = normalize(uRawSunDir);
+        float sunElev = clamp(rawSunDir.y, -1.0, 1.0);
+        float dayAmt = smoothstep(0.04, 0.38, sunElev);
+        float twilightAmt = smoothstep(-0.22, 0.05, sunElev) * (1.0 - smoothstep(0.08, 0.38, sunElev));
+        float nightAmt = 1.0 - smoothstep(-0.22, 0.02, sunElev);
+
+        // A. Rotated 3-Octave Analytical Wave Heightfield Normals + Domain Warp + Distance/Grazing Anti-Aliasing
+        // Eliminates both checkerboard moire and parallel horizon zebra stripes at low viewing angles.
+        float distFadeFine = 1.0 - smoothstep(14.0, 42.0, vFogDist);
+        float distFadeMid  = 1.0 - smoothstep(22.0, 68.0, vFogDist);
+        float distFadeLow  = 1.0 - smoothstep(34.0, 102.0, vFogDist);
+        float grazingCalm  = smoothstep(0.05, 0.34, clamp(viewDir.y, 0.0, 1.0));
+        float shallowCalm  = mix(0.60, 1.0, smoothstep(0.4, 3.0, waterDepth));
+        float normalScale  = shallowCalm * (0.20 + 0.80 * grazingCalm);
+
+        vec2 wp = vWorldPos.xz;
+        // Organic gentle cross-warp breaks straight infinite wave crests into curved natural swells
+        float swellWarp = 0.85 * sin(dot(wp, vec2(-0.500, 0.866)) * 0.19 + uTime * 0.25);
+        float ph1 = dot(wp, vec2(0.866, 0.500)) * 0.44 + swellWarp + uTime * 0.68;
+        float ph2 = dot(wp, vec2(-0.530, 0.848)) * 0.82 - uTime * 0.90;
+        float ph3 = dot(wp, vec2(0.292, -0.956)) * 1.54 + uTime * 1.24;
+
+        vec2 grad = vec2(0.0);
+        if (isTopFace || isUnderside) {
+            grad += vec2(0.866, 0.500) * (cos(ph1) * 0.022 * distFadeLow);
+            grad += vec2(-0.530, 0.848) * (cos(ph2) * 0.019 * distFadeMid);
+            grad += vec2(0.292, -0.956) * (cos(ph3) * 0.015 * distFadeFine);
+            grad *= normalScale;
+        }
+        vec3 surfaceNorm = isTopFace ? normalize(vec3(-grad.x, 1.0, -grad.y))
+                         : isUnderside ? normalize(vec3(grad.x, -1.0, grad.y))
+                         : norm;
+
+        // B. Beer-Lambert Optical Transmission & 4-Stop Smooth Chromatic Depth Gradient
+        transmission = exp(-uM4WaterAbsorptionMu * waterDepth);
+        waterAlpha = mix(0.92, 0.30, transmission);
+
+        float t1 = smoothstep(0.25, 1.35, waterDepth);
+        float t2 = smoothstep(1.10, 3.40, waterDepth);
+        float t3 = smoothstep(2.90, 7.20, waterDepth);
+        waterBodyColor = mix(uWaterEdgeColor, uM4WaterShallowColor, t1);
+        waterBodyColor = mix(waterBodyColor, uM4WaterMidColor, t2);
+        waterBodyColor = mix(waterBodyColor, uM4WaterDeepColor, t3);
+
+        // Gentle shallow shoreline turquoise clarity & subtle under-surface sunlight shimmer
+        float shallowMask = (1.0 - smoothstep(0.5, 3.2, waterDepth));
+        if (isTopFace && shallowMask > 0.01) {
+            float shimmerWave = 0.5 + 0.5 * sin(ph2 * 1.35 + ph3 * 1.15);
+            float shimmer = pow(shimmerWave, 2.2) * shallowMask * (0.24 * dayAmt + 0.12 * twilightAmt);
+            waterBodyColor = mix(waterBodyColor, uWaterEdgeColor * (1.28 + 0.35 * shimmer), max(shorelineFactor * 0.32, shimmer * 0.48));
+        }
+
+        if (uIsUnderwater == 1 && isUnderside) {
+            // Underwater underside: dreamy aquatic Snell-window glow softly blended into underwater fog
+            float upCos = clamp(dot(vec3(0.0, -1.0, 0.0), viewDir), 0.0, 1.0);
+            float snell = smoothstep(0.18, 0.78, upCos);
+            vec3 skyUnder = mix(uFogColor * 0.95, uMidSkyColor * 0.38, snell * 0.65);
+            linearRadiance = mix(waterBodyColor * 0.55, skyUnder, 0.28 + 0.42 * snell);
+            waterAlpha = mix(0.68, 0.42, snell);
+        } else {
+            // C. Schlick Fresnel + Analytical Sky, Horizon & Subtle Cloud Reflection
+            float NdotV = clamp(dot(surfaceNorm, viewDir), 0.0, 1.0);
+            fresnel = uM4WaterFresnelF0 + (1.0 - uM4WaterFresnelF0) * pow(1.0 - NdotV, 4.5);
+
+            vec3 reflDir = reflect(-viewDir, surfaceNorm);
+            float rh = clamp(reflDir.y, 0.0, 1.0);
+            float lowMix = smoothstep(0.0, 1.0, pow(clamp(rh / 0.28, 0.0, 1.0), 0.72));
+            float highMix = pow(clamp((rh - 0.16) / 0.82, 0.0, 1.0), 0.80);
+            vec3 skyReflect = mix(uHorizonColor, uMidSkyColor, lowMix);
+            skyReflect = mix(skyReflect, uZenithColor, highMix);
+
+            // Azimuthal solar horizon warmth matching M2 sky dome
+            vec2 rXZ = normalize(reflDir.xz + vec2(1e-5, 0.0));
+            vec2 sXZ = normalize(rawSunDir.xz + vec2(1e-5, 0.0));
+            float rAlign = dot(rXZ, sXZ);
+            float warmRefl = pow(max(rAlign * 0.5 + 0.5, 0.0), 2.4) * exp(-rh * 3.8) * (0.14 * dayAmt + 0.58 * twilightAmt);
+            skyReflect = mix(skyReflect, uHorizonWarmColor, clamp(warmRefl, 0.0, 0.62));
+
+            // Optional lightweight analytical cloud reflection (subtle, zero extra passes / ray marching)
+            if (uCloudsEnabled == 1 && isTopFace && reflDir.y > 0.05) {
+                vec2 cUV = reflDir.xz / (reflDir.y + 0.28) * 0.48 + vec2(uTime * 0.012, uTime * 0.005);
+                float cWave = 0.5 + 0.28 * sin(cUV.x * 2.0 + cUV.y * 1.2 + sin(cUV.y * 1.7))
+                                  + 0.22 * cos(cUV.y * 2.4 - cUV.x * 1.5 + cos(cUV.x * 1.3));
+                float cMask = smoothstep(0.62, 0.88, cWave) * smoothstep(0.05, 0.26, reflDir.y) * (1.0 - smoothstep(42.0, 130.0, vFogDist));
+                vec3 cCol = vec3(1.12, 1.10, 1.06) * dayAmt + vec3(1.32, 0.60, 0.24) * twilightAmt + vec3(0.022, 0.034, 0.068) * nightAmt;
+                skyReflect = mix(skyReflect, cCol, cMask * (0.18 * dayAmt + 0.24 * twilightAmt + 0.09 * nightAmt));
+            }
+
+            // Cap reflection blend so water keeps its stylized voxel-adventure blue identity
+            float reflWeight = clamp(fresnel * 0.62 + 0.06, 0.0, 0.64) * (isTopFace ? 1.0 : 0.45);
+            vec3 waterBase = waterBodyColor * finalLight * waterAO;
+            vec3 waterSurface = mix(waterBase, skyReflect, reflWeight);
+
+            // D. Soft Dual-Lobe Sun/Moon Specular Highlight (distance-stabilized to prevent horizon flicker)
+            vec3 halfDir = normalize(lightDir + viewDir);
+            float NdotH = max(0.0, dot(surfaceNorm, halfDir));
+            float broadSheen = pow(NdotH, 26.0) * (0.14 + 0.16 * twilightAmt);
+            float coreSparkle = pow(NdotH, 96.0) * (0.42 + 0.26 * twilightAmt) * (0.35 + 0.65 * distFadeMid);
+            vec3 glintTint = mix(uDirectLightColor, uHorizonWarmColor, twilightAmt * 0.45);
+            specularReflection = glintTint * (broadSheen + coreSparkle) * (isTopFace ? 1.0 : 0.25);
+
+            linearRadiance = waterSurface + specularReflection;
+
+            // E. Stylized Animated Shoreline Foam (top surfaces only, above water only, distance-faded)
+            if (isTopFace && uIsUnderwater == 0 && shorelineFactor > 0.08) {
+                float foamDistFade = 1.0 - smoothstep(55.0, 140.0, vFogDist);
+                if (foamDistFade > 0.005) {
+                    // Organic breakup warp using rotated multi-sine patterns (no rigid white outline or grid tiling)
+                    float fWarp = sin(wp.x * 1.15 + wp.y * 0.85 + uTime * 0.65)
+                                * cos(wp.y * 1.42 - wp.x * 0.78 - uTime * 0.48);
+                    float fBreak = 0.5 + 0.28 * sin(wp.x * 2.35 - wp.y * 1.95 + fWarp * 1.8 + uTime * 0.42)
+                                       + 0.22 * cos(wp.y * 2.85 + wp.x * 2.15 - fWarp * 1.4 - uTime * 0.35);
+
+                    // Delicate contact lace hugging solid banks + wispy lapping ripple ribbon over shallow sand
+                    float lap = 0.5 + 0.5 * sin(shorelineFactor * 11.5 - uTime * 1.55 + fWarp * 2.4);
+                    float contactBand = smoothstep(0.75, 0.98, shorelineFactor) * (0.40 + 0.60 * fBreak);
+                    float shallowRibbon = (1.0 - smoothstep(0.40, 1.75, waterDepth))
+                                        * smoothstep(0.32, 0.86, shorelineFactor)
+                                        * smoothstep(0.62, 0.90, lap * (0.55 + 0.60 * fBreak)) * 0.50;
+                    float foamRaw = max(contactBand, shallowRibbon);
+                    float foamAlpha = smoothstep(0.30, 0.82, foamRaw) * foamDistFade * 0.72;
+
+                    if (foamAlpha > 0.005) {
+                        vec3 foamLight = uSkyAmbientColor * 1.05 + uDirectLightColor * 0.65 + uGroundAmbientColor * 0.22;
+                        vec3 foamCol = uWaterFoamColor * foamLight * waterAO;
+                        linearRadiance = mix(linearRadiance, foamCol, foamAlpha);
+                        waterAlpha = max(waterAlpha, foamAlpha * 0.86);
+                    }
+                }
+            }
+        }
+    } else if (uIsWater == 1) {
+        // M1 baseline water optical shading (preserved verbatim when uM4StylizedWater == 0)
         // vColor.r = physical water column depth in normalized 8-block units (0.0 to 2.0)
         // vColor.g = shoreline adjacency factor (1.0 at shore, 0.0 in open water)
         waterDepth = clamp(vColor.r * 8.0, 0.4, 16.0);
         float shorelineFactor = vColor.g;
 
-        // A. Subtle Organic World-Space Surface Wave Normal (Continuous world coords: NO UV grid artifacts!)
         vec2 waveCoord1 = vWorldPos.xz * 0.16 + vec2(uTime * 0.06, uTime * 0.04);
         vec2 waveCoord2 = vWorldPos.zx * 0.22 - vec2(uTime * 0.04, uTime * 0.07);
         float waveN1 = sin(waveCoord1.x * 2.5 + waveCoord1.y * 3.0);
         float waveN2 = cos(waveCoord2.x * 3.0 - waveCoord2.y * 2.6);
         vec3 surfaceNorm = normalize(vec3(waveN1 * 0.040, 1.0, waveN2 * 0.040));
 
-        // B. Beer-Lambert Optical Transmission / Transparency: T = exp(-mu * depth)
-        // Shallow shoreline (depth ~ 0.4-1.0): transmission 0.65-0.84 -> alpha 0.38-0.52 (riverbed clearly visible)
-        // Medium depth (depth ~ 2.5-4.0): transmission 0.18-0.35 -> alpha 0.68-0.78 (soft bottom visibility)
-        // Deep lake/ocean (depth >= 6.0): transmission 0.01-0.08 -> alpha 0.88-0.92 (rich, saturated, dark absorption)
         transmission = exp(-uWaterAbsorptionMu * waterDepth);
         waterAlpha = mix(0.90, 0.38, transmission);
 
-        // C. 3-Stop Chromatic Depth Gradient (Linear Space)
-        // depth < 2.5: Shallow crystal cyan -> Mid natural cobalt blue
-        // depth >= 2.5: Mid cobalt blue -> Deep saturated sapphire
         float depthFactor = clamp(waterDepth / 6.0, 0.0, 1.0);
         if (depthFactor < 0.45) {
             waterBodyColor = mix(uWaterShallowColor, uWaterMidColor, depthFactor / 0.45);
@@ -150,21 +296,17 @@ void main() {
             waterBodyColor = mix(uWaterMidColor, uWaterDeepColor, (depthFactor - 0.45) / 0.55);
         }
 
-        // Shoreline soft transition (subtle turquoise clarity at land edge)
         if (shorelineFactor > 0.1) {
             waterBodyColor = mix(waterBodyColor, uWaterShallowColor * 1.10, shorelineFactor * 0.25);
         }
 
-        // D. Schlick's Fresnel Surface Reflection (F0 = 0.02 for dielectric water)
         vec3 viewDir = normalize(uCameraPos - vWorldPos);
         float NdotV = clamp(dot(surfaceNorm, viewDir), 0.0, 1.0);
         fresnel = uWaterFresnelF0 + (1.0 - uWaterFresnelF0) * pow(1.0 - NdotV, 5.0);
 
-        // Sky Reflection on surface (stronger at glancing angles, subtler at top-down view)
         vec3 skyReflectColor = mix(uGroundAmbientColor, uSkyAmbientColor, 0.90);
         vec3 waterSurface = mix(waterBodyColor * finalLight, skyReflectColor, fresnel * 0.48);
 
-        // E. Subtle Sun/Moon Glisten Highlight
         vec3 halfDir = normalize(lightDir + viewDir);
         float spec = pow(max(0.0, dot(surfaceNorm, halfDir)), uWaterSpecularPower);
         specularReflection = uDirectLightColor * (spec * uWaterSpecularStrength);

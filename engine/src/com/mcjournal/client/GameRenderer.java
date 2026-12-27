@@ -186,6 +186,18 @@ public class GameRenderer {
             chunkShader.setUniform("uWaterAbsorptionMu", RenderingConfig.WATER_ABSORPTION_MU);
             chunkShader.setUniform("uAoMinClamp", RenderingConfig.aoMinClamp);
             chunkShader.setUniform("uM3SurfaceVariation", RenderingConfig.m3SurfaceVariationEnabled ? 1 : 0);
+            chunkShader.setUniform("uM4StylizedWater", RenderingConfig.m4StylizedWaterEnabled ? 1 : 0);
+            chunkShader.setUniform("uCloudsEnabled", RenderingConfig.m2CloudsEnabled ? 1 : 0);
+            chunkShader.setUniform("uZenithColor", timeSystem.getZenithColor());
+            chunkShader.setUniform("uMidSkyColor", timeSystem.getMidSkyColor());
+            chunkShader.setUniform("uHorizonColor", timeSystem.getHorizonColor());
+            chunkShader.setUniform("uWaterEdgeColor", RenderingConfig.M4_WATER_EDGE_COLOR);
+            chunkShader.setUniform("uWaterFoamColor", RenderingConfig.M4_WATER_FOAM_COLOR);
+            chunkShader.setUniform("uM4WaterFresnelF0", RenderingConfig.M4_WATER_FRESNEL_F0);
+            chunkShader.setUniform("uM4WaterAbsorptionMu", RenderingConfig.M4_WATER_ABSORPTION_MU);
+            chunkShader.setUniform("uM4WaterShallowColor", RenderingConfig.M4_WATER_SHALLOW_COLOR);
+            chunkShader.setUniform("uM4WaterMidColor", RenderingConfig.M4_WATER_MID_COLOR);
+            chunkShader.setUniform("uM4WaterDeepColor", RenderingConfig.M4_WATER_DEEP_COLOR);
 
             // 1. Render Solid Geometry
             chunkShader.setUniform("uIsWater", 0);

@@ -33,6 +33,8 @@ public class RenderingConfig {
     public static boolean m2AtmosphericFogEnabled = true;
     /** Enables M3 subtle world-space low-frequency tonal & strata variation on solid/cutout terrain. */
     public static boolean m3SurfaceVariationEnabled = true;
+    /** Enables M4 stylized water overhaul (rotated anti-aliased waves, shoreline foam, 4-stop depth, analytical sky/cloud reflection). */
+    public static boolean m4StylizedWaterEnabled = true;
 
     // ==========================================
     // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)
@@ -125,6 +127,15 @@ public class RenderingConfig {
     public static final float WATER_SPECULAR_POWER = 36.0f;                                   // Soft broad glisten
     public static final float WATER_SPECULAR_STRENGTH = 0.32f;
     public static final float WATER_ABSORPTION_MU = 0.42f;                                    // Beer-Lambert transmission rate
+
+    // M4 stylized water palette (linear HDR, tuned for M2 sky + Reinhard W=1.8)
+    public static final Vector3f M4_WATER_EDGE_COLOR = new Vector3f(0.036f, 0.250f, 0.430f);    // Bright crystal turquoise-mint lip
+    public static final Vector3f M4_WATER_SHALLOW_COLOR = new Vector3f(0.015f, 0.175f, 0.415f); // Clear turquoise-azure shallows
+    public static final Vector3f M4_WATER_MID_COLOR = new Vector3f(0.006f, 0.075f, 0.345f);     // Natural coastal cobalt
+    public static final Vector3f M4_WATER_DEEP_COLOR = new Vector3f(0.002f, 0.022f, 0.200f);    // Rich velvety deep sapphire
+    public static final Vector3f M4_WATER_FOAM_COLOR = new Vector3f(0.860f, 0.920f, 0.950f);    // Soft stylized seafoam (lit by scene light)
+    public static final float M4_WATER_FRESNEL_F0 = 0.03f;
+    public static final float M4_WATER_ABSORPTION_MU = 0.36f;
 
     // ==========================================
     // 7. AMBIENT OCCLUSION & FOLIAGE
