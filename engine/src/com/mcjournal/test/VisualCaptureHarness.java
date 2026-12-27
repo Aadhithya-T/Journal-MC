@@ -105,13 +105,16 @@ public class VisualCaptureHarness {
         boolean verifyRepro = false;
         boolean extraSunrise = false;
         boolean m4Suite = false;
+        boolean m5Suite = false;
         int benchRuns = 1;
+        float fixedAnimTime = 0.0f;
         Float aoOverride = null;
         Boolean m2SkyOverride = null;
         Boolean m2CloudsOverride = null;
         Boolean m2FogOverride = null;
         Boolean m3VariationOverride = null;
         Boolean m4WaterOverride = null;
+        Boolean m5FoliageOverride = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if ("--verify-repro".equalsIgnoreCase(arg)) {
@@ -120,8 +123,12 @@ public class VisualCaptureHarness {
                 extraSunrise = true;
             } else if ("--m4-suite".equalsIgnoreCase(arg)) {
                 m4Suite = true;
+            } else if ("--m5-suite".equalsIgnoreCase(arg)) {
+                m5Suite = true;
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 benchRuns = Math.max(1, Integer.parseInt(args[++i]));
+            } else if ("--anim-time".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                fixedAnimTime = Float.parseFloat(args[++i]);
             } else if ("--ao".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 aoOverride = Float.parseFloat(args[++i]);
             } else if ("--m1-baseline".equalsIgnoreCase(arg)) {
@@ -138,6 +145,8 @@ public class VisualCaptureHarness {
                 m3VariationOverride = parseToggle(args[++i], "--m3-variation");
             } else if ("--m4-water".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 m4WaterOverride = parseToggle(args[++i], "--m4-water");
+            } else if ("--m5-foliage".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m5FoliageOverride = parseToggle(args[++i], "--m5-foliage");
             }
         }
         float prevAo = RenderingConfig.aoMinClamp;
@@ -147,6 +156,7 @@ public class VisualCaptureHarness {
         boolean prevM2Fog = RenderingConfig.m2AtmosphericFogEnabled;
         boolean prevM3Var = RenderingConfig.m3SurfaceVariationEnabled;
         boolean prevM4Water = RenderingConfig.m4StylizedWaterEnabled;
+        boolean prevM5Foliage = RenderingConfig.m5FoliageEnabled;
         if (aoOverride != null) {
             RenderingConfig.aoMinClamp = aoOverride;
         }
@@ -165,7 +175,10 @@ public class VisualCaptureHarness {
         if (m4WaterOverride != null) {
             RenderingConfig.m4StylizedWaterEnabled = m4WaterOverride;
         }
-        RenderingConfig.fixedAnimationTime = 0.0f; // Freeze animation clock for pixel-identical captures
+        if (m5FoliageOverride != null) {
+            RenderingConfig.m5FoliageEnabled = m5FoliageOverride;
+        }
+        RenderingConfig.fixedAnimationTime = fixedAnimTime; // Freeze animation clock for pixel-identical captures
 
         Path outDir = OUT_ROOT.resolve(label);
         Files.createDirectories(outDir);
@@ -173,18 +186,21 @@ public class VisualCaptureHarness {
         System.out.println("=========================================================================");
         System.out.println("  JOURNAL-MC PHASE 2.5 VISUAL CAPTURE HARNESS (label=" + label + ")");
         System.out.println("  Seed=" + SEED + " | " + WIDTH + "x" + HEIGHT + " | RD=" + RENDER_DISTANCE
-            + " | FOV=" + FOV + " | aoMinClamp=" + RenderingConfig.aoMinClamp + " | fixedTime=0.0");
+            + " | FOV=" + FOV + " | aoMinClamp=" + RenderingConfig.aoMinClamp + " | fixedTime=" + fixedAnimTime);
         System.out.println("  Toggles: sky=" + RenderingConfig.m2StylizedSkyEnabled
             + " | clouds=" + RenderingConfig.m2CloudsEnabled
             + " | fog=" + RenderingConfig.m2AtmosphericFogEnabled
             + " | m3Var=" + RenderingConfig.m3SurfaceVariationEnabled
             + " | m4Water=" + RenderingConfig.m4StylizedWaterEnabled
+            + " | m5Foliage=" + RenderingConfig.m5FoliageEnabled
             + " | benchRuns=" + benchRuns
-            + (m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = m4Suite ? resolveM4WaterViewpoints() : resolveCanonicalViewpoints();
+        List<Viewpoint> viewpoints = m5Suite ? resolveM5FoliageViewpoints()
+            : m4Suite ? resolveM4WaterViewpoints()
+            : resolveCanonicalViewpoints();
         for (Viewpoint vp : viewpoints) {
             System.out.printf("  [VP] %-22s pos=(%.1f, %.1f, %.1f) yaw=%.1f pitch=%.1f tick=%.0f%n",
                 vp.id, vp.x, vp.y, vp.z, vp.yaw, vp.pitch, vp.timeTicks);
@@ -335,6 +351,7 @@ public class VisualCaptureHarness {
             RenderingConfig.m2AtmosphericFogEnabled = prevM2Fog;
             RenderingConfig.m3SurfaceVariationEnabled = prevM3Var;
             RenderingConfig.m4StylizedWaterEnabled = prevM4Water;
+            RenderingConfig.m5FoliageEnabled = prevM5Foliage;
             deleteDirectory(new File("saves/" + TEMP_WORLD_NAME));
         }
     }
@@ -522,6 +539,83 @@ public class VisualCaptureHarness {
             }
         }
         return new int[]{bestX, bestZ};
+    }
+
+    private static List<Viewpoint> resolveM5FoliageViewpoints() {
+        TerrainGenerator gen = new TerrainGenerator(SEED, WorldBounds.DEFAULT);
+        BiomeSampler bs = gen.getBiomeSampler();
+        int cx0 = EngineConstants.DEFAULT_SPAWN_X;
+        int cz0 = EngineConstants.DEFAULT_SPAWN_Z;
+
+        // 1. Canonical forest spot (same anchor as 04_forest_foliage)
+        int[] forest = findBiomeSpot(gen, bs, "forest", cx0, cz0, 900, 16, TerrainGenerator.SEA_LEVEL + 2, 95);
+        int forestY = gen.computeHeight(forest[0], forest[1]);
+
+        // 2. Dense forest chunk (max leaf count in a 7x7 search around forest anchor)
+        int fcx0 = Math.floorDiv(forest[0], 16);
+        int fcz0 = Math.floorDiv(forest[1], 16);
+        int bestLeafCount = -1;
+        int denseX = forest[0], denseZ = forest[1];
+        for (int cz = fcz0 - 4; cz <= fcz0 + 4; cz++) {
+            for (int cx = fcx0 - 4; cx <= fcx0 + 4; cx++) {
+                com.mcjournal.Chunk ch = gen.generateChunk(cx, cz);
+                int leafCount = 0;
+                for (int y = TerrainGenerator.SEA_LEVEL + 2; y < 120; y++) {
+                    for (int lz = 0; lz < 16; lz++) {
+                        for (int lx = 0; lx < 16; lx++) {
+                            int sid = ch.getStateId(lx, y, lz);
+                            if (sid != 0 && com.mcjournal.block.BlockStateRegistry.getStateById(sid).isLeaves()) {
+                                leafCount++;
+                            }
+                        }
+                    }
+                }
+                if (leafCount > bestLeafCount) {
+                    bestLeafCount = leafCount;
+                    denseX = cx * 16 + 8;
+                    denseZ = cz * 16 + 8;
+                }
+            }
+        }
+        int denseY = gen.computeHeight(denseX, denseZ);
+
+        // 3. Plains tall-grass meadow spot (canonical forest edge grass shelf has lush flowers & grass)
+        int[] grassSpot = findBiomeSpot(gen, bs, "forest", cx0, cz0, 900, 16, TerrainGenerator.SEA_LEVEL + 2, 95);
+        int grassY = gen.computeHeight(grassSpot[0], grassSpot[1]);
+
+        // Compute sun direction for backlit sunset forest shot
+        AtmosphericTimeSystem tmpTime = new AtmosphericTimeSystem();
+        tmpTime.setWorldTimeTicks(11700.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f sunsetDir = new Vector3f(tmpTime.getSunDir());
+        float sunsetYaw = yawToward(sunsetDir.x, sunsetDir.z);
+
+        // Compute daytime low-angle sun for canopy backlight translucency check (tick 10800 -> ~16:48)
+        tmpTime.setWorldTimeTicks(10800.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f lateDayDir = new Vector3f(tmpTime.getSunDir());
+        float lateDayYaw = yawToward(lateDayDir.x, lateDayDir.z);
+
+        // Night moon angle
+        tmpTime.setWorldTimeTicks(22200.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f moonDir = new Vector3f(tmpTime.getSunDir()).negate();
+        float nightYaw = yawToward(moonDir.x, moonDir.z);
+
+        return List.of(
+            new Viewpoint("m5_01_plains_grass", "Plains/meadow tall grass, flowers & wind bend (noon)",
+                grassSpot[0] + 0.5f, grassY + 2.6f, grassSpot[1] + 0.5f, 120.0f, 12.0f, 6000.0),
+            new Viewpoint("m5_02_forest_exterior", "Forest exterior canopies against daytime sky",
+                forest[0] + 0.5f, forestY + 4.0f, forest[1] + 0.5f, 120.0f, 2.0f, 5000.0),
+            new Viewpoint("m5_03_forest_interior", "Under dense forest canopy looking through backlit leaves",
+                denseX + 0.5f, denseY + 2.5f, denseZ + 0.5f, lateDayYaw, -24.0f, 10800.0),
+            new Viewpoint("m5_04_forest_sunset", "Forest edge backlit at golden hour sunset",
+                forest[0] + 0.5f, forestY + 4.5f, forest[1] + 0.5f, sunsetYaw, -6.0f, 11700.0),
+            new Viewpoint("m5_05_forest_night", "Forest edge under midnight sky & moon",
+                forest[0] + 0.5f, forestY + 4.5f, forest[1] + 0.5f, nightYaw, -10.0f, 22200.0),
+            new Viewpoint("m5_06_foliage_closeup", "Close-up of grass roots, flowers, and canopy AO depth",
+                forest[0] + 2.5f, forestY + 2.2f, forest[1] - 1.5f, 145.0f, 4.0f, 5500.0)
+        );
     }
 
     private static int[] findBiomeSpot(TerrainGenerator gen, BiomeSampler bs, String targetId,
@@ -807,11 +901,12 @@ public class VisualCaptureHarness {
         sb.append("- **Load Radius:** `").append(CHUNK_LOAD_RADIUS).append("` chunks synchronously meshed/uploaded before each shot\n");
         sb.append("- **Timing:** `").append(WARMUP_FRAMES).append("` warmup + `").append(TIMED_FRAMES).append("` timed frames (`glFinish()`)\n");
         sb.append("- **AO Min Clamp:** `").append(RenderingConfig.aoMinClamp).append("` | **Fixed Animation Time:** `").append(RenderingConfig.fixedAnimationTime).append("`\n");
-        sb.append("- **M2–M4 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
+        sb.append("- **M2–M5 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
           .append("` | `clouds=").append(RenderingConfig.m2CloudsEnabled)
           .append("` | `fog=").append(RenderingConfig.m2AtmosphericFogEnabled)
           .append("` | `m3Var=").append(RenderingConfig.m3SurfaceVariationEnabled)
-          .append("` | `m4Water=").append(RenderingConfig.m4StylizedWaterEnabled).append("`\n");
+          .append("` | `m4Water=").append(RenderingConfig.m4StylizedWaterEnabled)
+          .append("` | `m5Foliage=").append(RenderingConfig.m5FoliageEnabled).append("`\n");
         sb.append("- **GL Renderer:** `").append(glGetString(GL_RENDERER)).append("` (`").append(glGetString(GL_VERSION)).append("`)\n\n");
 
         sb.append("## Canonical Viewpoints & Frame Times\n\n");

@@ -24,6 +24,8 @@ uniform vec3 uCameraPos;
 uniform float uTime;
 uniform int uIsWater;
 uniform int uIsCutout;
+uniform int uIsFoliage;
+uniform int uM5FoliageEnabled;
 uniform int uIsUnderwater;
 uniform float uExposure;
 uniform int uDebugMode;
@@ -90,8 +92,23 @@ void main() {
     // Total incident lighting (un-occluded)
     vec3 totalIllum = directIllum + ambientIllum;
 
-    // Baked Ambient Occlusion (vColor carries pure vertex AO for solid: 0.42 to 1.0 -> scaled so corners never crush to zero)
-    vec3 clampedAO = (uIsWater == 1) ? vec3(1.0) : mix(vec3(uAoMinClamp), vec3(1.0), vColor);
+    // Baked Ambient Occlusion:
+    // - Solid blocks carry RGB AO in vColor (0.42..1.0).
+    // - Foliage cutouts pack (AO, foliageSpecies, windWeight) into vColor when uM5FoliageEnabled == 1.
+    vec3 clampedAO;
+    float foliageAO = 1.0;
+    if (uIsWater == 1) {
+        clampedAO = vec3(1.0);
+    } else if (uIsFoliage == 1) {
+        if (uM5FoliageEnabled == 1) {
+            foliageAO = mix(uAoMinClamp, 1.0, vColor.r);
+            clampedAO = vec3(foliageAO);
+        } else {
+            clampedAO = vec3(1.0);
+        }
+    } else {
+        clampedAO = mix(vec3(uAoMinClamp), vec3(1.0), vColor);
+    }
     vec3 finalLight = totalIllum * clampedAO;
 
     vec3 linearAlbedo = texColor.rgb;
@@ -314,6 +331,38 @@ void main() {
         linearRadiance = waterSurface + specularReflection;
     } else {
         linearRadiance = linearAlbedo * finalLight;
+
+        // M5 analytical leaf & plant translucency (subsurface sunlight transmission)
+        // Subtle green-tinted warm glow when looking through canopies toward the sun/moon.
+        if (uIsFoliage == 1 && uM5FoliageEnabled == 1) {
+            float foliageType = vColor.g;
+            vec3 viewToFrag = normalize(vWorldPos - uCameraPos);
+            vec3 rawSunDir = normalize(uRawSunDir);
+            float sunElev = clamp(rawSunDir.y, -1.0, 1.0);
+            float dayAmt = smoothstep(0.02, 0.35, sunElev);
+            float twilightAmt = smoothstep(-0.20, 0.05, sunElev) * (1.0 - smoothstep(0.08, 0.36, sunElev));
+
+            float backLight = pow(clamp(dot(viewToFrag, lightDir), 0.0, 1.0), 3.6);
+            float wrapRim = pow(clamp(dot(viewToFrag, lightDir) * 0.5 + 0.5, 0.0, 1.0), 3.0) * 0.08;
+            float transAmount = (backLight + wrapRim) * (0.35 + 0.65 * foliageAO);
+
+            float speciesScale;
+            if (foliageType >= 0.82) {
+                speciesScale = 0.20; // Subtle glow on tall grass/flowers
+            } else if (foliageType >= 0.65) {
+                speciesScale = 0.44; // Airy translucent birch leaves
+            } else if (foliageType >= 0.45) {
+                speciesScale = 0.38; // Oak leaves
+            } else if (foliageType >= 0.25) {
+                speciesScale = 0.24; // Dense dark oak canopy
+            } else {
+                speciesScale = 0.28; // Spruce needles
+            }
+
+            float timeScale = 0.12 + 0.88 * dayAmt + 0.38 * twilightAmt;
+            vec3 transTint = mix(linearAlbedo * vec3(1.12, 1.32, 0.62), vec3(0.42, 0.78, 0.24), 0.20);
+            linearRadiance += transTint * uDirectLightColor * (transAmount * speciesScale * timeScale);
+        }
     }
 
     // 4. Atmospheric & Underwater Perspective Fog (Linear HDR Space before Tone Mapping)

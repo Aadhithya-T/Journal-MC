@@ -198,22 +198,28 @@ public class GameRenderer {
             chunkShader.setUniform("uM4WaterShallowColor", RenderingConfig.M4_WATER_SHALLOW_COLOR);
             chunkShader.setUniform("uM4WaterMidColor", RenderingConfig.M4_WATER_MID_COLOR);
             chunkShader.setUniform("uM4WaterDeepColor", RenderingConfig.M4_WATER_DEEP_COLOR);
+            chunkShader.setUniform("uM5FoliageEnabled", RenderingConfig.m5FoliageEnabled ? 1 : 0);
+            chunkShader.setUniform("uWindStrength", RenderingConfig.m5WindStrength);
 
             // 1. Render Solid Geometry
             chunkShader.setUniform("uIsWater", 0);
             chunkShader.setUniform("uIsCutout", 0);
+            chunkShader.setUniform("uIsFoliage", 0);
             chunkRenderer.renderSolid();
 
-            // 2. Render Cutout Geometry
+            // 2. Render Cutout Geometry (chunk leaves, tall grass, flowers)
             chunkShader.setUniform("uIsCutout", 1);
+            chunkShader.setUniform("uIsFoliage", 1);
             chunkRenderer.renderCutout();
 
-            // 3. Render Dropped 3D Item Entities (keep cutout alpha discard active for dropped plants)
+            // 3. Render Dropped 3D Item Entities (keep cutout alpha discard active, disable foliage sway/SSS)
+            chunkShader.setUniform("uIsFoliage", 0);
             chunkShader.setUniform("uIsCutout", 1);
             worldSession.getItemEntityManager().render(chunkShader, camera, partialTick);
 
             // 4. Render Water Geometry
             chunkShader.setUniform("uIsCutout", 0);
+            chunkShader.setUniform("uIsFoliage", 0);
             chunkShader.setUniform("uIsWater", 1);
             chunkRenderer.renderWater(isUnderwater);
 

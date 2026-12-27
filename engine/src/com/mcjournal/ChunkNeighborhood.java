@@ -230,6 +230,87 @@ public class ChunkNeighborhood {
         return BlockStateRegistry.getStateById(stateId).is(Blocks.WATER);
     }
 
+    /**
+     * Fast check whether voxel is foliage leaves.
+     */
+    public boolean isLeaves(int lx, int y, int lz) {
+        int stateId = getStateId(lx, y, lz);
+        if (stateId == 0) return false;
+        return BlockStateRegistry.getStateById(stateId).isLeaves();
+    }
+
+    /**
+     * Fast check whether voxel is a tree log.
+     */
+    public boolean isLog(int lx, int y, int lz) {
+        int stateId = getStateId(lx, y, lz);
+        if (stateId == 0) return false;
+        return BlockStateRegistry.getStateById(stateId).isLog();
+    }
+
+    /**
+     * Symmetric 2x2x2 leaf-corner canopy Ambient Occlusion in [0.52..1.0].
+     * Counts neighboring leaves and solid occluders (logs/stone/dirt) around vertex corner (vx, vy, vz).
+     * Isolated single leaf blocks receive 1.00 (zero self-darkening), while dense interiors
+     * settle smoothly into readable shade without crushing to black.
+     */
+    public float computeLeafCornerAO(int vx, int vy, int vz, float faceNormalY) {
+        int leafCount = 0;
+        int solidCount = 0;
+        for (int dy = -1; dy <= 0; dy++) {
+            for (int dz = -1; dz <= 0; dz++) {
+                for (int dx = -1; dx <= 0; dx++) {
+                    int sid = getStateId(vx + dx, vy + dy, vz + dz);
+                    if (sid == 0) continue;
+                    BlockState st = BlockStateRegistry.getStateById(sid);
+                    if (st.isLeaves()) {
+                        leafCount++;
+                    } else if (st.isSolid()) {
+                        solidCount++;
+                    }
+                }
+            }
+        }
+        // Subtract 1 so the owning leaf block itself does not darken an isolated block's silhouette
+        float adjLeaves = Math.max(0, leafCount - 1);
+        float occ = adjLeaves * 0.052f + solidCount * 0.115f;
+        float ao = 1.0f - Math.min(0.42f, occ);
+        // Subtle crown lighting cue: bright sunlit tops, gently sheltered undersides
+        if (faceNormalY > 0.5f) {
+            ao += 0.05f;
+        } else if (faceNormalY < -0.5f) {
+            ao -= 0.08f;
+        }
+        return Math.clamp(ao, 0.52f, 1.0f);
+    }
+
+    /**
+     * Symmetric 2x2x2 leaf-corner wind rigidity weight in [0.30..1.0].
+     * Corners shared across adjacent leaf blocks (including across chunk boundaries)
+     * evaluate the exact same neighbor set so canopies sway without cracking or seams.
+     */
+    public float computeLeafWindWeight(int vx, int vy, int vz) {
+        int leafCount = 0;
+        for (int dy = -1; dy <= 0; dy++) {
+            for (int dz = -1; dz <= 0; dz++) {
+                for (int dx = -1; dx <= 0; dx++) {
+                    int sid = getStateId(vx + dx, vy + dy, vz + dz);
+                    if (sid == 0) continue;
+                    BlockState st = BlockStateRegistry.getStateById(sid);
+                    if (st.isLog() || (st.isSolid() && !st.isLeaves())) {
+                        return 0.30f; // Anchored near trunks, branches, or cliff walls
+                    }
+                    if (st.isLeaves()) {
+                        leafCount++;
+                    }
+                }
+            }
+        }
+        if (leafCount <= 2) return 1.00f; // Airy outer canopy tips
+        if (leafCount <= 4) return 0.78f;
+        return 0.58f; // Dense interior breathes gently without excess distortion
+    }
+
     public float computeWaterColumnDepth(int lx, int y, int lz) {
         int depth = 1;
         for (int dy = 1; dy <= 16; dy++) {

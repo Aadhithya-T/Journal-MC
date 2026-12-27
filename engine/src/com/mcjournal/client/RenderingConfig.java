@@ -35,6 +35,10 @@ public class RenderingConfig {
     public static boolean m3SurfaceVariationEnabled = true;
     /** Enables M4 stylized water overhaul (rotated anti-aliased waves, shoreline foam, 4-stop depth, analytical sky/cloud reflection). */
     public static boolean m4StylizedWaterEnabled = true;
+    /** Enables M5 foliage wind sway, species translucency, and canopy/root AO. */
+    public static boolean m5FoliageEnabled = true;
+    /** Global multiplier for foliage wind amplitude (1.0 = default gentle breeze, 0.0 = static). */
+    public static float m5WindStrength = 1.0f;
 
     // ==========================================
     // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)

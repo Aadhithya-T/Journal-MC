@@ -187,6 +187,18 @@ public class ChunkMeshBuilder {
         );
     }
 
+    private static float getLeafTypeCode(BlockState block) {
+        if (block.is(Blocks.SPRUCE_LEAVES)) return 0.15f;
+        if (block.is(Blocks.DARK_OAK_LEAVES)) return 0.35f;
+        if (block.is(Blocks.BIRCH_LEAVES)) return 0.75f;
+        return 0.55f; // Oak leaves default
+    }
+
+    private static float getPlantTypeCode(BlockState block) {
+        if (block.is(Blocks.POPPY) || block.is(Blocks.DANDELION)) return 0.90f;
+        return 1.00f; // Tall grass
+    }
+
     private static void buildLeafBlock(
         ChunkNeighborhood neighborhood, int x, int y, int z, int wx, int wz, BlockState block,
         FloatArrayList verts, IntArrayList indices,
@@ -196,6 +208,7 @@ public class ChunkMeshBuilder {
         float[] tileBounds = GreedySliceMesher.getTileBounds(slot);
         float uTileMin = tileBounds[0];
         float vTileMin = tileBounds[2];
+        float typeCode = getLeafTypeCode(block);
 
         for (int f = 0; f < 6; f++) {
             GreedySliceMesher.FaceDef face = GreedySliceMesher.FACES[f];
@@ -215,12 +228,24 @@ public class ChunkMeshBuilder {
 
                 float fnx = face.norm[0], fny = face.norm[1], fnz = face.norm[2];
 
+                // Pack M5 foliage channels inside existing 52-byte aColor (zero layout change):
+                // r = canopy corner AO, g = foliage species code, b = symmetric wind anchor weight
+                float ao0 = neighborhood.computeLeafCornerAO(x + c[0][0], y + c[0][1], z + c[0][2], fny);
+                float ao1 = neighborhood.computeLeafCornerAO(x + c[1][0], y + c[1][1], z + c[1][2], fny);
+                float ao2 = neighborhood.computeLeafCornerAO(x + c[2][0], y + c[2][1], z + c[2][2], fny);
+                float ao3 = neighborhood.computeLeafCornerAO(x + c[3][0], y + c[3][1], z + c[3][2], fny);
+
+                float w0 = neighborhood.computeLeafWindWeight(x + c[0][0], y + c[0][1], z + c[0][2]);
+                float w1 = neighborhood.computeLeafWindWeight(x + c[1][0], y + c[1][1], z + c[1][2]);
+                float w2 = neighborhood.computeLeafWindWeight(x + c[2][0], y + c[2][1], z + c[2][2]);
+                float w3 = neighborhood.computeLeafWindWeight(x + c[3][0], y + c[3][1], z + c[3][2]);
+
                 // 1. Indexed interleaved vertices (4 vertices, 6 indices)
                 int base = verts.size() / 13;
-                verts.add13(x0, y0, z0, 0, 0, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, fnx, fny, fnz);
-                verts.add13(x1, y1, z1, 1, 0, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, fnx, fny, fnz);
-                verts.add13(x2, y2, z2, 1, 1, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, fnx, fny, fnz);
-                verts.add13(x3, y3, z3, 0, 1, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, fnx, fny, fnz);
+                verts.add13(x0, y0, z0, 0, 0, uTileMin, vTileMin, ao0, typeCode, w0, fnx, fny, fnz);
+                verts.add13(x1, y1, z1, 1, 0, uTileMin, vTileMin, ao1, typeCode, w1, fnx, fny, fnz);
+                verts.add13(x2, y2, z2, 1, 1, uTileMin, vTileMin, ao2, typeCode, w2, fnx, fny, fnz);
+                verts.add13(x3, y3, z3, 0, 1, uTileMin, vTileMin, ao3, typeCode, w3, fnx, fny, fnz);
 
                 indices.add6(base, base + 1, base + 2, base, base + 2, base + 3);
 
@@ -229,12 +254,12 @@ public class ChunkMeshBuilder {
                     pos.add9(x0, y0, z0, x1, y1, z1, x2, y2, z2);
                     norm.add9(fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz);
                     uv.add12(0, 0, uTileMin, vTileMin, 1, 0, uTileMin, vTileMin, 1, 1, uTileMin, vTileMin);
-                    col.add9(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+                    col.add9(ao0, typeCode, w0, ao1, typeCode, w1, ao2, typeCode, w2);
 
                     pos.add9(x0, y0, z0, x2, y2, z2, x3, y3, z3);
                     norm.add9(fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz);
                     uv.add12(0, 0, uTileMin, vTileMin, 1, 1, uTileMin, vTileMin, 0, 1, uTileMin, vTileMin);
-                    col.add9(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+                    col.add9(ao0, typeCode, w0, ao2, typeCode, w2, ao3, typeCode, w3);
                 }
             }
         }
@@ -342,35 +367,31 @@ public class ChunkMeshBuilder {
         float fx = wx + 0.5f + jitterX;
         float fz = wz + 0.5f + jitterZ;
 
+        float typeCode = getPlantTypeCode(block);
+
         // Diagonal 1
         addFoliageQuad(fx - w, y, fz - w, fx + w, y, fz + w, fx + w, y + h, fz + w, fx - w, y + h, fz - w,
-            uTileMin, vTileMin, verts, indices, pos, norm, uv, col);
+            uTileMin, vTileMin, typeCode, verts, indices, pos, norm, uv, col);
         // Diagonal 2
         addFoliageQuad(fx - w, y, fz + w, fx + w, y, fz - w, fx + w, y + h, fz - w, fx - w, y + h, fz + w,
-            uTileMin, vTileMin, verts, indices, pos, norm, uv, col);
+            uTileMin, vTileMin, typeCode, verts, indices, pos, norm, uv, col);
     }
 
     private static void addFoliageQuad(
         float x0, float y0, float z0, float x1, float y1, float z1, float x2, float y2, float z2, float x3, float y3, float z3,
-        float uTileMin, float vTileMin,
+        float uTileMin, float vTileMin, float typeCode,
         FloatArrayList verts, IntArrayList indices,
         FloatArrayList pos, FloatArrayList norm, FloatArrayList uv, FloatArrayList col
     ) {
-        // Front Face
-        int base1 = verts.size() / 13;
-        verts.add13(x0, y0, z0, 0, 0, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, 0, 1, 0);
-        verts.add13(x1, y1, z1, 1, 0, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, 0, 1, 0);
-        verts.add13(x2, y2, z2, 1, 1, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, 0, 1, 0);
-        verts.add13(x3, y3, z3, 0, 1, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, 0, 1, 0);
-        indices.add6(base1, base1 + 1, base1 + 2, base1, base1 + 2, base1 + 3);
-
-        // Back Face
-        int base2 = verts.size() / 13;
-        verts.add13(x2, y2, z2, 1, 1, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, 0, 1, 0);
-        verts.add13(x1, y1, z1, 1, 0, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, 0, 1, 0);
-        verts.add13(x0, y0, z0, 0, 0, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, 0, 1, 0);
-        verts.add13(x3, y3, z3, 0, 1, uTileMin, vTileMin, 1.0f, 1.0f, 1.0f, 0, 1, 0);
-        indices.add6(base2, base2 + 1, base2 + 2, base2, base2 + 2, base2 + 3);
+        // Single-sided quad only: ChunkRenderer.renderCutout() already disables GL_CULL_FACE,
+        // cutting cross-foliage triangle count in half without changing appearance.
+        // aColor packs: r = root-to-tip AO (0.62 base -> 1.00 tip), g = plant species, b = wind weight (0.0 base -> 1.0 tip)
+        int base = verts.size() / 13;
+        verts.add13(x0, y0, z0, 0, 0, uTileMin, vTileMin, 0.62f, typeCode, 0.0f, 0, 1, 0);
+        verts.add13(x1, y1, z1, 1, 0, uTileMin, vTileMin, 0.62f, typeCode, 0.0f, 0, 1, 0);
+        verts.add13(x2, y2, z2, 1, 1, uTileMin, vTileMin, 1.00f, typeCode, 1.0f, 0, 1, 0);
+        verts.add13(x3, y3, z3, 0, 1, uTileMin, vTileMin, 1.00f, typeCode, 1.0f, 0, 1, 0);
+        indices.add6(base, base + 1, base + 2, base, base + 2, base + 3);
 
         if (pos != null) {
             pos.add9(x0, y0, z0, x1, y1, z1, x2, y2, z2);
@@ -379,17 +400,8 @@ public class ChunkMeshBuilder {
             norm.add9(0, 1, 0, 0, 1, 0, 0, 1, 0);
             uv.add12(0, 0, uTileMin, vTileMin, 1, 0, uTileMin, vTileMin, 1, 1, uTileMin, vTileMin);
             uv.add12(0, 0, uTileMin, vTileMin, 1, 1, uTileMin, vTileMin, 0, 1, uTileMin, vTileMin);
-            col.add9(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
-            col.add9(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
-
-            pos.add9(x2, y2, z2, x1, y1, z1, x0, y0, z0);
-            pos.add9(x3, y3, z3, x2, y2, z2, x0, y0, z0);
-            norm.add9(0, 1, 0, 0, 1, 0, 0, 1, 0);
-            norm.add9(0, 1, 0, 0, 1, 0, 0, 1, 0);
-            uv.add12(1, 1, uTileMin, vTileMin, 1, 0, uTileMin, vTileMin, 0, 0, uTileMin, vTileMin);
-            uv.add12(0, 1, uTileMin, vTileMin, 1, 1, uTileMin, vTileMin, 0, 0, uTileMin, vTileMin);
-            col.add9(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
-            col.add9(1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+            col.add9(0.62f, typeCode, 0.0f, 0.62f, typeCode, 0.0f, 1.00f, typeCode, 1.0f);
+            col.add9(0.62f, typeCode, 0.0f, 1.00f, typeCode, 1.0f, 1.00f, typeCode, 1.0f);
         }
     }
 
