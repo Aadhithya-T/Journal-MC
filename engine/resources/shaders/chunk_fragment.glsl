@@ -15,6 +15,11 @@ uniform vec3 uGroundAmbientColor;
 uniform vec3 uFogColor;
 uniform float uFogStart;
 uniform float uFogEnd;
+uniform vec3 uRawSunDir;
+uniform vec3 uHorizonWarmColor;
+uniform int uAtmosphericFogEnabled;
+uniform int uFogFancy;
+uniform int uFogOff;
 uniform vec3 uCameraPos;
 uniform float uTime;
 uniform int uIsWater;
@@ -145,14 +150,61 @@ void main() {
     vec3 linearSceneColor;
 
     if (uIsUnderwater == 1) {
-        // Dense aquatic depth fog and light absorption
+        // Dense aquatic depth fog and light absorption (M1 fix preserved verbatim)
         vec3 aquaticTintedRadiance = linearRadiance * vec3(0.65, 0.88, 1.10);
         linearSceneColor = mix(aquaticTintedRadiance, uFogColor, fogFactor);
+    } else if (uAtmosphericFogEnabled == 1 && uFogOff == 0) {
+        // M2.3 Atmospheric Distance Fog: normalized exp-squared aerial perspective,
+        // subtle low-altitude valley mist, and directional sun/twilight in-scattering (Fancy mode).
+        vec3 rawSunDir = normalize(uRawSunDir);
+        float sunElev = clamp(rawSunDir.y, -1.0, 1.0);
+        float dayAmt = smoothstep(0.04, 0.38, sunElev);
+        float twilightAmt = smoothstep(-0.22, 0.05, sunElev) * (1.0 - smoothstep(0.08, 0.38, sunElev));
+        float nightAmt = 1.0 - smoothstep(-0.22, 0.02, sunElev);
+
+        float startDist = uFogStart * 0.85;
+        float t = clamp((vFogDist - startDist) / max(uFogEnd - startDist, 1.0), 0.0, 1.0);
+        float expCurve = (1.0 - exp(-2.8 * t * t)) / (1.0 - exp(-2.8));
+        float aerialFog = mix(expCurve, smoothstep(0.0, 1.0, t), 0.25);
+
+        float combinedFog = aerialFog;
+        vec3 fogTint = uFogColor;
+
+        if (uFogFancy == 1) {
+            // Subtle low-altitude valley mist (starts well past midground so nearby/mid islands stay sharp)
+            float mistHeight = exp(-max(vWorldPos.y - 56.0, 0.0) * 0.085);
+            float mistDist = smoothstep(52.0, 165.0, vFogDist);
+            float mistStrength = 0.09 * dayAmt + 0.15 * twilightAmt + 0.08 * nightAmt;
+            float valleyMist = mistHeight * mistDist * mistStrength;
+            combinedFog = clamp(aerialFog + valleyMist * (1.0 - aerialFog), 0.0, 1.0);
+
+            // Directional sun/twilight in-scattering matching sky_fragment.glsl azimuthal Mie glow
+            vec3 viewDirToFrag = normalize(vWorldPos - uCameraPos);
+            vec2 vXZ = normalize(viewDirToFrag.xz + vec2(1e-5, 0.0));
+            vec2 sXZ = normalize(rawSunDir.xz + vec2(1e-5, 0.0));
+            float hAlign = dot(vXZ, sXZ);
+            float sDot = dot(viewDirToFrag, rawSunDir);
+            float dayScatter = (pow(max(sDot, 0.0), 4.0) * 0.10 + pow(max(hAlign, 0.0), 3.0) * 0.08) * dayAmt;
+            float sunsetScatter = (pow(max(hAlign * 0.5 + 0.5, 0.0), 2.4) * 0.28 + pow(max(sDot, 0.0), 4.0) * 0.24) * twilightAmt;
+            float scatterAmt = clamp(dayScatter + sunsetScatter, 0.0, 0.52);
+            fogTint = mix(uFogColor, uHorizonWarmColor, scatterAmt * smoothstep(0.04, 0.85, combinedFog));
+        }
+
+        fogFactor = combinedFog;
+        if (uIsWater == 1) {
+            // Time-of-day aware marine water fog (keeps sunset/night oceans seamless without electric blue glow)
+            vec3 deepMarine = mix(uWaterDeepColor * (0.28 + 0.72 * max(dayAmt, 0.20)), fogTint, 0.45);
+            vec3 waterFogColor = mix(fogTint, deepMarine, 0.28 * dayAmt + 0.14 * twilightAmt + 0.10 * nightAmt);
+            linearSceneColor = mix(linearRadiance, waterFogColor, combinedFog * 0.85);
+        } else {
+            linearSceneColor = mix(linearRadiance, fogTint, combinedFog);
+        }
     } else if (uIsWater == 1) {
-        // Preserves the distinct blue identity of distant water so lakes don't bleach to white horizon haze
+        // M1 baseline water fog
         vec3 waterFogColor = mix(uFogColor, vec3(0.015, 0.08, 0.32), 0.32);
         linearSceneColor = mix(linearRadiance, waterFogColor, fogFactor * 0.80);
     } else {
+        // M1 baseline linear fog
         linearSceneColor = mix(linearRadiance, uFogColor, fogFactor);
     }
 

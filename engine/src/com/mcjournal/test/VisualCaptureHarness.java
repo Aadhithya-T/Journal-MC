@@ -103,19 +103,47 @@ public class VisualCaptureHarness {
         String label = (args.length > 0 && !args[0].startsWith("--")) ? args[0] : "m0_baseline";
         String compareLabel = (args.length > 1 && !args[1].startsWith("--")) ? args[1] : null;
         boolean verifyRepro = false;
+        boolean extraSunrise = false;
         Float aoOverride = null;
+        Boolean m2SkyOverride = null;
+        Boolean m2CloudsOverride = null;
+        Boolean m2FogOverride = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if ("--verify-repro".equalsIgnoreCase(arg)) {
                 verifyRepro = true;
+            } else if ("--extra-sunrise".equalsIgnoreCase(arg)) {
+                extraSunrise = true;
             } else if ("--ao".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 aoOverride = Float.parseFloat(args[++i]);
+            } else if ("--m1-baseline".equalsIgnoreCase(arg)) {
+                m2SkyOverride = false;
+                m2CloudsOverride = false;
+                m2FogOverride = false;
+            } else if ("--m2-sky".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m2SkyOverride = parseToggle(args[++i], "--m2-sky");
+            } else if ("--m2-clouds".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m2CloudsOverride = parseToggle(args[++i], "--m2-clouds");
+            } else if ("--m2-fog".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m2FogOverride = parseToggle(args[++i], "--m2-fog");
             }
         }
         float prevAo = RenderingConfig.aoMinClamp;
         float prevFixedTime = RenderingConfig.fixedAnimationTime;
+        boolean prevM2Sky = RenderingConfig.m2StylizedSkyEnabled;
+        boolean prevM2Clouds = RenderingConfig.m2CloudsEnabled;
+        boolean prevM2Fog = RenderingConfig.m2AtmosphericFogEnabled;
         if (aoOverride != null) {
             RenderingConfig.aoMinClamp = aoOverride;
+        }
+        if (m2SkyOverride != null) {
+            RenderingConfig.m2StylizedSkyEnabled = m2SkyOverride;
+        }
+        if (m2CloudsOverride != null) {
+            RenderingConfig.m2CloudsEnabled = m2CloudsOverride;
+        }
+        if (m2FogOverride != null) {
+            RenderingConfig.m2AtmosphericFogEnabled = m2FogOverride;
         }
         RenderingConfig.fixedAnimationTime = 0.0f; // Freeze animation clock for pixel-identical captures
 
@@ -126,6 +154,9 @@ public class VisualCaptureHarness {
         System.out.println("  JOURNAL-MC PHASE 2.5 VISUAL CAPTURE HARNESS (label=" + label + ")");
         System.out.println("  Seed=" + SEED + " | " + WIDTH + "x" + HEIGHT + " | RD=" + RENDER_DISTANCE
             + " | FOV=" + FOV + " | aoMinClamp=" + RenderingConfig.aoMinClamp + " | fixedTime=0.0");
+        System.out.println("  M2 toggles: sky=" + RenderingConfig.m2StylizedSkyEnabled
+            + " | clouds=" + RenderingConfig.m2CloudsEnabled
+            + " | fog=" + RenderingConfig.m2AtmosphericFogEnabled);
         System.out.println("=========================================================================");
 
         // Discover canonical viewpoints deterministically using TerrainGenerator
@@ -234,6 +265,29 @@ public class VisualCaptureHarness {
                 }
             }
 
+            // Optional sunrise inspection shot (does not alter the 6 standardized canonical shots)
+            if (extraSunrise) {
+                AtmosphericTimeSystem tmpTime = new AtmosphericTimeSystem();
+                tmpTime.setWorldTimeTicks(350.0);
+                tmpTime.update(0.0, true, true);
+                Vector3f sunriseDir = new Vector3f(tmpTime.getSunDir());
+                float sunriseYaw = yawToward(sunriseDir.x, sunriseDir.z);
+                TerrainGenerator gen = new TerrainGenerator(SEED, WorldBounds.DEFAULT);
+                int[] spot = findOpenLookSpot(gen, EngineConstants.DEFAULT_SPAWN_X, EngineConstants.DEFAULT_SPAWN_Z, 500, sunriseDir.x, sunriseDir.z);
+                int sy = Math.max(TerrainGenerator.SEA_LEVEL + 8, gen.computeHeight(spot[0], spot[1]) + 7);
+                int scx = Math.floorDiv(spot[0], 16);
+                int scz = Math.floorDiv(spot[1], 16);
+                cm.waitForInitialChunks(scx, scz, CHUNK_LOAD_RADIUS);
+                cm.processGpuUploads(renderer.getChunkRenderer());
+                while (cm.hasPendingUploads()) {
+                    cm.processGpuUploads(renderer.getChunkRenderer());
+                }
+                Viewpoint sunriseVp = new Viewpoint("extra_sunrise", "Open sunrise horizon check (tick 350)",
+                    spot[0] + 0.5f, sy, spot[1] + 0.5f, sunriseYaw, -3.0f, 350.0);
+                captureViewpoint(sunriseVp, session, renderer, timeSystem, player, camera, screenManager, window, input, settings,
+                    outDir, new LinkedHashMap<>());
+            }
+
             writeReport(outDir.resolve("CAPTURE_REPORT.md"), label, stats, reproLines);
             System.out.println("\n>>> Capture complete: " + outDir.toAbsolutePath());
         } finally {
@@ -252,8 +306,17 @@ public class VisualCaptureHarness {
             }
             RenderingConfig.aoMinClamp = prevAo;
             RenderingConfig.fixedAnimationTime = prevFixedTime;
+            RenderingConfig.m2StylizedSkyEnabled = prevM2Sky;
+            RenderingConfig.m2CloudsEnabled = prevM2Clouds;
+            RenderingConfig.m2AtmosphericFogEnabled = prevM2Fog;
             deleteDirectory(new File("saves/" + TEMP_WORLD_NAME));
         }
+    }
+
+    private static boolean parseToggle(String value, String flag) {
+        if ("on".equalsIgnoreCase(value) || "true".equalsIgnoreCase(value) || "1".equals(value)) return true;
+        if ("off".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value) || "0".equals(value)) return false;
+        throw new IllegalArgumentException("Expected on/off for " + flag + ", got: " + value);
     }
 
     private static long initHiddenOpenGlWindow() {
@@ -629,6 +692,9 @@ public class VisualCaptureHarness {
         sb.append("- **Load Radius:** `").append(CHUNK_LOAD_RADIUS).append("` chunks synchronously meshed/uploaded before each shot\n");
         sb.append("- **Timing:** `").append(WARMUP_FRAMES).append("` warmup + `").append(TIMED_FRAMES).append("` timed frames (`glFinish()`)\n");
         sb.append("- **AO Min Clamp:** `").append(RenderingConfig.aoMinClamp).append("` | **Fixed Animation Time:** `").append(RenderingConfig.fixedAnimationTime).append("`\n");
+        sb.append("- **M2 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
+          .append("` | `clouds=").append(RenderingConfig.m2CloudsEnabled)
+          .append("` | `fog=").append(RenderingConfig.m2AtmosphericFogEnabled).append("`\n");
         sb.append("- **GL Renderer:** `").append(glGetString(GL_RENDERER)).append("` (`").append(glGetString(GL_VERSION)).append("`)\n\n");
 
         sb.append("## Canonical Viewpoints & Frame Times\n\n");

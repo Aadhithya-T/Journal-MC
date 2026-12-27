@@ -129,11 +129,19 @@ public class GameRenderer {
             }
             Vector3f curFogColor = isUnderwater ? timeSystem.getUnderwaterFogColor() : timeSystem.getHorizonColor();
 
-            // 1. Render Sky Gradient, Sun, Moon & Stars (shares exposure + tone mapping with chunk fog)
+            // 1. Render Sky Gradient, Sun, Moon, Stars & Optional M2.2 Clouds (shares exposure + tone mapping with chunk fog)
             if (isUnderwater) {
-                skyRenderer.render(camera, timeSystem.getSunDir(), timeSystem.getUnderwaterFogColor(), timeSystem.getUnderwaterFogColor(), timeSystem.getSunColor(), timeOfDayFraction, RenderingConfig.exposure);
+                skyRenderer.render(camera, timeSystem.getSunDir(),
+                        timeSystem.getUnderwaterFogColor(), timeSystem.getUnderwaterFogColor(), timeSystem.getUnderwaterFogColor(),
+                        timeSystem.getUnderwaterFogColor(), timeSystem.getUnderwaterFogColor(), timeSystem.getSunColor(),
+                        timeOfDayFraction, RenderingConfig.exposure, curTime, false, false, false);
             } else {
-                skyRenderer.render(camera, timeSystem.getSunDir(), timeSystem.getZenithColor(), timeSystem.getHorizonColor(), timeSystem.getSunColor(), timeOfDayFraction, RenderingConfig.exposure);
+                skyRenderer.render(camera, timeSystem.getSunDir(),
+                        timeSystem.getZenithColor(), timeSystem.getMidSkyColor(), timeSystem.getHorizonColor(),
+                        timeSystem.getHorizonWarmColor(), timeSystem.getAntiSolarColor(), timeSystem.getSunColor(),
+                        timeOfDayFraction, RenderingConfig.exposure, curTime,
+                        RenderingConfig.m2StylizedSkyEnabled, RenderingConfig.m2CloudsEnabled,
+                        RenderingConfig.m2AtmosphericFogEnabled);
             }
 
             // 2. Render 3D Voxel World With Unified Lighting & Fresnel Water
@@ -155,6 +163,13 @@ public class GameRenderer {
             chunkShader.setUniform("uFogColor", curFogColor);
             chunkShader.setUniform("uFogStart", curFogStart);
             chunkShader.setUniform("uFogEnd", curFogEnd);
+            chunkShader.setUniform("uRawSunDir", sunDir);
+            chunkShader.setUniform("uHorizonWarmColor", timeSystem.getHorizonWarmColor());
+            boolean fogOff = (settings != null && settings.fogMode == 2);
+            boolean fogFancy = (settings == null || settings.fogMode == 0);
+            chunkShader.setUniform("uAtmosphericFogEnabled", (RenderingConfig.m2AtmosphericFogEnabled && !isUnderwater) ? 1 : 0);
+            chunkShader.setUniform("uFogFancy", fogFancy ? 1 : 0);
+            chunkShader.setUniform("uFogOff", fogOff ? 1 : 0);
             chunkShader.setUniform("uCameraPos", camera.getPosition());
             chunkShader.setUniform("uTime", curTime);
             chunkShader.setUniform("uExposure", RenderingConfig.exposure);

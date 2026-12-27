@@ -22,7 +22,10 @@ public class AtmosphericTimeSystem {
     private final Vector3f skyAmbientColor = new Vector3f();
     private final Vector3f groundAmbientColor = new Vector3f();
     private final Vector3f zenithColor = new Vector3f();
+    private final Vector3f midSkyColor = new Vector3f();
     private final Vector3f horizonColor = new Vector3f();
+    private final Vector3f horizonWarmColor = new Vector3f();
+    private final Vector3f antiSolarColor = new Vector3f();
     private final Vector3f sunColor = new Vector3f();
     private final Vector3f underwaterFogColor = new Vector3f();
 
@@ -93,18 +96,21 @@ public class AtmosphericTimeSystem {
             tmpDay.z * dayWeight + tmpSunset.z * twilightWeight + tmpNight.z * nightWeight
         );
 
-        // 4. Sky Dome Zenith & Horizon Colors
-        zenithColor.set(
-            RenderingConfig.DAY_ZENITH_COLOR.x * dayWeight + RenderingConfig.SUNSET_ZENITH_COLOR.x * twilightWeight + RenderingConfig.NIGHT_ZENITH_COLOR.x * nightWeight,
-            RenderingConfig.DAY_ZENITH_COLOR.y * dayWeight + RenderingConfig.SUNSET_ZENITH_COLOR.y * twilightWeight + RenderingConfig.NIGHT_ZENITH_COLOR.y * nightWeight,
-            RenderingConfig.DAY_ZENITH_COLOR.z * dayWeight + RenderingConfig.SUNSET_ZENITH_COLOR.z * twilightWeight + RenderingConfig.NIGHT_ZENITH_COLOR.z * nightWeight
-        );
-
-        horizonColor.set(
-            RenderingConfig.DAY_HORIZON_COLOR.x * dayWeight + RenderingConfig.SUNSET_HORIZON_COLOR.x * twilightWeight + RenderingConfig.NIGHT_HORIZON_COLOR.x * nightWeight,
-            RenderingConfig.DAY_HORIZON_COLOR.y * dayWeight + RenderingConfig.SUNSET_HORIZON_COLOR.y * twilightWeight + RenderingConfig.NIGHT_HORIZON_COLOR.y * nightWeight,
-            RenderingConfig.DAY_HORIZON_COLOR.z * dayWeight + RenderingConfig.SUNSET_HORIZON_COLOR.z * twilightWeight + RenderingConfig.NIGHT_HORIZON_COLOR.z * nightWeight
-        );
+        // 4. Sky Dome Zenith, Mid-Sky, Horizon & Scattering Colors
+        // Keep M1 constants untouched when m2StylizedSkyEnabled is false for exact baseline parity.
+        if (RenderingConfig.m2StylizedSkyEnabled) {
+            blendSkyPalette(zenithColor, RenderingConfig.M2_DAY_ZENITH_COLOR, RenderingConfig.M2_SUNSET_ZENITH_COLOR, RenderingConfig.M2_NIGHT_ZENITH_COLOR, dayWeight, twilightWeight, nightWeight);
+            blendSkyPalette(midSkyColor, RenderingConfig.M2_DAY_MID_COLOR, RenderingConfig.M2_SUNSET_MID_COLOR, RenderingConfig.M2_NIGHT_MID_COLOR, dayWeight, twilightWeight, nightWeight);
+            blendSkyPalette(horizonColor, RenderingConfig.M2_DAY_HORIZON_COLOR, RenderingConfig.M2_SUNSET_HORIZON_COLOR, RenderingConfig.M2_NIGHT_HORIZON_COLOR, dayWeight, twilightWeight, nightWeight);
+            blendSkyPalette(horizonWarmColor, RenderingConfig.M2_DAY_HORIZON_WARM_COLOR, RenderingConfig.M2_SUNSET_HORIZON_WARM_COLOR, RenderingConfig.M2_NIGHT_HORIZON_WARM_COLOR, dayWeight, twilightWeight, nightWeight);
+            blendSkyPalette(antiSolarColor, RenderingConfig.M2_DAY_ANTI_SOLAR_COLOR, RenderingConfig.M2_SUNSET_ANTI_SOLAR_COLOR, RenderingConfig.M2_NIGHT_ANTI_SOLAR_COLOR, dayWeight, twilightWeight, nightWeight);
+        } else {
+            blendSkyPalette(zenithColor, RenderingConfig.DAY_ZENITH_COLOR, RenderingConfig.SUNSET_ZENITH_COLOR, RenderingConfig.NIGHT_ZENITH_COLOR, dayWeight, twilightWeight, nightWeight);
+            blendSkyPalette(horizonColor, RenderingConfig.DAY_HORIZON_COLOR, RenderingConfig.SUNSET_HORIZON_COLOR, RenderingConfig.NIGHT_HORIZON_COLOR, dayWeight, twilightWeight, nightWeight);
+            midSkyColor.set(horizonColor);
+            horizonWarmColor.set(horizonColor);
+            antiSolarColor.set(horizonColor);
+        }
 
         sunColor.set(
             RenderingConfig.DAY_SUN_COLOR.x * dayWeight + RenderingConfig.SUNSET_SUN_COLOR.x * twilightWeight + RenderingConfig.NIGHT_MOON_COLOR.x * nightWeight,
@@ -120,6 +126,15 @@ public class AtmosphericTimeSystem {
 
         // Dynamic exposure adaptation: slightly higher at night to preserve silhouette readability
         RenderingConfig.exposure = 1.0f * dayWeight + 1.15f * twilightWeight + 1.35f * nightWeight;
+    }
+
+    private static void blendSkyPalette(Vector3f out, Vector3f day, Vector3f sunset, Vector3f night,
+                                        float dayWeight, float twilightWeight, float nightWeight) {
+        out.set(
+            day.x * dayWeight + sunset.x * twilightWeight + night.x * nightWeight,
+            day.y * dayWeight + sunset.y * twilightWeight + night.y * nightWeight,
+            day.z * dayWeight + sunset.z * twilightWeight + night.z * nightWeight
+        );
     }
 
     private static float smoothstep(float edge0, float edge1, float x) {
@@ -165,8 +180,20 @@ public class AtmosphericTimeSystem {
         return zenithColor;
     }
 
+    public Vector3f getMidSkyColor() {
+        return midSkyColor;
+    }
+
     public Vector3f getHorizonColor() {
         return horizonColor;
+    }
+
+    public Vector3f getHorizonWarmColor() {
+        return horizonWarmColor;
+    }
+
+    public Vector3f getAntiSolarColor() {
+        return antiSolarColor;
     }
 
     public Vector3f getSunColor() {

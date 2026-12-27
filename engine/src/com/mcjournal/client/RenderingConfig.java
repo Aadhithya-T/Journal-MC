@@ -23,7 +23,17 @@ public class RenderingConfig {
     public static float fixedAnimationTime = -1.0f;
 
     // ==========================================
-    // 2. DAYLIGHT BASELINE ILLUMINATION (UNTOUCHED)
+    // 1b. PHASE 2.5 M2 INDEPENDENT FEATURE TOGGLES
+    // ==========================================
+    /** Enables M2.1 stylized sky dome (multi-stop gradient, sunset transitions, natural night sky). False preserves M1 sky verbatim. */
+    public static boolean m2StylizedSkyEnabled = true;
+    /** Enables M2.2 drifting analytical procedural clouds on a curved sky layer. */
+    public static boolean m2CloudsEnabled = true;
+    /** Enables M2.3 atmospheric distance fog (aerial perspective, sun in-scattering, valley mist). */
+    public static boolean m2AtmosphericFogEnabled = true;
+
+    // ==========================================
+    // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f DAY_SUN_COLOR = new Vector3f(1.08f, 1.00f, 0.90f);
     public static final float DAY_SUN_INTENSITY = 0.58f;
@@ -38,7 +48,7 @@ public class RenderingConfig {
     public static final Vector3f DAY_HORIZON_COLOR = new Vector3f(0.90f, 1.12f, 1.42f);
 
     // ==========================================
-    // 3. SUNSET / SUNRISE (UNTOUCHED)
+    // 3. SUNSET / SUNRISE (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f SUNSET_SUN_COLOR = new Vector3f(1.15f, 0.62f, 0.26f);
     public static final float SUNSET_SUN_INTENSITY = 0.48f;
@@ -53,7 +63,7 @@ public class RenderingConfig {
     public static final Vector3f SUNSET_HORIZON_COLOR = new Vector3f(0.92f, 0.56f, 0.34f);
 
     // ==========================================
-    // 4. NIGHT (UNTOUCHED)
+    // 4. NIGHT (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f NIGHT_MOON_COLOR = new Vector3f(0.55f, 0.70f, 0.95f);
     public static final float NIGHT_MOON_INTENSITY = 0.28f;
@@ -66,6 +76,30 @@ public class RenderingConfig {
 
     public static final Vector3f NIGHT_ZENITH_COLOR = new Vector3f(0.04f, 0.06f, 0.14f);
     public static final Vector3f NIGHT_HORIZON_COLOR = new Vector3f(0.10f, 0.14f, 0.24f);
+
+    // ==========================================
+    // 4b. M2 STYLIZED SKY DOME PALETTE (LINEAR HDR, CALIBRATED FOR REINHARD W=1.8)
+    // ==========================================
+    // Day: vibrant cobalt zenith (#357DD6) -> airy azure mid (#63A5E4) -> crisp cyan-blue horizon (#A3CBEE)
+    public static final Vector3f M2_DAY_ZENITH_COLOR = new Vector3f(0.032f, 0.240f, 1.050f);
+    public static final Vector3f M2_DAY_MID_COLOR = new Vector3f(0.135f, 0.500f, 1.280f);
+    public static final Vector3f M2_DAY_HORIZON_COLOR = new Vector3f(0.480f, 0.900f, 1.460f);
+    public static final Vector3f M2_DAY_HORIZON_WARM_COLOR = new Vector3f(0.950f, 0.910f, 0.840f);
+    public static final Vector3f M2_DAY_ANTI_SOLAR_COLOR = new Vector3f(0.360f, 0.680f, 1.260f);
+
+    // Sunset / Dawn: deep twilight indigo (#2B4380) -> dusky rose-violet (#976488) -> glowing apricot-coral (#E9935A)
+    public static final Vector3f M2_SUNSET_ZENITH_COLOR = new Vector3f(0.018f, 0.048f, 0.220f);
+    public static final Vector3f M2_SUNSET_MID_COLOR = new Vector3f(0.340f, 0.120f, 0.260f);
+    public static final Vector3f M2_SUNSET_HORIZON_COLOR = new Vector3f(1.180f, 0.320f, 0.095f);
+    public static final Vector3f M2_SUNSET_HORIZON_WARM_COLOR = new Vector3f(1.450f, 0.560f, 0.080f);
+    public static final Vector3f M2_SUNSET_ANTI_SOLAR_COLOR = new Vector3f(0.240f, 0.155f, 0.360f);
+
+    // Night: velvet midnight navy (#0F152A) -> deep indigo mid (#1A233C) -> misty sapphire horizon (#28344E)
+    public static final Vector3f M2_NIGHT_ZENITH_COLOR = new Vector3f(0.0014f, 0.0030f, 0.0145f);
+    public static final Vector3f M2_NIGHT_MID_COLOR = new Vector3f(0.0048f, 0.0095f, 0.0320f);
+    public static final Vector3f M2_NIGHT_HORIZON_COLOR = new Vector3f(0.0125f, 0.0230f, 0.0580f);
+    public static final Vector3f M2_NIGHT_HORIZON_WARM_COLOR = new Vector3f(0.0380f, 0.0600f, 0.1250f);
+    public static final Vector3f M2_NIGHT_ANTI_SOLAR_COLOR = new Vector3f(0.0080f, 0.0140f, 0.0420f);
 
     // ==========================================
     // 5. ATMOSPHERIC & UNDERWATER FOG
