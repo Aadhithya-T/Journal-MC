@@ -59,6 +59,7 @@ public class ChunkRenderer {
 
     private final Map<ChunkPos, GPUChunkMesh> meshes = new ConcurrentHashMap<>();
     private final List<ChunkPos> visibleChunks = new ArrayList<>(256);
+    private final List<ChunkPos> shadowChunks = new ArrayList<>(256);
     private int lastRenderedChunks = 0;
 
     public void uploadChunkMesh(int cx, int cz, ChunkMeshBuilder.MeshData meshData) {
@@ -235,6 +236,53 @@ public class ChunkRenderer {
         return visibleChunks;
     }
 
+    public int updateShadowVisibility(FrustumCuller lightCuller) {
+        shadowChunks.clear();
+        for (Map.Entry<ChunkPos, GPUChunkMesh> entry : meshes.entrySet()) {
+            ChunkPos pos = entry.getKey();
+            GPUChunkMesh mesh = entry.getValue();
+            if (mesh == null || mesh.isEmpty()) continue;
+            if (mesh.solidIndexCount == 0 && mesh.cutoutIndexCount == 0) continue;
+            if (lightCuller != null && !lightCuller.isChunkInFrustum(pos.x(), pos.z())) {
+                continue;
+            }
+            shadowChunks.add(pos);
+        }
+        return shadowChunks.size();
+    }
+
+    public void renderShadowSolid() {
+        glDisable(GL_BLEND);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+
+        for (int i = 0; i < shadowChunks.size(); i++) {
+            ChunkPos pos = shadowChunks.get(i);
+            GPUChunkMesh mesh = meshes.get(pos);
+            if (mesh != null && mesh.solidVao != 0 && mesh.solidIndexCount > 0) {
+                glBindVertexArray(mesh.solidVao);
+                glDrawElements(GL_TRIANGLES, mesh.solidIndexCount, GL_UNSIGNED_INT, 0);
+            }
+        }
+        glBindVertexArray(0);
+    }
+
+    public void renderShadowCutout() {
+        glDisable(GL_CULL_FACE); // Match main pass so cross-foliage casts silhouette shadows from any angle
+
+        for (int i = 0; i < shadowChunks.size(); i++) {
+            ChunkPos pos = shadowChunks.get(i);
+            GPUChunkMesh mesh = meshes.get(pos);
+            if (mesh != null && mesh.cutoutVao != 0 && mesh.cutoutIndexCount > 0) {
+                glBindVertexArray(mesh.cutoutVao);
+                glDrawElements(GL_TRIANGLES, mesh.cutoutIndexCount, GL_UNSIGNED_INT, 0);
+            }
+        }
+        glBindVertexArray(0);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
+    }
+
     public void renderSolid() {
         glDisable(GL_BLEND);
         glEnable(GL_CULL_FACE);
@@ -335,5 +383,6 @@ public class ChunkRenderer {
         }
         meshes.clear();
         visibleChunks.clear();
+        shadowChunks.clear();
     }
 }

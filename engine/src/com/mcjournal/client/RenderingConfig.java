@@ -41,6 +41,29 @@ public class RenderingConfig {
     public static float m5WindStrength = 1.0f;
 
     // ==========================================
+    // 1c. PHASE 2.5 M6 DIRECTIONAL SHADOW MAPPING
+    // ==========================================
+    /** Enables real-time directional sun shadow mapping (OpenGL 3.3 Core depth FBO). */
+    public static boolean m6ShadowsEnabled = true;
+    /** Square shadow map depth texture resolution (e.g., 1024, 2048, 4096). */
+    public static int m6ShadowResolution = 2048;
+    /** Orthographic shadow frustum half-extent in blocks (72 = 144x144 block coverage). */
+    public static float m6ShadowDistance = 72.0f;
+    /** Direct-sunlight attenuation strength inside cast shadows (ambient sky light remains intact). */
+    public static float m6ShadowStrength = 0.85f;
+    /** PCF filtering mode: 0 = 1-tap hardware bilinear, 1 = 3x3 PCF, 2 = 5x5 PCF. */
+    public static int m6ShadowPcfMode = 1;
+    /** Minimum constant depth bias (prevents acne without peter-panning). */
+    public static float m6ShadowBiasMin = 0.00035f;
+    /** Slope-scaled depth bias multiplied by (1 - dot(N, L)). */
+    public static float m6ShadowBiasSlope = 0.0014f;
+    /** Receiver normal offset in blocks to prevent self-shadow acne tightly at voxel corners. */
+    public static float m6ShadowNormalOffset = 0.042f;
+    /** Shadow pass polygon offset factor/units for watertight voxel faces. */
+    public static float m6ShadowPolyOffsetFactor = 1.6f;
+    public static float m6ShadowPolyOffsetUnits = 2.0f;
+
+    // ==========================================
     // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f DAY_SUN_COLOR = new Vector3f(1.08f, 1.00f, 0.90f);

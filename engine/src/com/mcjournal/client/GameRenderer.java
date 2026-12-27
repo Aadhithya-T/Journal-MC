@@ -24,6 +24,7 @@ public class GameRenderer {
     private HudRenderer hudRenderer;
     private BlockSelectionRenderer blockSelectionRenderer;
     private FirstPersonHandRenderer handRenderer;
+    private ShadowMapRenderer shadowMapRenderer;
 
     private ShaderProgram chunkShader;
     private final FrustumCuller frustumCuller = new FrustumCuller();
@@ -50,6 +51,13 @@ public class GameRenderer {
 
         chunkShader = new ShaderProgram("/shaders/chunk_vertex.glsl", "/shaders/chunk_fragment.glsl");
         atlas.init();
+
+        shadowMapRenderer = new ShadowMapRenderer();
+        shadowMapRenderer.init();
+    }
+
+    public ShadowMapRenderer getShadowMapRenderer() {
+        return shadowMapRenderer;
     }
 
     public HudRenderer getHudRenderer() { return hudRenderer; }
@@ -129,6 +137,12 @@ public class GameRenderer {
             }
             Vector3f curFogColor = isUnderwater ? timeSystem.getUnderwaterFogColor() : timeSystem.getHorizonColor();
 
+            // 0. Render Directional Sun Shadow Map (skipped automatically at night or underwater)
+            boolean shadowsActive = shadowMapRenderer.renderShadowPass(
+                    chunkRenderer, atlas, camera, timeSystem.getSunDir(), curTime, isUnderwater,
+                    window.getFramebufferWidth(), window.getFramebufferHeight()
+            );
+
             // 1. Render Sky Gradient, Sun, Moon, Stars & Optional M2.2 Clouds (shares exposure + tone mapping with chunk fog)
             if (isUnderwater) {
                 skyRenderer.render(camera, timeSystem.getSunDir(),
@@ -201,6 +215,20 @@ public class GameRenderer {
             chunkShader.setUniform("uM5FoliageEnabled", RenderingConfig.m5FoliageEnabled ? 1 : 0);
             chunkShader.setUniform("uWindStrength", RenderingConfig.m5WindStrength);
 
+            // M6 Directional Shadow Map uniforms (bound on texture unit 1; atlas stays on unit 0)
+            chunkShader.setUniform("uShadowsEnabled", shadowsActive ? 1 : 0);
+            chunkShader.setUniform("uLightSpaceMatrix", shadowMapRenderer.getLightSpaceMatrix());
+            chunkShader.setUniform("uShadowFade", shadowMapRenderer.getCurrentShadowFade());
+            chunkShader.setUniform("uShadowStrength", RenderingConfig.m6ShadowStrength);
+            chunkShader.setUniform("uShadowTexelSize", shadowMapRenderer.getTexelSize());
+            chunkShader.setUniform("uShadowPcfMode", RenderingConfig.m6ShadowPcfMode);
+            chunkShader.setUniform("uShadowBiasMin", RenderingConfig.m6ShadowBiasMin);
+            chunkShader.setUniform("uShadowBiasSlope", RenderingConfig.m6ShadowBiasSlope);
+            chunkShader.setUniform("uShadowNormalOffset", RenderingConfig.m6ShadowNormalOffset);
+            shadowMapRenderer.bindDepthTexture(1);
+            chunkShader.setUniform("uShadowMap", 1);
+            atlas.bind(0);
+
             // 1. Render Solid Geometry
             chunkShader.setUniform("uIsWater", 0);
             chunkShader.setUniform("uIsCutout", 0);
@@ -224,6 +252,8 @@ public class GameRenderer {
             chunkRenderer.renderWater(isUnderwater);
 
             chunkShader.unbind();
+            shadowMapRenderer.unbindDepthTexture(1);
+            atlas.bind(0);
             atlas.unbind();
 
             // 3. Render Block Selection Outline
@@ -295,6 +325,7 @@ public class GameRenderer {
     }
 
     public void cleanup() {
+        if (shadowMapRenderer != null) shadowMapRenderer.cleanup();
         if (chunkShader != null) chunkShader.cleanup();
         if (skyRenderer != null) skyRenderer.cleanup();
         if (atlas != null) atlas.cleanup();

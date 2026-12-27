@@ -106,6 +106,7 @@ public class VisualCaptureHarness {
         boolean extraSunrise = false;
         boolean m4Suite = false;
         boolean m5Suite = false;
+        boolean m6Suite = false;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
         Float aoOverride = null;
@@ -115,6 +116,11 @@ public class VisualCaptureHarness {
         Boolean m3VariationOverride = null;
         Boolean m4WaterOverride = null;
         Boolean m5FoliageOverride = null;
+        Boolean m6ShadowsOverride = null;
+        Integer shadowResOverride = null;
+        Float shadowDistOverride = null;
+        Float shadowStrengthOverride = null;
+        Integer shadowPcfOverride = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if ("--verify-repro".equalsIgnoreCase(arg)) {
@@ -125,6 +131,8 @@ public class VisualCaptureHarness {
                 m4Suite = true;
             } else if ("--m5-suite".equalsIgnoreCase(arg)) {
                 m5Suite = true;
+            } else if ("--m6-suite".equalsIgnoreCase(arg)) {
+                m6Suite = true;
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 benchRuns = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--anim-time".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -147,6 +155,16 @@ public class VisualCaptureHarness {
                 m4WaterOverride = parseToggle(args[++i], "--m4-water");
             } else if ("--m5-foliage".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 m5FoliageOverride = parseToggle(args[++i], "--m5-foliage");
+            } else if ("--m6-shadows".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m6ShadowsOverride = parseToggle(args[++i], "--m6-shadows");
+            } else if ("--shadow-res".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                shadowResOverride = Integer.parseInt(args[++i]);
+            } else if ("--shadow-dist".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                shadowDistOverride = Float.parseFloat(args[++i]);
+            } else if ("--shadow-strength".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                shadowStrengthOverride = Float.parseFloat(args[++i]);
+            } else if ("--shadow-pcf".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                shadowPcfOverride = Integer.parseInt(args[++i]);
             }
         }
         float prevAo = RenderingConfig.aoMinClamp;
@@ -157,6 +175,11 @@ public class VisualCaptureHarness {
         boolean prevM3Var = RenderingConfig.m3SurfaceVariationEnabled;
         boolean prevM4Water = RenderingConfig.m4StylizedWaterEnabled;
         boolean prevM5Foliage = RenderingConfig.m5FoliageEnabled;
+        boolean prevM6Shadows = RenderingConfig.m6ShadowsEnabled;
+        int prevShadowRes = RenderingConfig.m6ShadowResolution;
+        float prevShadowDist = RenderingConfig.m6ShadowDistance;
+        float prevShadowStrength = RenderingConfig.m6ShadowStrength;
+        int prevShadowPcf = RenderingConfig.m6ShadowPcfMode;
         if (aoOverride != null) {
             RenderingConfig.aoMinClamp = aoOverride;
         }
@@ -178,6 +201,21 @@ public class VisualCaptureHarness {
         if (m5FoliageOverride != null) {
             RenderingConfig.m5FoliageEnabled = m5FoliageOverride;
         }
+        if (m6ShadowsOverride != null) {
+            RenderingConfig.m6ShadowsEnabled = m6ShadowsOverride;
+        }
+        if (shadowResOverride != null) {
+            RenderingConfig.m6ShadowResolution = shadowResOverride;
+        }
+        if (shadowDistOverride != null) {
+            RenderingConfig.m6ShadowDistance = shadowDistOverride;
+        }
+        if (shadowStrengthOverride != null) {
+            RenderingConfig.m6ShadowStrength = shadowStrengthOverride;
+        }
+        if (shadowPcfOverride != null) {
+            RenderingConfig.m6ShadowPcfMode = shadowPcfOverride;
+        }
         RenderingConfig.fixedAnimationTime = fixedAnimTime; // Freeze animation clock for pixel-identical captures
 
         Path outDir = OUT_ROOT.resolve(label);
@@ -193,12 +231,16 @@ public class VisualCaptureHarness {
             + " | m3Var=" + RenderingConfig.m3SurfaceVariationEnabled
             + " | m4Water=" + RenderingConfig.m4StylizedWaterEnabled
             + " | m5Foliage=" + RenderingConfig.m5FoliageEnabled
+            + " | m6Shadows=" + RenderingConfig.m6ShadowsEnabled
+            + " (res=" + RenderingConfig.m6ShadowResolution + ", dist=" + RenderingConfig.m6ShadowDistance
+            + ", str=" + RenderingConfig.m6ShadowStrength + ", pcf=" + RenderingConfig.m6ShadowPcfMode + ")"
             + " | benchRuns=" + benchRuns
-            + (m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = m5Suite ? resolveM5FoliageViewpoints()
+        List<Viewpoint> viewpoints = m6Suite ? resolveM6ShadowViewpoints()
+            : m5Suite ? resolveM5FoliageViewpoints()
             : m4Suite ? resolveM4WaterViewpoints()
             : resolveCanonicalViewpoints();
         for (Viewpoint vp : viewpoints) {
@@ -251,6 +293,13 @@ public class VisualCaptureHarness {
             cm.processGpuUploads(renderer.getChunkRenderer());
             while (cm.hasPendingUploads()) {
                 cm.processGpuUploads(renderer.getChunkRenderer());
+            }
+            if (m6Suite) {
+                placeM6ContactTestStructure(cm, viewpoints.get(6));
+                cm.processGpuUploads(renderer.getChunkRenderer());
+                while (cm.hasPendingUploads()) {
+                    cm.processGpuUploads(renderer.getChunkRenderer());
+                }
             }
             System.out.println("  [PRELOAD] Total loaded chunks: " + cm.getLoadedChunkCount());
 
@@ -352,6 +401,11 @@ public class VisualCaptureHarness {
             RenderingConfig.m3SurfaceVariationEnabled = prevM3Var;
             RenderingConfig.m4StylizedWaterEnabled = prevM4Water;
             RenderingConfig.m5FoliageEnabled = prevM5Foliage;
+            RenderingConfig.m6ShadowsEnabled = prevM6Shadows;
+            RenderingConfig.m6ShadowResolution = prevShadowRes;
+            RenderingConfig.m6ShadowDistance = prevShadowDist;
+            RenderingConfig.m6ShadowStrength = prevShadowStrength;
+            RenderingConfig.m6ShadowPcfMode = prevShadowPcf;
             deleteDirectory(new File("saves/" + TEMP_WORLD_NAME));
         }
     }
@@ -618,6 +672,287 @@ public class VisualCaptureHarness {
         );
     }
 
+    private static List<Viewpoint> resolveM6ShadowViewpoints() {
+        TerrainGenerator gen = new TerrainGenerator(SEED, WorldBounds.DEFAULT);
+        BiomeSampler bs = gen.getBiomeSampler();
+        int cx0 = EngineConstants.DEFAULT_SPAWN_X;
+        int cz0 = EngineConstants.DEFAULT_SPAWN_Z;
+
+        int[] plains = findBiomeSpot(gen, bs, "plains", cx0, cz0, 500, 16, TerrainGenerator.SEA_LEVEL + 2, 85);
+        int plainsY = gen.computeHeight(plains[0], plains[1]);
+
+        int[] forest = findBiomeSpot(gen, bs, "forest", cx0, cz0, 900, 16, TerrainGenerator.SEA_LEVEL + 2, 95);
+        int forestY = gen.computeHeight(forest[0], forest[1]);
+
+        int[] mtn = findHighestSlopeSpot(gen, bs, cx0, cz0, 1000);
+        int mtnStandY = Math.max(TerrainGenerator.SEA_LEVEL + 12, gen.computeHeight(mtn[0], mtn[1]) + 10);
+        float mtnYaw = yawToward(mtn[2] - mtn[0], mtn[3] - mtn[1]);
+
+        // Structure contact-shadow test pavilion anchored on dry flat land well away from m6_01/m6_06
+        int[] structSpot = findFlatDrySpot(gen, bs, plains[0] + 96, plains[1] - 96, 420);
+        int sx = structSpot[0];
+        int sz = structSpot[1];
+        int sy = Math.max(TerrainGenerator.SEA_LEVEL + 2, gen.computeHeight(sx, sz));
+        // Stand diagonally south-west looking across sunlit pavilion, pillar, leaf pergola, and cast ground shadows
+        float structCamX = sx - 10.5f;
+        float structCamZ = sz + 12.5f;
+        int structCamGround = Math.max(sy, gen.computeHeight((int) Math.floor(structCamX), (int) Math.floor(structCamZ)));
+        float structCamY = structCamGround + 5.8f;
+        float structYaw = yawToward((sx + 2.2f) - structCamX, (sz + 0.5f) - structCamZ);
+
+        // Land/tree-rich overlooks for dramatic long golden sunset & sunrise shadows
+        AtmosphericTimeSystem tmpTime = new AtmosphericTimeSystem();
+        tmpTime.setWorldTimeTicks(11450.0); // sunY ~ 0.17 (full shadowFade, golden long shadows)
+        tmpTime.update(0.0, true, true);
+        Vector3f sunsetDir = new Vector3f(tmpTime.getSunDir());
+        int[] sunsetSpot = findLandShadowSpot(gen, bs, cx0, cz0, 750, -sunsetDir.x, -sunsetDir.z);
+        int sunsetY = Math.max(TerrainGenerator.SEA_LEVEL + 8, gen.computeHeight(sunsetSpot[0], sunsetSpot[1]) + 8);
+        // Look slightly perpendicular/across the sun direction so long tree/hill shadows stretch diagonally across frame
+        float sunsetYaw = yawToward(-sunsetDir.z * 0.7f - sunsetDir.x * 0.7f, sunsetDir.x * 0.7f - sunsetDir.z * 0.7f);
+
+        tmpTime.setWorldTimeTicks(520.0); // sunY ~ 0.16 (crisp early morning sunrise shadows)
+        tmpTime.update(0.0, true, true);
+        Vector3f sunriseDir = new Vector3f(tmpTime.getSunDir());
+        int[] sunriseSpot = findLandShadowSpot(gen, bs, cx0, cz0, 750, -sunriseDir.x, -sunriseDir.z);
+        int sunriseY = Math.max(TerrainGenerator.SEA_LEVEL + 8, gen.computeHeight(sunriseSpot[0], sunriseSpot[1]) + 8);
+        float sunriseYaw = yawToward(sunriseDir.z * 0.7f - sunriseDir.x * 0.7f, -sunriseDir.x * 0.7f - sunriseDir.z * 0.7f);
+
+        tmpTime.setWorldTimeTicks(22200.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f moonDir = new Vector3f(tmpTime.getSunDir()).negate();
+        float nightYaw = yawToward(moonDir.x, moonDir.z);
+
+        // Find a natural exposed cliff overhang / cave entrance with unobstructed open-air sightline
+        int[] overhang = findOverhangSpot(gen, cx0, cz0, 720);
+
+        return List.of(
+            new Viewpoint("m6_01_plains_noon", "Open plains at high noon (acne & shadow contact check)",
+                plains[0] + 0.5f, plainsY + 6.0f, plains[1] + 0.5f, 35.0f, 10.0f, 6000.0),
+            new Viewpoint("m6_02_forest_shadows", "Forest canopy casting perforated shadows (mid-morning sun)",
+                forest[0] + 0.5f, forestY + 5.5f, forest[1] + 0.5f, 120.0f, 12.0f, 3200.0),
+            new Viewpoint("m6_03_mountain_terrain", "Mountain ridges with angled directional cross-lighting",
+                mtn[0] + 0.5f, mtnStandY, mtn[1] + 0.5f, mtnYaw, -2.0f, 3600.0),
+            new Viewpoint("m6_04_sunset_long", "Golden sunset with long directional terrain/tree shadows (tick 11450)",
+                sunsetSpot[0] + 0.5f, sunsetY, sunsetSpot[1] + 0.5f, sunsetYaw, 11.0f, 11450.0),
+            new Viewpoint("m6_05_sunrise", "Early sunrise with warm directional terrain/tree shadows (tick 520)",
+                sunriseSpot[0] + 0.5f, sunriseY, sunriseSpot[1] + 0.5f, sunriseYaw, 11.0f, 520.0),
+            new Viewpoint("m6_06_night_atmosphere", "Night moonlit scene confirming zero daytime sun shadows",
+                plains[0] + 0.5f, plainsY + 4.0f, plains[1] + 0.5f, nightYaw, -18.0f, 22200.0),
+            new Viewpoint("m6_07_structure_contact", "Harness pavilion: stone plinth, pillars, roof overhang & leaf pergola",
+                structCamX, structCamY, structCamZ, structYaw, 15.0f, 3200.0),
+            new Viewpoint("m6_08_overhang_cave", "Natural terrain overhang/cave shadow transition",
+                overhang[0] + 0.5f, overhang[1] + 0.5f, overhang[2] + 0.5f, overhang[3], 6.0f, 4500.0)
+        );
+    }
+
+    private static int[] findFlatDrySpot(TerrainGenerator gen, BiomeSampler bs, int cx0, int cz0, int maxRadius) {
+        int bestX = cx0, bestZ = cz0, bestSpread = Integer.MAX_VALUE;
+        for (int r = 0; r <= maxRadius; r += 16) {
+            for (int dz = -r; dz <= r; dz += 16) {
+                for (int dx = -r; dx <= r; dx += 16) {
+                    if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
+                    int wx = cx0 + dx;
+                    int wz = cz0 + dz;
+                    if (wx < 300 || wx > 2200 || wz < 300 || wz > 2200) continue;
+                    int minH = Integer.MAX_VALUE, maxH = Integer.MIN_VALUE;
+                    boolean dry = true;
+                    for (int oz = -10; oz <= 12; oz += 4) {
+                        for (int ox = -10; ox <= 10; ox += 4) {
+                            int h = gen.computeHeight(wx + ox, wz + oz);
+                            if (h <= TerrainGenerator.SEA_LEVEL + 2) { dry = false; break; }
+                            if (h < minH) minH = h;
+                            if (h > maxH) maxH = h;
+                        }
+                        if (!dry) break;
+                    }
+                    if (!dry) continue;
+                    int spread = maxH - minH;
+                    if (spread <= 2) {
+                        return new int[]{wx, wz};
+                    }
+                    if (spread < bestSpread) {
+                        bestSpread = spread;
+                        bestX = wx;
+                        bestZ = wz;
+                    }
+                }
+            }
+        }
+        return new int[]{bestX, bestZ};
+    }
+
+    private static int[] findLandShadowSpot(TerrainGenerator gen, BiomeSampler bs, int cx0, int cz0, int maxRadius, float shadowX, float shadowZ) {
+        int bestX = cx0, bestZ = cz0, bestScore = Integer.MIN_VALUE;
+        for (int r = 32; r <= maxRadius; r += 32) {
+            for (int dz = -r; dz <= r; dz += 32) {
+                for (int dx = -r; dx <= r; dx += 32) {
+                    if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
+                    int wx = cx0 + dx;
+                    int wz = cz0 + dz;
+                    if (wx < 300 || wx > 2200 || wz < 300 || wz > 2200) continue;
+                    int h = gen.computeHeight(wx, wz);
+                    if (h < TerrainGenerator.SEA_LEVEL + 4 || h > 95) continue;
+                    Biome b = bs.getBiome(wx, wz);
+                    boolean isForestOrPlains = "forest".equals(b.getId()) || "plains".equals(b.getId());
+                    if (!isForestOrPlains) continue;
+                    int dryCount = 0;
+                    int relief = 0;
+                    for (int oz = -48; oz <= 48; oz += 16) {
+                        for (int ox = -48; ox <= 48; ox += 16) {
+                            int nh = gen.computeHeight(wx + ox, wz + oz);
+                            if (nh > TerrainGenerator.SEA_LEVEL + 1) dryCount++;
+                            relief += Math.min(20, Math.abs(nh - h));
+                        }
+                    }
+                    if (dryCount < 32) continue;
+                    int score = ("forest".equals(b.getId()) ? 40 : 15) + dryCount * 2 + relief;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestX = wx;
+                        bestZ = wz;
+                    }
+                }
+            }
+        }
+        return new int[]{bestX, bestZ};
+    }
+
+    private static int[] findOverhangSpot(TerrainGenerator gen, int cx0, int cz0, int maxRadius) {
+        int fcx0 = Math.floorDiv(cx0, 16);
+        int fcz0 = Math.floorDiv(cz0, 16);
+        int[][] dirs = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{-1,1},{1,-1},{-1,-1}};
+        for (int r = 1; r <= Math.max(2, maxRadius / 16); r++) {
+            for (int cz = fcz0 - r; cz <= fcz0 + r; cz++) {
+                for (int cx = fcx0 - r; cx <= fcx0 + r; cx++) {
+                    if (Math.abs(cx - fcx0) != r && Math.abs(cz - fcz0) != r) continue;
+                    com.mcjournal.Chunk ch = gen.generateChunk(cx, cz);
+                    for (int lz = 3; lz <= 12; lz += 3) {
+                        for (int lx = 3; lx <= 12; lx += 3) {
+                            int wx = cx * 16 + lx;
+                            int wz = cz * 16 + lz;
+                            int surf = gen.computeHeight(wx, wz);
+                            if (surf <= TerrainGenerator.SEA_LEVEL + 8 || surf > 135) continue;
+                            for (int y = surf - 2; y >= TerrainGenerator.SEA_LEVEL + 3; y--) {
+                                int roofId = ch.getStateId(lx, y + 2, lz);
+                                boolean solidRoof = roofId != 0 && !com.mcjournal.block.BlockStateRegistry.getStateById(roofId).isLeaves();
+                                boolean airPocket = ch.getStateId(lx, y + 1, lz) == 0 && ch.getStateId(lx, y, lz) == 0
+                                        && ch.getStateId(lx, y - 1, lz) == 0 && ch.getStateId(lx, y - 2, lz) == 0;
+                                boolean solidFloor = y - 3 > 1 && ch.getStateId(lx, y - 3, lz) != 0;
+                                if (!solidRoof || !airPocket || !solidFloor) continue;
+                                for (int[] d : dirs) {
+                                    // Require completely open air ray from camera (9 blocks away) right into cave mouth
+                                    boolean clearSightline = true;
+                                    for (int step = 3; step <= 10; step++) {
+                                        int sx = wx + d[0] * step;
+                                        int sz = wz + d[1] * step;
+                                        if (gen.computeHeight(sx, sz) > y - 1) {
+                                            clearSightline = false;
+                                            break;
+                                        }
+                                    }
+                                    if (!clearSightline) continue;
+                                    int ox = wx + d[0] * 10;
+                                    int oz = wz + d[1] * 10;
+                                    int camY = Math.max(y, gen.computeHeight(ox, oz) + 2);
+                                    if (camY <= y + 2) {
+                                        return new int[]{ox, camY, oz, (int) yawToward(wx - ox, wz - oz)};
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Fallback: steep mountain valley cliff shadow framing
+        int[] mtn = findHighestSlopeSpot(gen, gen.getBiomeSampler(), cx0, cz0, 900);
+        int standY = Math.max(TerrainGenerator.SEA_LEVEL + 14, gen.computeHeight(mtn[0], mtn[1]) + 6);
+        return new int[]{mtn[0], standY, mtn[1], (int) yawToward(mtn[2] - mtn[0], mtn[3] - mtn[1])};
+    }
+
+    /**
+     * Deterministically builds a small cobblestone, oak-log, and leaf-pergola shelter in the
+     * temporary capture world ONLY (never modifies TerrainGenerator or user saves) so M6.5 can
+     * inspect pillar/wall contact shadows, roof overhangs, doorway depth, and cutout pergola shadows.
+     */
+    private static void placeM6ContactTestStructure(ChunkManager cm, Viewpoint structVp) {
+        int baseX = (int) Math.floor(structVp.x + 10.5f);
+        int baseZ = (int) Math.floor(structVp.z - 12.5f);
+        int groundY = (int) Math.floor(structVp.y - 5.8f);
+        com.mcjournal.block.BlockState cobble = com.mcjournal.block.Blocks.COBBLESTONE.getDefaultState();
+        com.mcjournal.block.BlockState stone = com.mcjournal.block.Blocks.STONE.getDefaultState();
+        com.mcjournal.block.BlockState oakLog = com.mcjournal.block.Blocks.OAK_LOG.getDefaultState();
+        com.mcjournal.block.BlockState oakLeaves = com.mcjournal.block.Blocks.OAK_LEAVES.getDefaultState();
+        com.mcjournal.block.BlockState air = com.mcjournal.block.Blocks.AIR.getDefaultState();
+
+        // Ensure surrounding plaza (including camera line of sight) is clear & level grass/cobble
+        com.mcjournal.block.BlockState grass = com.mcjournal.block.Blocks.GRASS.getDefaultState();
+        for (int dx = -12; dx <= 10; dx++) {
+            for (int dz = -6; dz <= 14; dz++) {
+                int wx = baseX + dx;
+                int wz = baseZ + dz;
+                for (int y = groundY - 4; y <= groundY; y++) {
+                    if (dx >= -4 && dx <= 8 && dz >= -4 && dz <= 6 && y == groundY) {
+                        cm.setBlockStateAt(wx, y, wz, (dx >= -3 && dx <= 3 && dz >= -3 && dz <= 3) ? cobble : grass);
+                    } else if (y < groundY) {
+                        cm.setBlockStateAt(wx, y, wz, stone);
+                    } else {
+                        cm.setBlockStateAt(wx, y, wz, grass);
+                    }
+                }
+                for (int y = groundY + 1; y <= groundY + 9; y++) {
+                    cm.setBlockStateAt(wx, y, wz, air);
+                }
+            }
+        }
+        // Shelter walls (7x7 footprint, front doorway open toward camera)
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dz = -3; dz <= 3; dz++) {
+                boolean isCorner = Math.abs(dx) == 3 && Math.abs(dz) == 3;
+                boolean isEdge = Math.abs(dx) == 3 || Math.abs(dz) == 3;
+                if (!isEdge) continue;
+                for (int y = groundY + 1; y <= groundY + 4; y++) {
+                    boolean doorGap = (dz == 3 && dx >= -1 && dx <= 1 && y <= groundY + 3);
+                    boolean windowGap = ((dx == -3 || dx == 3) && dz == 0 && y == groundY + 2);
+                    if (doorGap || windowGap) continue;
+                    cm.setBlockStateAt(baseX + dx, y, baseZ + dz, isCorner ? oakLog : cobble);
+                }
+            }
+        }
+        // Overhanging flat cobblestone + stone trim roof (+1 block eaves for clear contact shadow band)
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                cm.setBlockStateAt(baseX + dx, groundY + 5, baseZ + dz,
+                        (Math.abs(dx) == 4 || Math.abs(dz) == 4) ? cobble : stone);
+            }
+        }
+        // Adjacent oak leaf pergola casting perforated cutout shadows onto sunlit ground
+        for (int y = groundY + 1; y <= groundY + 4; y++) {
+            cm.setBlockStateAt(baseX + 7, y, baseZ - 2, oakLog);
+            cm.setBlockStateAt(baseX + 7, y, baseZ + 2, oakLog);
+        }
+        for (int dx = 4; dx <= 8; dx++) {
+            for (int dz = -3; dz <= 3; dz++) {
+                cm.setBlockStateAt(baseX + dx, groundY + 5, baseZ + dz, oakLeaves);
+            }
+        }
+        // Free-standing stone pillar in front for crisp ground shadow check
+        for (int y = groundY + 1; y <= groundY + 4; y++) {
+            cm.setBlockStateAt(baseX - 3, y, baseZ + 5, stone);
+        }
+        cm.flushDirtyChunks();
+        // Rebuild dirty chunks synchronously so contact structure renders immediately
+        int minCx = Math.floorDiv(baseX - 13, 16);
+        int maxCx = Math.floorDiv(baseX + 11, 16);
+        int minCz = Math.floorDiv(baseZ - 7, 16);
+        int maxCz = Math.floorDiv(baseZ + 15, 16);
+        for (int cz = minCz - 1; cz <= maxCz + 1; cz++) {
+            for (int cx = minCx - 1; cx <= maxCx + 1; cx++) {
+                cm.rebuildSingleMesh(cx, cz);
+            }
+        }
+    }
+
     private static int[] findBiomeSpot(TerrainGenerator gen, BiomeSampler bs, String targetId,
                                        int cx0, int cz0, int maxRadius, int step, int minH, int maxH) {
         for (int r = 0; r <= maxRadius; r += step) {
@@ -809,10 +1144,13 @@ public class VisualCaptureHarness {
         String pngName = vp.id + ".png";
         if (outDir != null) {
             ImageIO.write(img, "PNG", outDir.resolve(pngName).toFile());
-            System.out.printf("  [SHOT] %-22s avg=%.2fms p50=%.2fms p95=%.2fms chunks=%d/%d sunY=%.3f%n",
+            ShadowMapRenderer smr = renderer.getShadowMapRenderer();
+            System.out.printf("  [SHOT] %-22s avg=%.2fms p50=%.2fms p95=%.2fms chunks=%d/%d sh=%d(%.2fms) sunY=%.3f%n",
                 vp.id, avgMs, p50Ms, p95Ms,
                 renderer.getChunkRenderer().getLastRenderedChunks(),
                 cm.getLoadedChunkCount(),
+                smr != null ? smr.getLastShadowChunks() : 0,
+                smr != null ? smr.getLastCpuPassMs() : 0.0,
                 sunDir.y);
         }
 
@@ -901,12 +1239,17 @@ public class VisualCaptureHarness {
         sb.append("- **Load Radius:** `").append(CHUNK_LOAD_RADIUS).append("` chunks synchronously meshed/uploaded before each shot\n");
         sb.append("- **Timing:** `").append(WARMUP_FRAMES).append("` warmup + `").append(TIMED_FRAMES).append("` timed frames (`glFinish()`)\n");
         sb.append("- **AO Min Clamp:** `").append(RenderingConfig.aoMinClamp).append("` | **Fixed Animation Time:** `").append(RenderingConfig.fixedAnimationTime).append("`\n");
-        sb.append("- **M2–M5 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
+        sb.append("- **M2–M6 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
           .append("` | `clouds=").append(RenderingConfig.m2CloudsEnabled)
           .append("` | `fog=").append(RenderingConfig.m2AtmosphericFogEnabled)
           .append("` | `m3Var=").append(RenderingConfig.m3SurfaceVariationEnabled)
           .append("` | `m4Water=").append(RenderingConfig.m4StylizedWaterEnabled)
-          .append("` | `m5Foliage=").append(RenderingConfig.m5FoliageEnabled).append("`\n");
+          .append("` | `m5Foliage=").append(RenderingConfig.m5FoliageEnabled)
+          .append("` | `m6Shadows=").append(RenderingConfig.m6ShadowsEnabled)
+          .append(" (res=").append(RenderingConfig.m6ShadowResolution)
+          .append(", dist=").append(RenderingConfig.m6ShadowDistance)
+          .append(", str=").append(RenderingConfig.m6ShadowStrength)
+          .append(", pcf=").append(RenderingConfig.m6ShadowPcfMode).append(")`\n");
         sb.append("- **GL Renderer:** `").append(glGetString(GL_RENDERER)).append("` (`").append(glGetString(GL_VERSION)).append("`)\n\n");
 
         sb.append("## Canonical Viewpoints & Frame Times\n\n");

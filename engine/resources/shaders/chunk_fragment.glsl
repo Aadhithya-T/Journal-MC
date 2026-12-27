@@ -53,7 +53,78 @@ uniform vec3 uM4WaterDeepColor;
 uniform float uM4WaterFresnelF0;
 uniform float uM4WaterAbsorptionMu;
 
+// M6 Directional Shadow Map uniforms
+uniform sampler2DShadow uShadowMap;
+uniform mat4 uLightSpaceMatrix;
+uniform int uShadowsEnabled;
+uniform float uShadowFade;
+uniform float uShadowStrength;
+uniform float uShadowTexelSize;
+uniform int uShadowPcfMode;
+uniform float uShadowBiasMin;
+uniform float uShadowBiasSlope;
+uniform float uShadowNormalOffset;
+
 out vec4 fragColor;
+
+float computeShadowVisibility(vec3 worldPos, vec3 norm, vec3 lightDir, float rawNdotL) {
+    if (uShadowsEnabled == 0 || uShadowFade <= 0.001 || uShadowStrength <= 0.001) {
+        return 1.0;
+    }
+
+    // Small receiver normal offset tightens contact shadows while suppressing self-shadow acne
+    float normalScale = (uIsFoliage == 1) ? 0.45 : (1.0 - 0.50 * rawNdotL);
+    vec3 offsetPos = worldPos + norm * (uShadowNormalOffset * normalScale);
+
+    vec4 lightClip = uLightSpaceMatrix * vec4(offsetPos, 1.0);
+    vec3 projCoords = lightClip.xyz / lightClip.w;
+    projCoords = projCoords * 0.5 + 0.5;
+
+    // Outside depth box -> fully lit
+    if (projCoords.z > 1.0 || projCoords.z < 0.0
+        || projCoords.x <= 0.0 || projCoords.x >= 1.0
+        || projCoords.y <= 0.0 || projCoords.y >= 1.0) {
+        return 1.0;
+    }
+
+    // Smoothly fade shadows out near the ortho frustum edge (zero hard rectangular boundary)
+    float edgeDist = max(abs(projCoords.x - 0.5), abs(projCoords.y - 0.5));
+    float edgeFade = 1.0 - smoothstep(0.41, 0.495, edgeDist);
+    if (edgeFade <= 0.001) {
+        return 1.0;
+    }
+
+    float baseBias = (uIsFoliage == 1)
+        ? max(uShadowBiasMin * 3.0, uShadowBiasSlope * 0.85)
+        : max(uShadowBiasSlope * (1.0 - rawNdotL), uShadowBiasMin);
+    float compareDepth = projCoords.z - baseBias;
+
+    float lit = 0.0;
+    if (uShadowPcfMode == 0) {
+        lit = texture(uShadowMap, vec3(projCoords.xy, compareDepth));
+    } else if (uShadowPcfMode == 2) {
+        // 5x5 hardware bilinear PCF (ultra-soft option)
+        for (int y = -2; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
+                vec2 offset = vec2(float(x), float(y)) * uShadowTexelSize;
+                lit += texture(uShadowMap, vec3(projCoords.xy + offset, compareDepth));
+            }
+        }
+        lit /= 25.0;
+    } else {
+        // Default: 3x3 hardware bilinear PCF (balanced crispness & softness)
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                vec2 offset = vec2(float(x), float(y)) * uShadowTexelSize;
+                lit += texture(uShadowMap, vec3(projCoords.xy + offset, compareDepth));
+            }
+        }
+        lit /= 9.0;
+    }
+
+    float effectiveWeight = uShadowFade * uShadowStrength * edgeFade;
+    return mix(1.0, lit, effectiveWeight);
+}
 
 void main() {
     // 1. Texture Sample with Greedy Sub-Tile Atlas Wrapping & Seam-free Mipmapping
@@ -83,7 +154,8 @@ void main() {
     float rawNdotL = clamp(dot(norm, lightDir), 0.0, 1.0);
     float halfNdotL = dot(norm, lightDir) * 0.5 + 0.5;
     float NdotL = mix(rawNdotL, halfNdotL * halfNdotL, 0.50);
-    vec3 directIllum = uDirectLightColor * NdotL;
+    float shadowVis = computeShadowVisibility(vWorldPos, norm, lightDir, rawNdotL);
+    vec3 directIllum = uDirectLightColor * NdotL * shadowVis;
 
     // Environmental Hemisphere Sky Light (Normals pointing up get sky color, down get ground bounce)
     float upFactor = clamp(norm.y * 0.5 + 0.5, 0.0, 1.0);
@@ -258,7 +330,7 @@ void main() {
             float broadSheen = pow(NdotH, 26.0) * (0.14 + 0.16 * twilightAmt);
             float coreSparkle = pow(NdotH, 96.0) * (0.42 + 0.26 * twilightAmt) * (0.35 + 0.65 * distFadeMid);
             vec3 glintTint = mix(uDirectLightColor, uHorizonWarmColor, twilightAmt * 0.45);
-            specularReflection = glintTint * (broadSheen + coreSparkle) * (isTopFace ? 1.0 : 0.25);
+            specularReflection = glintTint * (broadSheen + coreSparkle) * (isTopFace ? 1.0 : 0.25) * shadowVis;
 
             linearRadiance = waterSurface + specularReflection;
 
@@ -282,7 +354,7 @@ void main() {
                     float foamAlpha = smoothstep(0.30, 0.82, foamRaw) * foamDistFade * 0.72;
 
                     if (foamAlpha > 0.005) {
-                        vec3 foamLight = uSkyAmbientColor * 1.05 + uDirectLightColor * 0.65 + uGroundAmbientColor * 0.22;
+                        vec3 foamLight = uSkyAmbientColor * 1.05 + uDirectLightColor * (0.65 * shadowVis) + uGroundAmbientColor * 0.22;
                         vec3 foamCol = uWaterFoamColor * foamLight * waterAO;
                         linearRadiance = mix(linearRadiance, foamCol, foamAlpha);
                         waterAlpha = max(waterAlpha, foamAlpha * 0.86);
@@ -361,7 +433,8 @@ void main() {
 
             float timeScale = 0.12 + 0.88 * dayAmt + 0.38 * twilightAmt;
             vec3 transTint = mix(linearAlbedo * vec3(1.12, 1.32, 0.62), vec3(0.42, 0.78, 0.24), 0.20);
-            linearRadiance += transTint * uDirectLightColor * (transAmount * speciesScale * timeScale);
+            float transShadowMask = mix(0.32, 1.0, shadowVis);
+            linearRadiance += transTint * uDirectLightColor * (transAmount * speciesScale * timeScale * transShadowMask);
         }
     }
 

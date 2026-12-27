@@ -112,6 +112,9 @@ public class MasterTestSuite {
         // Tree Types & Foliage: Spruce, Dark Oak, Birch & Oak
         runSuite("Tree Types & Foliage: Spruce, Dark Oak, Birch & Oak", () -> TreeFoliageAndNewTreesTest.main(new String[0]));
 
+        // Phase 2.5 M6: Directional Shadow Mapping Math & Day/Night Stability
+        runSuite("Phase 2.5 M6: Directional Shadow Mapping Math & Stability", () -> ShadowMappingTest.main(new String[0]));
+
         // Texture Redesign: Authentic Stone & Cobblestone
         runSuite("Texture Redesign: Authentic Stone & Cobblestone", () -> StoneAndCobblestoneRedesignTest.main(new String[0]));
 
