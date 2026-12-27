@@ -6,8 +6,10 @@ import com.mcjournal.EngineConstants;
 import com.mcjournal.TerrainGenerator;
 import com.mcjournal.client.*;
 import com.mcjournal.world.WorldBounds;
+import com.mcjournal.world.WorldConfiguration;
 import com.mcjournal.world.biome.Biome;
 import com.mcjournal.world.biome.BiomeSampler;
+import com.mcjournal.world.terrain.SpawnLocator;
 import org.joml.Vector3f;
 import org.lwjgl.glfw.GLFWErrorCallback;
 import org.lwjgl.opengl.GL;
@@ -109,6 +111,8 @@ public class VisualCaptureHarness {
         boolean m6Suite = false;
         boolean m7Suite = false;
         boolean m8Suite = false;
+        boolean v1Suite = false;
+        int genVersion = WorldConfiguration.CURRENT_GENERATION_VERSION;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
         Float aoOverride = null;
@@ -143,6 +147,10 @@ public class VisualCaptureHarness {
                 m7Suite = true;
             } else if ("--m8-suite".equalsIgnoreCase(arg)) {
                 m8Suite = true;
+            } else if ("--v1-suite".equalsIgnoreCase(arg)) {
+                v1Suite = true;
+            } else if ("--gen-version".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                genVersion = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 benchRuns = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--anim-time".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -272,12 +280,14 @@ public class VisualCaptureHarness {
             + " | m7Sky=" + RenderingConfig.m7SkyVisibilityEnabled
             + " | m8Particles=" + RenderingConfig.m8AmbientParticlesEnabled
             + "(den=" + RenderingConfig.m8ParticleDensity + ")"
+            + " | genVersion=" + genVersion
             + " | benchRuns=" + benchRuns
-            + (m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = m8Suite ? resolveM8Viewpoints()
+        List<Viewpoint> viewpoints = v1Suite ? resolveV1Viewpoints()
+            : m8Suite ? resolveM8Viewpoints()
             : m7Suite ? resolveM7Viewpoints()
             : m6Suite ? resolveM6ShadowViewpoints()
             : m5Suite ? resolveM5FoliageViewpoints()
@@ -319,7 +329,31 @@ public class VisualCaptureHarness {
 
             session = new WorldSession();
             session.init();
-            session.enterWorld(SEED, TEMP_WORLD_NAME, "Plains", null, player, camera, renderer.getChunkRenderer(), settings, timeSystem);
+            WorldSaveManager.SavedWorld versionOverride = null;
+            if (genVersion != WorldConfiguration.CURRENT_GENERATION_VERSION) {
+                WorldConfiguration vCfg = WorldConfiguration.createWithGenerationVersion(SEED, genVersion);
+                SpawnLocator.SpawnPosition sp = SpawnLocator.findSafeSpawn(new TerrainGenerator(SEED, new WorldBounds(vCfg)), new WorldBounds(vCfg));
+                versionOverride = new WorldSaveManager.SavedWorld();
+                versionOverride.formatVersion = WorldSaveManager.FORMAT_VERSION;
+                versionOverride.worldId = WorldSaveManager.createNewWorldId();
+                versionOverride.name = TEMP_WORLD_NAME;
+                versionOverride.biome = "Plains";
+                versionOverride.seed = SEED;
+                versionOverride.worldTime = 6000.0;
+                versionOverride.playerX = sp.x() + 0.5f;
+                versionOverride.playerY = (float) sp.y();
+                versionOverride.playerZ = sp.z() + 0.5f;
+                versionOverride.worldWidth = vCfg.width();
+                versionOverride.worldDepth = vCfg.depth();
+                versionOverride.worldHeight = vCfg.height();
+                versionOverride.generationVersion = genVersion;
+                versionOverride.boundaryType = vCfg.boundaryType().name();
+                versionOverride.spawnX = sp.x();
+                versionOverride.spawnY = sp.y();
+                versionOverride.spawnZ = sp.z();
+                versionOverride.isLegacy = false;
+            }
+            session.enterWorld(SEED, TEMP_WORLD_NAME, "Plains", versionOverride, player, camera, renderer.getChunkRenderer(), settings, timeSystem);
 
             // Pre-load ALL 6 canonical viewpoint chunk rings before Pass 1 so Pass 1 and Pass 2
             // observe identical loaded chunk sets for strict reproducibility.
@@ -793,6 +827,51 @@ public class VisualCaptureHarness {
                 structCamX, structCamY, structCamZ, structYaw, 15.0f, 3200.0),
             new Viewpoint("m6_08_overhang_cave", "Natural terrain overhang/cave shadow transition",
                 overhang[0] + 0.5f, overhang[1] + 0.5f, overhang[2] + 0.5f, overhang[3], 6.0f, 4500.0)
+        );
+    }
+
+    private static List<Viewpoint> resolveV1Viewpoints() {
+        TerrainGenerator gen = new TerrainGenerator(SEED, WorldBounds.DEFAULT);
+        BiomeSampler bs = gen.getBiomeSampler();
+        int cx0 = EngineConstants.DEFAULT_SPAWN_X;
+        int cz0 = EngineConstants.DEFAULT_SPAWN_Z;
+
+        int[] plains = findBiomeSpot(gen, bs, "plains", cx0, cz0, 500, 16, TerrainGenerator.SEA_LEVEL + 2, 85);
+        int plainsY = gen.computeHeight(plains[0], plains[1]);
+
+        int[] forest = findBiomeSpot(gen, bs, "forest", cx0, cz0, 900, 16, TerrainGenerator.SEA_LEVEL + 2, 95);
+        int forestY = gen.computeHeight(forest[0], forest[1]);
+
+        int[] desert = findBiomeSpot(gen, bs, "desert", cx0, cz0, 1000, 16, TerrainGenerator.SEA_LEVEL + 2, 90);
+        int desertY = gen.computeHeight(desert[0], desert[1]);
+
+        int[] mtn = findHighestSlopeSpot(gen, bs, cx0, cz0, 1000);
+        int mtnGroundY = Math.max(TerrainGenerator.SEA_LEVEL + 8, gen.computeHeight(mtn[0], mtn[1]));
+        float mtnYaw = yawToward(mtn[2] - mtn[0], mtn[3] - mtn[1]);
+
+        // Deterministic canopy underside look inside V2 forest (shared coords across genVersion 1 & 2)
+        TerrainGenerator genV2 = new TerrainGenerator(SEED, new WorldBounds(WorldConfiguration.createCurrent(SEED)));
+        int[] canopy = findDenseCanopySpot(genV2, forest[0], forest[1]);
+
+        AtmosphericTimeSystem tmpTime = new AtmosphericTimeSystem();
+        tmpTime.setWorldTimeTicks(11450.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f sunsetDir = new Vector3f(tmpTime.getSunDir());
+        float sunsetYaw = yawToward(sunsetDir.x, sunsetDir.z);
+
+        return List.of(
+            new Viewpoint("v1_01_plains_meadow", "Plains meadow (oak/birch & wildflowers)",
+                plains[0] + 0.5f, plainsY + 5.5f, plains[1] + 0.5f, 35.0f, 10.0f, 6000.0),
+            new Viewpoint("v1_02_forest_canopy", "Forest multi-species canopies & ferns",
+                forest[0] + 0.5f, forestY + 12.0f, forest[1] + 0.5f, 120.0f, 16.0f, 5200.0),
+            new Viewpoint("v1_03_canopy_underside", "Under canopy looking up at branches & AO",
+                canopy[0] + 0.5f, canopy[1] + 1.0f, canopy[2] + 0.5f, 45.0f, -28.0f, 5500.0),
+            new Viewpoint("v1_04_mountain_spruce", "Mountain slopes with alpine spruce",
+                mtn[0] + 0.5f, mtnGroundY + 10.0f, mtn[1] + 0.5f, mtnYaw, 6.0f, 6500.0),
+            new Viewpoint("v1_05_desert_scrub", "Desert dunes with sparse dead bushes",
+                desert[0] + 0.5f, desertY + 4.5f, desert[1] + 0.5f, 25.0f, 12.0f, 6000.0),
+            new Viewpoint("v1_06_sunset_backlight", "Forest edge sunset translucency & cast shadows",
+                forest[0] + 0.5f, forestY + 6.5f, forest[1] + 0.5f, sunsetYaw, -2.0f, 11450.0)
         );
     }
 

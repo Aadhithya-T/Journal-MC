@@ -217,9 +217,14 @@ public class WorldSession implements WorldContextProvider {
         this.worldCreatedAt = (existingSave != null && existingSave.createdAt != null) ? existingSave.createdAt : "";
 
         com.mcjournal.world.WorldConfiguration worldConfig;
-        if (existingSave != null && !existingSave.isLegacy()) {
+        if (existingSave == null) {
+            // Newly created worlds opt into the current generation version (V2 organic vegetation).
+            worldConfig = com.mcjournal.world.WorldConfiguration.createCurrent(seed);
+        } else if (!existingSave.isLegacy()) {
+            // Existing V4 worlds strictly preserve their persisted generationVersion (e.g. 1 stays 1, 2 stays 2).
             worldConfig = existingSave.toWorldConfiguration();
         } else {
+            // Pre-V4 legacy worlds remain pinned to V1 generation parity.
             worldConfig = com.mcjournal.world.WorldConfiguration.createDefault(seed);
         }
         com.mcjournal.world.WorldBounds worldBounds = new com.mcjournal.world.WorldBounds(worldConfig);

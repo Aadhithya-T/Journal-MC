@@ -200,8 +200,8 @@ public class Chunk {
         synchronized (stateLock) {
             stateIds[index] = (short) stateId;
             dataVersion++;
+            meshRevision.incrementAndGet();
         }
-        meshRevision.incrementAndGet();
     }
 
     public BlockState getBlockState(int x, int y, int z) {

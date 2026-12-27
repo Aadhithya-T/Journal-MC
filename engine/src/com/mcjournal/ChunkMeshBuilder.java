@@ -167,8 +167,12 @@ public class ChunkMeshBuilder {
     }
 
     private static int getPlantSpeciesIndex(BlockState block) {
-        if (block.is(Blocks.POPPY) || block.is(Blocks.DANDELION)) return SPECIES_FLOWER;
-        return SPECIES_TALL_GRASS; // Tall grass
+        if (block.is(Blocks.POPPY) || block.is(Blocks.DANDELION)
+                || block.is(Blocks.CORNFLOWER) || block.is(Blocks.OXEYE_DAISY)
+                || block.is(Blocks.DEAD_BUSH)) {
+            return SPECIES_FLOWER;
+        }
+        return SPECIES_TALL_GRASS; // Tall grass & fern
     }
 
     private static void buildLeafBlock(

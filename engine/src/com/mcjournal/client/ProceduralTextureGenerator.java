@@ -63,6 +63,10 @@ public class ProceduralTextureGenerator {
             case 26 -> generateDarkOakLogSide(tile, rand);
             case 27 -> generateDarkOakLogTop(tile, rand);
             case 28 -> generateDarkOakLeaves(tile, rand);
+            case 29 -> generateFern(tile, rand);
+            case 30 -> generateCornflower(tile, rand);
+            case 31 -> generateOxeyeDaisy(tile, rand);
+            case 32 -> generateDeadBush(tile, rand);
             default -> fillSolid(tile, 0, 0, 0, 0);
         }
 
@@ -1299,6 +1303,188 @@ public class ProceduralTextureGenerator {
                     }
                 }
             }
+        }
+    }
+
+    // 29: Fern (Fanning woodland & alpine frond silhouette - STRICT binary alpha 0 or 255)
+    private static void generateFern(byte[] tile, Random rand) {
+        fillSolid(tile, 0, 0, 0, 0);
+
+        // 5 gracefully arching frond stalks radiating from root tuft
+        int[] baseOffsets = {24, 28, 32, 36, 40};
+        int[] heights = {34, 46, 54, 44, 32};
+        float[] lean = {-1.15f, -0.58f, 0.04f, 0.62f, 1.18f};
+
+        for (int f = 0; f < baseOffsets.length; f++) {
+            int bx = baseOffsets[f];
+            int fh = heights[f];
+            for (int y = 0; y < fh; y++) {
+                float t = (float) y / (float) fh;
+                int sx = bx + Math.round(lean[f] * t * t * 18.0f);
+                int r = (y < 10) ? 46 : (y > fh - 6 ? 104 : 68);
+                int g = (y < 10) ? 94 : (y > fh - 6 ? 172 : 132);
+                int b = (y < 10) ? 30 : (y > fh - 6 ? 58 : 42);
+                setPixel(tile, sx, y, r, g, b, 255);
+                if (y < fh - 8) {
+                    setPixel(tile, sx + 1, y, (int) (r * 0.86), (int) (g * 0.86), (int) (b * 0.86), 255);
+                }
+
+                // Serrated paired pinnae (leaflets) fanning outward and tapering toward tip
+                if (y >= 6 && y < fh - 3 && (y % 4 == 0)) {
+                    int span = Math.max(2, Math.round((1.0f - t * 0.82f) * 9.0f));
+                    for (int side = -1; side <= 1; side += 2) {
+                        for (int d = 1; d <= span; d++) {
+                            int px = sx + side * d;
+                            int py = y + d / 3;
+                            boolean tip = (d >= span - 1);
+                            int lr = tip ? 108 : (d <= 2 ? 56 : 78);
+                            int lg = tip ? 176 : (d <= 2 ? 110 : 148);
+                            int lb = tip ? 60 : (d <= 2 ? 36 : 48);
+                            setPixel(tile, px, py, lr, lg, lb, 255);
+                            if (d < span - 1) {
+                                setPixel(tile, px, py - 1, (int) (lr * 0.80), (int) (lg * 0.82), (int) (lb * 0.80), 255);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 30: Cornflower (Clustered vivid cornflower-blue meadow blossoms - STRICT binary alpha 0 or 255)
+    private static void generateCornflower(byte[] tile, Random rand) {
+        fillSolid(tile, 0, 0, 0, 0);
+
+        // Two slender meadow stems with crisp basal leaf blades
+        drawFlowerStem(tile, 27, 42, -0.14f, 58, 124, 34);
+        drawFlowerStem(tile, 36, 34, 0.16f, 64, 132, 38);
+        drawBasalLeaf(tile, 26, 4, -1, 12);
+        drawBasalLeaf(tile, 37, 5, 1, 11);
+
+        // Star-like cornflower heads (deep royal indigo core + notched periwinkle petals)
+        drawCornflowerHead(tile, 22, 43, 8);
+        drawCornflowerHead(tile, 41, 35, 7);
+    }
+
+    private static void drawCornflowerHead(byte[] tile, int cx, int cy, int radius) {
+        for (int dy = -radius; dy <= radius; dy++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+                double dist = Math.hypot(dx, dy);
+                double angle = Math.atan2(dy, dx);
+                // 7 softly notched radial petals
+                double petalWave = Math.cos(angle * 7.0);
+                double maxR = radius * (0.68 + 0.30 * petalWave);
+                if (dist <= maxR) {
+                    int r, g, b;
+                    if (dist <= radius * 0.28) {
+                        r = 28; g = 38; b = 112; // Deep indigo core
+                    } else if (dist >= maxR - 1.5) {
+                        r = 46; g = 78; b = 196; // Outer petal shade
+                    } else if (dy > 0 && dx < 2) {
+                        r = 118; g = 152; b = 248; // Sunlit periwinkle highlight
+                    } else {
+                        r = 74; g = 112; b = 228; // Vibrant cornflower blue
+                    }
+                    setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
+                }
+            }
+        }
+    }
+
+    // 31: Oxeye Daisy (Crisp ivory-white radial petals with warm amber center - STRICT binary alpha 0 or 255)
+    private static void generateOxeyeDaisy(byte[] tile, Random rand) {
+        fillSolid(tile, 0, 0, 0, 0);
+
+        drawFlowerStem(tile, 32, 40, -0.05f, 58, 126, 34);
+        drawFlowerStem(tile, 24, 28, -0.22f, 64, 134, 38);
+        drawBasalLeaf(tile, 33, 5, 1, 13);
+        drawBasalLeaf(tile, 23, 3, -1, 10);
+
+        drawDaisyHead(tile, 31, 43, 10);
+        drawDaisyHead(tile, 19, 30, 6);
+    }
+
+    private static void drawDaisyHead(byte[] tile, int cx, int cy, int radius) {
+        for (int dy = -radius; dy <= radius; dy++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+                double dist = Math.hypot(dx, dy);
+                double angle = Math.atan2(dy, dx);
+                double maxR = radius * (0.64 + 0.34 * Math.abs(Math.cos(angle * 4.5)));
+                if (dist <= radius * 0.34) {
+                    // Warm golden-amber pollen disk
+                    int r = (dy > 0) ? 248 : 220;
+                    int g = (dy > 0) ? 196 : 158;
+                    int b = (dy > 0) ? 46 : 24;
+                    setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
+                } else if (dist <= maxR) {
+                    boolean edge = dist >= maxR - 1.2 || dy < -1;
+                    int r = edge ? 214 : 246;
+                    int g = edge ? 216 : 246;
+                    int b = edge ? 208 : 238;
+                    setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
+                }
+            }
+        }
+    }
+
+    // 32: Dead Bush (Gnarled dry amber-brown desert scrub twigs - STRICT binary alpha 0 or 255)
+    private static void generateDeadBush(byte[] tile, Random rand) {
+        fillSolid(tile, 0, 0, 0, 0);
+
+        int[][] branches = {
+            {31, 0, 14, 34, 2},
+            {32, 0, 22, 48, 2},
+            {31, 0, 34, 52, 2},
+            {33, 0, 48, 40, 2},
+            {33, 0, 54, 24, 2},
+            {23, 24, 10, 40, 1},
+            {28, 30, 18, 46, 1},
+            {38, 22, 52, 34, 1},
+            {35, 34, 46, 52, 1},
+            {30, 18, 20, 30, 1}
+        };
+
+        for (int[] br : branches) {
+            int x0 = br[0], y0 = br[1], x1 = br[2], y1 = br[3], thick = br[4];
+            int steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+            for (int s = 0; s <= steps; s++) {
+                float t = (steps == 0) ? 0.0f : (float) s / (float) steps;
+                int wob = (int) Math.round(Math.sin(t * Math.PI * 2.0 + x1) * 1.4);
+                int px = Math.round(x0 + (x1 - x0) * t) + wob;
+                int py = Math.round(y0 + (y1 - y0) * t);
+                int shade = hash(px, py, 9191) % 3;
+                int r = (shade == 0) ? 114 : (shade == 1 ? 138 : 158);
+                int g = (shade == 0) ? 76 : (shade == 1 ? 94 : 112);
+                int b = (shade == 0) ? 42 : (shade == 1 ? 52 : 64);
+                setPixel(tile, px, py, r, g, b, 255);
+                if (thick > 1 && t < 0.72f) {
+                    setPixel(tile, px + 1, py, (int) (r * 0.80), (int) (g * 0.80), (int) (b * 0.80), 255);
+                }
+            }
+        }
+    }
+
+    private static void drawFlowerStem(byte[] tile, int baseX, int height, float curve, int r0, int g0, int b0) {
+        for (int y = 0; y <= height; y++) {
+            float t = (float) y / Math.max(1, height);
+            int sx = baseX + Math.round(curve * t * t * height);
+            int r = (y < 6) ? (int) (r0 * 0.82) : r0;
+            int g = (y < 6) ? (int) (g0 * 0.82) : g0;
+            int b = (y < 6) ? (int) (b0 * 0.82) : b0;
+            setPixel(tile, sx, y, r, g, b, 255);
+            setPixel(tile, sx + 1, y, Math.min(255, r + 14), Math.min(255, g + 18), Math.min(255, b + 8), 255);
+        }
+    }
+
+    private static void drawBasalLeaf(byte[] tile, int baseX, int baseY, int dir, int length) {
+        for (int i = 0; i < length; i++) {
+            int px = baseX + dir * i;
+            int py = baseY + i + (i > length / 2 ? -1 : 0);
+            int r = (i > length - 3) ? 98 : 66;
+            int g = (i > length - 3) ? 164 : 132;
+            int b = (i > length - 3) ? 50 : 38;
+            setPixel(tile, px, py, r, g, b, 255);
+            setPixel(tile, px, py + 1, Math.min(255, r + 10), Math.min(255, g + 14), Math.min(255, b + 6), 255);
         }
     }
 }

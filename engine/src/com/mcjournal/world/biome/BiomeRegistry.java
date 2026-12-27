@@ -79,6 +79,13 @@ public class BiomeRegistry {
                 .underwaterBlock(Blocks.SAND.getDefaultState())
                 .treeDensity(0.12)
                 .foliageDensity(0.35)
+                .treeSpecies(Biome.TreeSpecies.OAK, 0.72)
+                .treeSpecies(Biome.TreeSpecies.BIRCH, 0.28)
+                .groundFlora(Blocks.TALL_GRASS.getDefaultState(), 0.68)
+                .groundFlora(Blocks.DANDELION.getDefaultState(), 0.12)
+                .groundFlora(Blocks.OXEYE_DAISY.getDefaultState(), 0.09)
+                .groundFlora(Blocks.POPPY.getDefaultState(), 0.06)
+                .groundFlora(Blocks.CORNFLOWER.getDefaultState(), 0.05)
                 .build();
 
         BiomeRegistry registry = new BiomeRegistry(plains);
@@ -92,6 +99,15 @@ public class BiomeRegistry {
                 .underwaterBlock(Blocks.DIRT.getDefaultState())
                 .treeDensity(0.65)
                 .foliageDensity(0.40)
+                .treeSpecies(Biome.TreeSpecies.OAK, 0.34)
+                .treeSpecies(Biome.TreeSpecies.BIRCH, 0.26)
+                .treeSpecies(Biome.TreeSpecies.DARK_OAK, 0.24)
+                .treeSpecies(Biome.TreeSpecies.SPRUCE, 0.16)
+                .groundFlora(Blocks.TALL_GRASS.getDefaultState(), 0.48)
+                .groundFlora(Blocks.FERN.getDefaultState(), 0.34)
+                .groundFlora(Blocks.POPPY.getDefaultState(), 0.07)
+                .groundFlora(Blocks.OXEYE_DAISY.getDefaultState(), 0.06)
+                .groundFlora(Blocks.CORNFLOWER.getDefaultState(), 0.05)
                 .build();
 
         Biome mountains = Biome.builder("mountains", "Craggy Mountains")
@@ -103,6 +119,9 @@ public class BiomeRegistry {
                 .underwaterBlock(Blocks.COBBLESTONE.getDefaultState())
                 .treeDensity(0.04)
                 .foliageDensity(0.08)
+                .treeSpecies(Biome.TreeSpecies.SPRUCE, 1.0)
+                .groundFlora(Blocks.FERN.getDefaultState(), 0.58)
+                .groundFlora(Blocks.TALL_GRASS.getDefaultState(), 0.42)
                 .build();
 
         Biome desert = Biome.builder("desert", "Arid Dunes")
@@ -113,7 +132,8 @@ public class BiomeRegistry {
                 .deepBlock(Blocks.STONE.getDefaultState())
                 .underwaterBlock(Blocks.SAND.getDefaultState())
                 .treeDensity(0.0)
-                .foliageDensity(0.0)
+                .foliageDensity(0.07)
+                .groundFlora(Blocks.DEAD_BUSH.getDefaultState(), 1.0)
                 .build();
 
         Biome ocean = Biome.builder("ocean", "Coastal Ocean")

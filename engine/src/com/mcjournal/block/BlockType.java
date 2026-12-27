@@ -146,6 +146,10 @@ public class BlockType {
             case 20 -> 25; // Spruce Leaves
             case 21 -> 26; // Dark Oak Log
             case 22 -> 28; // Dark Oak Leaves
+            case 23 -> 29; // Fern
+            case 24 -> 30; // Cornflower
+            case 25 -> 31; // Oxeye Daisy
+            case 26 -> 32; // Dead Bush
             default -> 2;
         };
     }
@@ -173,6 +177,10 @@ public class BlockType {
             case 20 -> 25; // Spruce Leaves
             case 21 -> 26; // Dark Oak Log
             case 22 -> 28; // Dark Oak Leaves
+            case 23 -> 29; // Fern
+            case 24 -> 30; // Cornflower
+            case 25 -> 31; // Oxeye Daisy
+            case 26 -> 32; // Dead Bush
             default -> 0;
         };
     }
@@ -197,6 +205,10 @@ public class BlockType {
             case 20 -> Blocks.SPRUCE_LEAVES;
             case 21 -> Blocks.DARK_OAK_LOG;
             case 22 -> Blocks.DARK_OAK_LEAVES;
+            case 23 -> Blocks.FERN;
+            case 24 -> Blocks.CORNFLOWER;
+            case 25 -> Blocks.OXEYE_DAISY;
+            case 26 -> Blocks.DEAD_BUSH;
             default -> Blocks.AIR;
         };
     }

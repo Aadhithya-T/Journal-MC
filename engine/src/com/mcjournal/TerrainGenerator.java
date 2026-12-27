@@ -1,11 +1,15 @@
 package com.mcjournal;
 
 import java.util.*;
-import com.mcjournal.block.Blocks;
+import com.mcjournal.block.BlockProperties;
 import com.mcjournal.block.BlockState;
+import com.mcjournal.block.BlockStateRegistry;
+import com.mcjournal.block.Blocks;
+import com.mcjournal.block.property.Axis;
 import com.mcjournal.noise.NoiseConfig;
 import com.mcjournal.noise.NoiseGenerator;
 import com.mcjournal.world.WorldBounds;
+import com.mcjournal.world.WorldConfiguration;
 import com.mcjournal.world.biome.Biome;
 import com.mcjournal.world.biome.BiomeRegistry;
 import com.mcjournal.world.biome.BiomeSampler;
@@ -27,8 +31,17 @@ import com.mcjournal.world.terrain.TerrainModifierPipeline;
 public class TerrainGenerator {
     public static final int SEA_LEVEL = 62; // Minecraft 1.17 Standard Sea Level
     public static final int BASE_GROUND_LEVEL = 64; // Minecraft 1.17 Plains Ground Level
+    /** World-space jittered grid cell size (blocks) for V2 cross-chunk tree anchor scanning. */
+    public static final int TREE_CELL_SIZE = 7;
+    /** Maximum horizontal reach (blocks) of any V2 tree branch/canopy from its trunk anchor. */
+    public static final int MAX_TREE_RADIUS = 6;
+
+    private static final int TREE_PRIORITY_SOIL = 0;
+    private static final int TREE_PRIORITY_LEAF = 1;
+    private static final int TREE_PRIORITY_LOG = 2;
 
     private final long seed;
+    private final int generationVersion;
     private final NoiseConfig noiseConfig;
     private final WorldBounds bounds;
     private final BiomeRegistry biomeRegistry;
@@ -56,23 +69,50 @@ public class TerrainGenerator {
     private static final int ID_POPPY = Blocks.POPPY.getDefaultState().getStateId();
     private static final int ID_DANDELION = Blocks.DANDELION.getDefaultState().getStateId();
     private static final int ID_TALL_GRASS = Blocks.TALL_GRASS.getDefaultState().getStateId();
+    private static final int ID_FERN = Blocks.FERN.getDefaultState().getStateId();
+    private static final int ID_CORNFLOWER = Blocks.CORNFLOWER.getDefaultState().getStateId();
+    private static final int ID_OXEYE_DAISY = Blocks.OXEYE_DAISY.getDefaultState().getStateId();
+    private static final int ID_DEAD_BUSH = Blocks.DEAD_BUSH.getDefaultState().getStateId();
     private static final int ID_GRAVEL = Blocks.GRAVEL.getDefaultState().getStateId();
     private static final int ID_ANDESITE = Blocks.ANDESITE.getDefaultState().getStateId();
     private static final int ID_DIORITE = Blocks.DIORITE.getDefaultState().getStateId();
-    private static final int ID_OAK_LOG = Blocks.OAK_LOG.getDefaultState().getStateId();
+    private static final int ID_OAK_LOG = Blocks.OAK_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Y).getStateId();
+    private static final int ID_OAK_LOG_X = Blocks.OAK_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.X).getStateId();
+    private static final int ID_OAK_LOG_Z = Blocks.OAK_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Z).getStateId();
     private static final int ID_OAK_LEAVES = Blocks.OAK_LEAVES.getDefaultState().getStateId();
-    private static final int ID_BIRCH_LOG = Blocks.BIRCH_LOG.getDefaultState().getStateId();
+    private static final int ID_BIRCH_LOG = Blocks.BIRCH_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Y).getStateId();
     private static final int ID_BIRCH_LEAVES = Blocks.BIRCH_LEAVES.getDefaultState().getStateId();
-    private static final int ID_SPRUCE_LOG = Blocks.SPRUCE_LOG.getDefaultState().getStateId();
+    private static final int ID_SPRUCE_LOG = Blocks.SPRUCE_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Y).getStateId();
     private static final int ID_SPRUCE_LEAVES = Blocks.SPRUCE_LEAVES.getDefaultState().getStateId();
-    private static final int ID_DARK_OAK_LOG = Blocks.DARK_OAK_LOG.getDefaultState().getStateId();
+    private static final int ID_DARK_OAK_LOG = Blocks.DARK_OAK_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Y).getStateId();
+    private static final int ID_DARK_OAK_LOG_X = Blocks.DARK_OAK_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.X).getStateId();
+    private static final int ID_DARK_OAK_LOG_Z = Blocks.DARK_OAK_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Z).getStateId();
     private static final int ID_DARK_OAK_LEAVES = Blocks.DARK_OAK_LEAVES.getDefaultState().getStateId();
 
     public enum TreeType {
         OAK,
         BIRCH,
         DARK_OAK,
-        SPRUCE
+        SPRUCE;
+
+        public Biome.TreeSpecies toBiomeSpecies() {
+            return switch (this) {
+                case OAK -> Biome.TreeSpecies.OAK;
+                case BIRCH -> Biome.TreeSpecies.BIRCH;
+                case DARK_OAK -> Biome.TreeSpecies.DARK_OAK;
+                case SPRUCE -> Biome.TreeSpecies.SPRUCE;
+            };
+        }
+
+        public static TreeType fromBiomeSpecies(Biome.TreeSpecies species) {
+            if (species == null) return null;
+            return switch (species) {
+                case OAK -> OAK;
+                case BIRCH -> BIRCH;
+                case DARK_OAK -> DARK_OAK;
+                case SPRUCE -> SPRUCE;
+            };
+        }
     }
 
     public TerrainGenerator(long seed) {
@@ -98,6 +138,7 @@ public class TerrainGenerator {
         this.seed = seed;
         this.noiseConfig = (noiseConfig != null) ? noiseConfig : NoiseConfig.DEFAULT;
         this.bounds = (bounds != null) ? bounds : WorldBounds.DEFAULT;
+        this.generationVersion = this.bounds.getConfig().generationVersion();
         this.biomeRegistry = (biomeRegistry != null) ? biomeRegistry : BiomeRegistry.createDefaultRegistry();
         this.climateSampler = new ClimateSampler(seed, this.noiseConfig);
         this.biomeSampler = new BiomeSampler(this.biomeRegistry, this.climateSampler);
@@ -115,6 +156,10 @@ public class TerrainGenerator {
 
     public long getSeed() {
         return seed;
+    }
+
+    public int getGenerationVersion() {
+        return generationVersion;
     }
 
     public NoiseConfig getNoiseConfig() {
@@ -345,39 +390,31 @@ public class TerrainGenerator {
                     // Biome Surface Block
                     chunk.setStateId(lx, surfaceY, lz, surfaceBlockId);
 
-                    // Foliage & Flower Scatter (plains, forest)
-                    if (biome.getFoliageDensity() > 0.0 && surfaceY + 1 < Chunk.HEIGHT) {
-                        double vegNoise = detailNoise.noise2D(wx * 0.28, wz * 0.28);
-                        if (vegNoise > 0.83) {
-                            chunk.setStateId(lx, surfaceY + 1, lz, ID_POPPY);
-                        } else if (vegNoise > 0.76) {
-                            chunk.setStateId(lx, surfaceY + 1, lz, ID_DANDELION);
-                        } else if (vegNoise > 0.52) {
-                            chunk.setStateId(lx, surfaceY + 1, lz, ID_TALL_GRASS);
+                    // Ground Flora & Flower Scatter
+                    if (generationVersion < WorldConfiguration.VEGETATION_GENERATION_VERSION) {
+                        // Frozen V1 legacy scatter (preserves FastNoiseLiteIntegrationTest SHA-256 baseline & existing worlds)
+                        if (!"desert".equals(biome.getId()) && biome.getFoliageDensity() > 0.0 && surfaceY + 1 < Chunk.HEIGHT) {
+                            double vegNoise = detailNoise.noise2D(wx * 0.28, wz * 0.28);
+                            if (vegNoise > 0.83) {
+                                chunk.setStateId(lx, surfaceY + 1, lz, ID_POPPY);
+                            } else if (vegNoise > 0.76) {
+                                chunk.setStateId(lx, surfaceY + 1, lz, ID_DANDELION);
+                            } else if (vegNoise > 0.52) {
+                                chunk.setStateId(lx, surfaceY + 1, lz, ID_TALL_GRASS);
+                            }
                         }
+                    } else {
+                        placeGroundFloraV2(chunk, lx, surfaceY, lz, wx, wz, surfaceBlockId, biome);
                     }
                 }
             }
         }
 
         // 5. Forest & Biome Tree Generation (Oak, Birch, Dark Oak, Spruce)
-        int seedHash = Math.abs((cx * 31 + cz) ^ (int) (seed & 0x7FFFFFFF));
-        int sampleWx = cx * 16 + 8;
-        int sampleWz = cz * 16 + 8;
-        Biome centerBiome = biomeSampler.getBiome(sampleWx, sampleWz);
-
-        if (centerBiome.getTreeDensity() > 0.0 && seedHash % 3 <= 1) {
-            int t1x = (seedHash >> 2) % 8 + 4;
-            int t1z = (seedHash >> 5) % 8 + 4;
-            TreeType type1 = pickTreeType(centerBiome, cx * 16 + t1x, cz * 16 + t1z, seedHash);
-            plantTree(chunk, cx, cz, t1x, t1z, type1, seedHash, maxLx, maxLz);
-
-            if (centerBiome.getTreeDensity() >= 0.50 && seedHash % 3 == 0) {
-                int t2x = ((seedHash >> 7) % 6) + 2;
-                int t2z = ((seedHash >> 9) % 6) + 8;
-                TreeType type2 = pickTreeType(centerBiome, cx * 16 + t2x, cz * 16 + t2z, seedHash ^ 0x55555555);
-                plantTree(chunk, cx, cz, t2x, t2z, type2, seedHash ^ 0xAAAAAAAA, maxLx, maxLz);
-            }
+        if (generationVersion < WorldConfiguration.VEGETATION_GENERATION_VERSION) {
+            generateTreesLegacyV1(chunk, cx, cz, maxLx, maxLz);
+        } else {
+            generateTreesCrossChunkV2(chunk, cx, cz, maxLx, maxLz);
         }
 
         // 6. Deterministic Structure Block Generation (clipping to requested chunk)
@@ -386,23 +423,43 @@ public class TerrainGenerator {
         return chunk;
     }
 
-    public TreeType pickTreeType(Biome biome, int wx, int wz, int seedHash) {
+    private void generateTreesLegacyV1(Chunk chunk, int cx, int cz, int maxLx, int maxLz) {
+        int seedHash = Math.abs((cx * 31 + cz) ^ (int) (seed & 0x7FFFFFFF));
+        int sampleWx = cx * 16 + 8;
+        int sampleWz = cz * 16 + 8;
+        Biome centerBiome = biomeSampler.getBiome(sampleWx, sampleWz);
+
+        if (centerBiome.getTreeDensity() > 0.0 && seedHash % 3 <= 1) {
+            int t1x = (seedHash >> 2) % 8 + 4;
+            int t1z = (seedHash >> 5) % 8 + 4;
+            TreeType type1 = pickLegacyTreeTypeV1(centerBiome, cx * 16 + t1x, cz * 16 + t1z, seedHash);
+            plantLegacyTreeV1(chunk, cx, cz, t1x, t1z, type1, seedHash, maxLx, maxLz);
+
+            if (centerBiome.getTreeDensity() >= 0.50 && seedHash % 3 == 0) {
+                int t2x = ((seedHash >> 7) % 6) + 2;
+                int t2z = ((seedHash >> 9) % 6) + 8;
+                TreeType type2 = pickLegacyTreeTypeV1(centerBiome, cx * 16 + t2x, cz * 16 + t2z, seedHash ^ 0x55555555);
+                plantLegacyTreeV1(chunk, cx, cz, t2x, t2z, type2, seedHash ^ 0xAAAAAAAA, maxLx, maxLz);
+            }
+        }
+    }
+
+    private TreeType pickLegacyTreeTypeV1(Biome biome, int wx, int wz, int seedHash) {
         if ("mountains".equals(biome.getId())) {
-            return TreeType.SPRUCE; // Coniferous alpine trees in cold high crags
+            return TreeType.SPRUCE;
         }
         if ("forest".equals(biome.getId())) {
             double speciesNoise = detailNoise.noise2D(wx * 0.03 + 127.0, wz * 0.03 + 311.0);
             if (speciesNoise > 0.35) {
-                return TreeType.SPRUCE; // Tall boreal spruce stands
+                return TreeType.SPRUCE;
             } else if (speciesNoise < -0.30) {
-                return TreeType.DARK_OAK; // Dense dark oak canopy
+                return TreeType.DARK_OAK;
             } else if ((seedHash & 1) == 0) {
                 return TreeType.BIRCH;
             } else {
                 return TreeType.OAK;
             }
         }
-        // Plains or other biomes:
         int pick = Math.abs(seedHash >> 3) % 10;
         if (pick < 5) return TreeType.OAK;
         if (pick < 7) return TreeType.BIRCH;
@@ -410,7 +467,586 @@ public class TerrainGenerator {
         return TreeType.DARK_OAK;
     }
 
+    /**
+     * Data-driven tree species selector backed solely by {@link Biome#getTreeSpeciesWeights()}.
+     * Combines domain-warped organic grove coherence (62%) with per-tree deterministic variation (38%)
+     * while preserving exact uniform sampling across the biome's configured weight distribution.
+     */
+    public TreeType pickTreeType(Biome biome, int wx, int wz, int seedHash) {
+        if (biome == null || biome.getTreeSpeciesWeights().isEmpty()) {
+            return null;
+        }
+        double warpX = detailNoise.noise2D(wx * 0.02 + 71.0, wz * 0.02 - 43.0) * 18.0;
+        double warpZ = detailNoise.noise2D(wx * 0.02 - 29.0, wz * 0.02 + 91.0) * 18.0;
+        int gx = Math.floorDiv((int) Math.floor(wx + warpX), 48);
+        int gz = Math.floorDiv((int) Math.floor(wz + warpZ), 48);
+        double groveRoll = unitFromSeed(mix64(seed ^ (gx * 0x517CC1B727220A95L) ^ (gz * 0x94D049BB133111EBL)));
+        double localRoll = unitFromSeed(mix64(((long) seedHash) ^ (wx * 0x9E3779B97F4A7C15L) ^ (wz * 0xBF58476D1CE4E5B9L)));
+        double blendRoll = unitFromSeed(mix64(((long) seedHash) ^ 0xD6E8FEB86659FD93L ^ (wx * 31L + wz * 17L)));
+        double finalRoll = (blendRoll < 0.62) ? groveRoll : localRoll;
+        return TreeType.fromBiomeSpecies(biome.selectTreeSpecies(finalRoll));
+    }
+
+    /**
+     * V2 clustered, substrate-validated, biome-weighted ground flora placement.
+     */
+    private void placeGroundFloraV2(Chunk chunk, int lx, int surfaceY, int lz, int wx, int wz,
+                                    int surfaceBlockId, Biome biome) {
+        if (biome == null || biome.getFoliageDensity() <= 0.0 || biome.getGroundFloraWeights().isEmpty()) {
+            return;
+        }
+        if (surfaceY + 1 >= Chunk.HEIGHT) {
+            return;
+        }
+
+        double patchNoise = baseNoise.noise2D(wx * 0.065 + 401.0, wz * 0.065 - 219.0);
+        double microNoise = detailNoise.noise2D(wx * 0.24 - 97.0, wz * 0.24 + 513.0);
+        double patchFactor = Math.clamp(patchNoise * 0.72 + microNoise * 0.35 + 0.50, 0.0, 1.0);
+        double patchThreshold = 1.0 - Math.min(0.88, biome.getFoliageDensity() * 1.45);
+        if (patchFactor <= patchThreshold) {
+            return;
+        }
+
+        // Drifting 4x4 flower/fern pockets (65%) blended with per-column scatter (35%) — both uniform [0, 1)
+        int clusterX = Math.floorDiv(wx, 4);
+        int clusterZ = Math.floorDiv(wz, 4);
+        double clusterRoll = unitFromSeed(mix64(seed ^ (clusterX * 0x7F4A7C159E3779B9L) ^ (clusterZ * 0x2545F4914F6CDD1DL)));
+        double localRoll = unitFromSeed(mix64(seed ^ (wx * 0x9E3779B97F4A7C15L) ^ (wz * 0xBF58476D1CE4E5B9L) ^ 0x3C6EF372FE94F82AL));
+        double blendRoll = unitFromSeed(mix64(seed ^ (wx * 0xA0761D6478BD642FL) ^ (wz * 0xE7037ED1A0B428DBL)));
+        BlockState flora = biome.selectGroundFlora(blendRoll < 0.65 ? clusterRoll : localRoll);
+        if (flora == null || !isValidFloraSubstrate(flora, surfaceBlockId)) {
+            return;
+        }
+
+        // Thin out patches slightly so flora reads naturally instead of solid carpets
+        double keepRoll = unitFromSeed(mix64(seed ^ (wx * 0x94D049BB133111EBL) ^ (wz * 0x517CC1B727220A95L) ^ 0x4F1BBCDCL));
+        int floraId = flora.getStateId();
+        double keepChance;
+        if (floraId == ID_DEAD_BUSH) {
+            keepChance = 0.28;
+        } else if (floraId == ID_TALL_GRASS || floraId == ID_FERN) {
+            keepChance = 0.58;
+        } else {
+            keepChance = 0.42;
+        }
+        if (keepRoll > keepChance) {
+            return;
+        }
+
+        chunk.setStateId(lx, surfaceY + 1, lz, floraId);
+    }
+
+    private static boolean isValidFloraSubstrate(BlockState flora, int surfaceBlockId) {
+        if (flora.is(Blocks.DEAD_BUSH)) {
+            return surfaceBlockId == ID_SAND || surfaceBlockId == ID_DIRT;
+        }
+        return surfaceBlockId == ID_GRASS || surfaceBlockId == ID_DIRT;
+    }
+
+    /**
+     * V2 deterministic cross-chunk tree generation.
+     * Scans jittered world-space anchor cells overlapping {@code [chunkMin - MAX_TREE_RADIUS, chunkMax + MAX_TREE_RADIUS]}
+     * in canonical {@code (cellZ, cellX)} order so every chunk writes only its own voxels while adjacent
+     * chunks and corners agree bit-for-bit on complete trunks, branches, and canopies.
+     */
+    private void generateTreesCrossChunkV2(Chunk chunk, int cx, int cz, int maxLx, int maxLz) {
+        int chunkMinX = cx * Chunk.SIZE;
+        int chunkMinZ = cz * Chunk.SIZE;
+        int chunkMaxX = chunkMinX + maxLx - 1;
+        int chunkMaxZ = chunkMinZ + maxLz - 1;
+
+        int minCellX = Math.floorDiv(chunkMinX - MAX_TREE_RADIUS, TREE_CELL_SIZE);
+        int maxCellX = Math.floorDiv(chunkMaxX + MAX_TREE_RADIUS, TREE_CELL_SIZE);
+        int minCellZ = Math.floorDiv(chunkMinZ - MAX_TREE_RADIUS, TREE_CELL_SIZE);
+        int maxCellZ = Math.floorDiv(chunkMaxZ + MAX_TREE_RADIUS, TREE_CELL_SIZE);
+        int jitterSpan = TREE_CELL_SIZE - 3; // Leaves >= 3-4 block trunk spacing between adjacent cells
+
+        for (int cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+            for (int cellX = minCellX; cellX <= maxCellX; cellX++) {
+                long cellSeed = mix64(seed ^ (cellX * 0x9E3779B97F4A7C15L) ^ (cellZ * 0xBF58476D1CE4E5B9L) ^ 0x6C8E9CF570932BD5L);
+                int rootWx = cellX * TREE_CELL_SIZE + 1 + Math.floorMod((int) cellSeed, jitterSpan);
+                int rootWz = cellZ * TREE_CELL_SIZE + 1 + Math.floorMod((int) (cellSeed >>> 16), jitterSpan);
+
+                if (rootWx + MAX_TREE_RADIUS < chunkMinX || rootWx - MAX_TREE_RADIUS > chunkMaxX
+                        || rootWz + MAX_TREE_RADIUS < chunkMinZ || rootWz - MAX_TREE_RADIUS > chunkMaxZ) {
+                    continue;
+                }
+                if (!bounds.isValidHorizontal(rootWx, rootWz)) {
+                    continue;
+                }
+
+                Biome rootBiome = modifierPipeline.applyBiomeModifiers(rootWx, rootWz, biomeSampler.getBiome(rootWx, rootWz));
+                if (rootBiome == null || rootBiome.getTreeDensity() <= 0.0 || rootBiome.getTreeSpeciesWeights().isEmpty()) {
+                    continue;
+                }
+
+                double spawnRoll = unitFromSeed(mix64(cellSeed ^ 0x243F6A8885A308D3L));
+                if (spawnRoll >= rootBiome.getTreeDensity()) {
+                    continue;
+                }
+
+                int treeSeed = (int) (mix64(cellSeed ^ 0x13198A2E03707344L) & 0x7FFFFFFFL);
+                TreeType type = pickTreeType(rootBiome, rootWx, rootWz, treeSeed);
+                if (type == null) {
+                    continue;
+                }
+
+                int rootY = computeHeight(rootWx, rootWz);
+                if (!isValidTreeSiteV2(rootWx, rootWz, rootY, rootBiome, type)) {
+                    continue;
+                }
+
+                placeOrganicTreeV2(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, type, treeSeed, true);
+            }
+        }
+    }
+
+    private boolean isValidTreeSiteV2(int rootWx, int rootWz, int rootY, Biome rootBiome, TreeType type) {
+        if (rootY < SEA_LEVEL + 3) {
+            return false; // Reject underwater and beach sand columns
+        }
+
+        BlockState surface = rootBiome.getSurfaceBlock();
+        boolean soilSurface = surface.is(Blocks.GRASS) || surface.is(Blocks.DIRT);
+        if (soilSurface) {
+            if (rootY > 115) return false;
+        } else {
+            // Rocky high-elevation biomes support hardy coniferous alpine timberlines below Y=104
+            if (type != TreeType.SPRUCE || rootY > 104) {
+                return false;
+            }
+            if (detailNoise.noise2D(rootWx * 0.09 + 19.0, rootWz * 0.09 - 47.0) < -0.15) {
+                return false;
+            }
+        }
+
+        if (type == TreeType.DARK_OAK) {
+            if (!bounds.isValidHorizontal(rootWx + 1, rootWz)
+                    || !bounds.isValidHorizontal(rootWx, rootWz + 1)
+                    || !bounds.isValidHorizontal(rootWx + 1, rootWz + 1)) {
+                return false;
+            }
+            int h00 = rootY;
+            int h10 = computeHeight(rootWx + 1, rootWz);
+            int h01 = computeHeight(rootWx, rootWz + 1);
+            int h11 = computeHeight(rootWx + 1, rootWz + 1);
+            int minH = Math.min(Math.min(h00, h10), Math.min(h01, h11));
+            int maxH = Math.max(Math.max(h00, h10), Math.max(h01, h11));
+            return minH >= SEA_LEVEL + 3 && maxH <= 115 && (maxH - minH) <= 2;
+        }
+
+        int hE = computeHeight(rootWx + 1, rootWz);
+        int hW = computeHeight(rootWx - 1, rootWz);
+        int hS = computeHeight(rootWx, rootWz + 1);
+        int hN = computeHeight(rootWx, rootWz - 1);
+        int maxSlope = Math.max(
+                Math.max(Math.abs(rootY - hE), Math.abs(rootY - hW)),
+                Math.max(Math.abs(rootY - hS), Math.abs(rootY - hN))
+        );
+        return maxSlope <= 3;
+    }
+
+    /**
+     * Plants a single organic V2 tree clipped strictly to {@code chunk}.
+     * Used directly by tests and single-tree callers; cross-chunk world generation invokes
+     * {@link #generateTreesCrossChunkV2} so neighboring chunks agree on complete canopies.
+     */
     public void plantTree(Chunk chunk, int cx, int cz, int tx, int tz, TreeType type, int seedHash, int maxLx, int maxLz) {
+        if (chunk == null || type == null || tx < 0 || tx >= maxLx || tz < 0 || tz >= maxLz) {
+            return;
+        }
+
+        int wx = cx * Chunk.SIZE + tx;
+        int wz = cz * Chunk.SIZE + tz;
+        int ty = computeHeight(wx, wz);
+        if (ty < SEA_LEVEL + 2 || ty > 115) {
+            return;
+        }
+
+        BlockState groundState = chunk.getBlockState(tx, ty, tz);
+        if (!groundState.is(Blocks.GRASS) && !groundState.is(Blocks.DIRT)) {
+            return;
+        }
+
+        int cleanSeed = seedHash & 0x7FFFFFFF;
+        placeOrganicTreeV2(chunk, cx * Chunk.SIZE, cz * Chunk.SIZE, maxLx, maxLz, wx, ty, wz, type, cleanSeed, false);
+    }
+
+    private void placeOrganicTreeV2(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
+                                    int rootWx, int rootY, int rootWz, TreeType type, int treeSeed,
+                                    boolean groundDarkOakCorners) {
+        long rng = mix64(((long) treeSeed) ^ (rootWx * 0x9E3779B97F4A7C15L) ^ (rootWz * 0xBF58476D1CE4E5B9L) ^ (type.ordinal() * 0x94D049BB133111EBL));
+        int rot = Math.floorMod((int) rng, 4);
+
+        switch (type) {
+            case DARK_OAK -> buildOrganicDarkOak(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot, groundDarkOakCorners);
+            case SPRUCE -> buildOrganicSpruce(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot);
+            case BIRCH -> buildOrganicBirch(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot);
+            case OAK -> buildOrganicOak(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot);
+        }
+    }
+
+    private void buildOrganicOak(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
+                                 int rootWx, int rootY, int rootWz, long rng, int rot) {
+        // Trunk height 4..6 -> total crown height 6..8 (organic woodland variety)
+        int trunkHeight = 4 + Math.floorMod((int) (rng >>> 4), 3);
+        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, ID_DIRT, TREE_PRIORITY_SOIL);
+        for (int y = 1; y <= trunkHeight; y++) {
+            placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY + y, rootWz, ID_OAK_LOG, TREE_PRIORITY_LOG);
+        }
+
+        // Irregular branching lobe on ~65% of oaks using properly oriented Axis.X / Axis.Z stub logs
+        int topY = rootY + trunkHeight;
+        int branchDx = 0;
+        int branchDz = 0;
+        boolean hasBranch = (trunkHeight >= 5) || (Math.floorMod((int) (rng >>> 8), 10) < 6);
+        if (hasBranch) {
+            int dir = rot;
+            branchDx = (dir == 0) ? 1 : (dir == 1 ? -1 : 0);
+            branchDz = (dir == 2) ? 1 : (dir == 3 ? -1 : 0);
+            int branchLogId = (branchDx != 0) ? ID_OAK_LOG_X : ID_OAK_LOG_Z;
+            int by = topY - 1;
+            placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx + branchDx, by, rootWz + branchDz, branchLogId, TREE_PRIORITY_LOG);
+        }
+
+        // Organic uneven rounded canopy (asymmetric corner cutouts + directional lobe along branch)
+        int lobeShiftX = (branchDx != 0) ? branchDx : (Math.floorMod((int) (rng >>> 12), 3) - 1);
+        int lobeShiftZ = (branchDz != 0) ? branchDz : (Math.floorMod((int) (rng >>> 14), 3) - 1);
+
+        for (int dy = -2; dy <= 2; dy++) {
+            int y = topY + dy;
+            int radius = (dy == 2) ? 1 : (dy == -2 ? 2 : 2);
+            for (int dx = -radius - 1; dx <= radius + 1; dx++) {
+                for (int dz = -radius - 1; dz <= radius + 1; dz++) {
+                    int distSq = dx * dx + dz * dz;
+                    boolean inBase;
+                    if (dy == -2) {
+                        // Sparse uneven lower skirt
+                        inBase = distSq <= 4 && (Math.abs(dx) + Math.abs(dz) <= 3);
+                        if (inBase && ((hashInt(rootWx + dx, y, rootWz + dz, rng) & 3) == 0)) {
+                            continue;
+                        }
+                    } else if (dy == -1 || dy == 0) {
+                        // Wide asymmetric middle crown extending subtly toward the branch lobe
+                        int effDx = dx - (dy == 0 ? 0 : lobeShiftX);
+                        int effDz = dz - (dy == 0 ? 0 : lobeShiftZ);
+                        int maxR = (dx * lobeShiftX > 0 || dz * lobeShiftZ > 0) ? 7 : 5;
+                        inBase = (distSq <= maxR) || (effDx * effDx + effDz * effDz <= 4 && dy == -1);
+                        if (inBase && Math.abs(dx) == 2 && Math.abs(dz) == 2
+                                && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x11L) & 1) == 0)) {
+                            continue;
+                        }
+                        if (inBase && distSq >= 6 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x22L) & 3) == 0)) {
+                            continue;
+                        }
+                    } else if (dy == 1) {
+                        // Soft domed upper crown
+                        inBase = (Math.abs(dx) <= 1 && Math.abs(dz) <= 1)
+                                || (distSq <= 4 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x33L) % 5) < 2));
+                    } else {
+                        // Irregular top crest (never a flat box)
+                        inBase = (Math.abs(dx) + Math.abs(dz) <= 1);
+                        if (inBase && (dx != 0 || dz != 0)
+                                && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x44L) % 3) == 0)) {
+                            continue;
+                        }
+                    }
+                    if (inBase) {
+                        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx + dx, y, rootWz + dz, ID_OAK_LEAVES, TREE_PRIORITY_LEAF);
+                    }
+                }
+            }
+        }
+    }
+
+    private void buildOrganicBirch(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
+                                   int rootWx, int rootY, int rootWz, long rng, int rot) {
+        // Tall slender pale trunk (5..7 blocks) -> total crown height 7..9 (distinctly narrower than oak)
+        int trunkHeight = 5 + Math.floorMod((int) (rng >>> 4), 3);
+        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, ID_DIRT, TREE_PRIORITY_SOIL);
+        for (int y = 1; y <= trunkHeight; y++) {
+            placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY + y, rootWz, ID_BIRCH_LOG, TREE_PRIORITY_LOG);
+        }
+
+        int topY = rootY + trunkHeight;
+        int driftX = (rot == 0) ? 1 : (rot == 1 ? -1 : 0);
+        int driftZ = (rot == 2) ? 1 : (rot == 3 ? -1 : 0);
+
+        // Airy narrow vertical crown (mostly radius 1..2 with gentle feathery asymmetry)
+        for (int dy = -3; dy <= 2; dy++) {
+            int y = topY + dy;
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    int manhattan = Math.abs(dx) + Math.abs(dz);
+                    boolean place;
+                    if (dy == -3) {
+                        // Sparse lower fringe showing off pale bark below
+                        place = (manhattan == 1 && (hashInt(rootWx + dx, y, rootWz + dz, rng) & 1) == 0)
+                                || (dx == driftX && dz == driftZ);
+                    } else if (dy == -2 || dy == -1) {
+                        place = (Math.abs(dx) <= 1 && Math.abs(dz) <= 1)
+                                || (manhattan == 2 && (dx * driftX > 0 || dz * driftZ > 0 || (hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x55L) % 4) == 0));
+                        if (Math.abs(dx) == 1 && Math.abs(dz) == 1 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x66L) % 5) == 0)) {
+                            place = false;
+                        }
+                    } else if (dy == 0) {
+                        place = Math.abs(dx) <= 1 && Math.abs(dz) <= 1;
+                        if (Math.abs(dx) == 1 && Math.abs(dz) == 1 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x77L) & 1) == 0)) {
+                            place = false;
+                        }
+                    } else if (dy == 1) {
+                        place = manhattan <= 1;
+                    } else {
+                        place = (dx == 0 && dz == 0);
+                    }
+                    if (place) {
+                        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx + dx, y, rootWz + dz, ID_BIRCH_LEAVES, TREE_PRIORITY_LEAF);
+                    }
+                }
+            }
+        }
+    }
+
+    private void buildOrganicSpruce(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
+                                    int rootWx, int rootY, int rootWz, long rng, int rot) {
+        // Tallest species: trunk 11..14 blocks + pointed spire (total 13..16+ blocks tall)
+        int trunkHeight = 11 + Math.floorMod((int) (rng >>> 4), 4);
+        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, ID_DIRT, TREE_PRIORITY_SOIL);
+        for (int y = 1; y <= trunkHeight; y++) {
+            placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY + y, rootWz, ID_SPRUCE_LOG, TREE_PRIORITY_LOG);
+        }
+
+        int topY = rootY + trunkHeight;
+        // Varied bare lower trunk height (2..4 clear blocks)
+        int bareHeight = 2 + Math.floorMod((int) (rng >>> 8), 3);
+        int foliageStartY = rootY + bareHeight + 1;
+        int foliageSpan = Math.max(5, topY - foliageStartY + 1);
+
+        for (int y = foliageStartY; y <= topY + 2; y++) {
+            if (y == topY + 2) {
+                placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, y, rootWz, ID_SPRUCE_LEAVES, TREE_PRIORITY_LEAF);
+                continue;
+            }
+            if (y == topY + 1) {
+                placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, y, rootWz, ID_SPRUCE_LEAVES, TREE_PRIORITY_LEAF);
+                // Optional delicate cardinal needle tuft on 50% of trees
+                if ((rng & 0x1000L) != 0) {
+                    int nx = (rot == 0) ? 1 : (rot == 1 ? -1 : 0);
+                    int nz = (rot == 2) ? 1 : (rot == 3 ? -1 : 0);
+                    placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx + nx, y - 1, rootWz + nz, ID_SPRUCE_LEAVES, TREE_PRIORITY_LEAF);
+                }
+                continue;
+            }
+
+            // Layered conical bough rhythm: alternate wide outward whorl and tight inner waist
+            int heightFromBottom = y - foliageStartY;
+            double progress = (double) heightFromBottom / (double) Math.max(1, foliageSpan);
+            int phase = (heightFromBottom + (rot & 1)) % 2;
+            int radius;
+            if (progress < 0.25) {
+                radius = (phase == 0) ? 3 : 2;
+            } else if (progress < 0.55) {
+                radius = (phase == 0) ? 2 : 1;
+            } else if (progress < 0.85) {
+                radius = (phase == 0) ? 2 : 1;
+            } else {
+                radius = (y == topY) ? 1 : 0;
+            }
+
+            // Keep waist narrow while wide tiers reach outward like authentic alpine conifer whorls
+            if (radius == 0) {
+                placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, y, rootWz, ID_SPRUCE_LEAVES, TREE_PRIORITY_LEAF);
+                continue;
+            }
+
+            for (int dx = -radius; dx <= radius; dx++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    if (dx == 0 && dz == 0) continue;
+                    int adx = Math.abs(dx);
+                    int adz = Math.abs(dz);
+                    boolean keep;
+                    if (radius >= 3) {
+                        // Broad lower bough tier: clipped outer corners + irregular outer needle tips
+                        keep = (adx + adz <= 4) && !(adx == 3 && adz == 3);
+                        if (keep && adx + adz == 4 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x88L) % 3) == 0)) {
+                            keep = false;
+                        }
+                        if (keep && adx == 2 && adz == 2 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x99L) & 3) == 0)) {
+                            keep = false;
+                        }
+                    } else if (radius == 2) {
+                        keep = (phase == 0) ? (adx + adz <= 3) : (adx + adz <= 2);
+                        if (keep && adx == 2 && adz == 1 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0xAAL) & 3) == 0)) {
+                            keep = false;
+                        }
+                        if (keep && adz == 2 && adx == 1 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0xBBL) & 3) == 0)) {
+                            keep = false;
+                        }
+                    } else {
+                        // radius == 1
+                        keep = (progress > 0.78) ? (adx + adz <= 1) : (adx <= 1 && adz <= 1 && !(adx == 1 && adz == 1 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0xCCL) & 1) == 0)));
+                    }
+                    if (keep) {
+                        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx + dx, y, rootWz + dz, ID_SPRUCE_LEAVES, TREE_PRIORITY_LEAF);
+                    }
+                }
+            }
+        }
+    }
+
+    private void buildOrganicDarkOak(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
+                                     int rootWx, int rootY, int rootWz, long rng, int rot,
+                                     boolean groundCorners) {
+        // Thick 2x2 Axis.Y trunk (height 6..8) -> total height 8..11 (wide, dense umbrella shorter than spruce)
+        int trunkHeight = 6 + Math.floorMod((int) (rng >>> 4), 3);
+        int topY = rootY + trunkHeight;
+
+        for (int ox = 0; ox <= 1; ox++) {
+            for (int oz = 0; oz <= 1; oz++) {
+                int colWx = rootWx + ox;
+                int colWz = rootWz + oz;
+                int baseSoilY = groundCorners ? Math.min(rootY, computeHeight(colWx, colWz)) : rootY;
+                placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, colWx, baseSoilY, colWz, ID_DIRT, TREE_PRIORITY_SOIL);
+                for (int y = baseSoilY + 1; y <= topY; y++) {
+                    placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, colWx, y, colWz, ID_DARK_OAK_LOG, TREE_PRIORITY_LOG);
+                }
+            }
+        }
+
+        // Substantial horizontal branches extending 1-2 blocks outward from the 2x2 trunk:
+        // East/West limbs use Axis.X, North/South limbs use Axis.Z — strictly connected to trunk!
+        int[][] branchSpecs = {
+            // {startOx, startOz, dirX, dirZ, yOffFromTop, length}
+            {0, Math.floorMod(rot, 2), -1, 0, -2, 1 + Math.floorMod((int) (rng >>> 10), 2)},
+            {1, Math.floorMod(rot + 1, 2), 1, 0, -2, 1 + Math.floorMod((int) (rng >>> 12), 2)},
+            {Math.floorMod(rot + 1, 2), 0, 0, -1, -1, 1 + Math.floorMod((int) (rng >>> 14), 2)},
+            {Math.floorMod(rot, 2), 1, 0, 1, -1, 1 + Math.floorMod((int) (rng >>> 16), 2)}
+        };
+        // Track directional overhang so the umbrella canopy billows above extended branches
+        int extraWest = 0, extraEast = 0, extraNorth = 0, extraSouth = 0;
+        for (int b = 0; b < branchSpecs.length; b++) {
+            int[] spec = branchSpecs[b];
+            int bx0 = rootWx + spec[0];
+            int bz0 = rootWz + spec[1];
+            int dirX = spec[2];
+            int dirZ = spec[3];
+            int by = topY + spec[4];
+            int len = spec[5];
+            int branchLogId = (dirX != 0) ? ID_DARK_OAK_LOG_X : ID_DARK_OAK_LOG_Z;
+
+            for (int step = 1; step <= len; step++) {
+                placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, bx0 + dirX * step, by, bz0 + dirZ * step, branchLogId, TREE_PRIORITY_LOG);
+            }
+            if (dirX < 0) extraWest = len;
+            if (dirX > 0) extraEast = len;
+            if (dirZ < 0) extraNorth = len;
+            if (dirZ > 0) extraSouth = len;
+
+            // Hanging leafy drape flanking branch tip
+            int tipX = bx0 + dirX * len;
+            int tipZ = bz0 + dirZ * len;
+            placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, tipX + dirX, by, tipZ + dirZ, ID_DARK_OAK_LEAVES, TREE_PRIORITY_LEAF);
+            placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, tipX, by - 1, tipZ, ID_DARK_OAK_LEAVES, TREE_PRIORITY_LEAF);
+        }
+
+        // Sprawling dense uneven umbrella canopy (8x8 to 10x10 wide)
+        for (int dy = -2; dy <= 2; dy++) {
+            int y = topY + dy;
+            int baseRadius = switch (dy) {
+                case -2 -> 2;
+                case -1, 0 -> 3;
+                case 1 -> 2;
+                default -> 1;
+            };
+            int minDx = -baseRadius - ((dy == -1 || dy == 0) && extraWest >= 2 ? 1 : 0);
+            int maxDx = 1 + baseRadius + ((dy == -1 || dy == 0) && extraEast >= 2 ? 1 : 0);
+            int minDz = -baseRadius - ((dy == -1 || dy == 0) && extraNorth >= 2 ? 1 : 0);
+            int maxDz = 1 + baseRadius + ((dy == -1 || dy == 0) && extraSouth >= 2 ? 1 : 0);
+
+            for (int dx = minDx; dx <= maxDx; dx++) {
+                for (int dz = minDz; dz <= maxDz; dz++) {
+                    int distX = (dx < 0) ? -dx : (dx > 1 ? dx - 1 : 0);
+                    int distZ = (dz < 0) ? -dz : (dz > 1 ? dz - 1 : 0);
+                    int rBound = baseRadius + 1;
+                    boolean inside;
+                    if (dy == -2) {
+                        inside = (distX <= 2 && distZ <= 2) && !(distX == 2 && distZ == 2);
+                        if (inside && (distX == 2 || distZ == 2) && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x101L) % 3) == 0)) {
+                            inside = false;
+                        }
+                    } else if (dy == -1 || dy == 0) {
+                        // Broad asymmetric umbrella with softly rounded corners
+                        inside = !(distX >= rBound && distZ >= rBound)
+                                && !(distX == baseRadius && distZ == baseRadius && dy == 0)
+                                && !(distX + distZ > baseRadius + 2);
+                        if (inside && (distX >= baseRadius || distZ >= baseRadius)
+                                && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x202L) % 5) == 0)) {
+                            inside = false;
+                        }
+                    } else if (dy == 1) {
+                        inside = (distX <= 2 && distZ <= 2) && !(distX == 2 && distZ == 2);
+                    } else {
+                        // Softly domed crest over 2x2 center
+                        inside = (distX <= 1 && distZ <= 1) && !(distX == 1 && distZ == 1 && ((hashInt(rootWx + dx, y, rootWz + dz, rng ^ 0x303L) & 1) == 0));
+                    }
+
+                    if (inside) {
+                        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx + dx, y, rootWz + dz, ID_DARK_OAK_LEAVES, TREE_PRIORITY_LEAF);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Writes a single tree voxel into {@code chunk} if and only if it falls inside both world bounds
+     * and the target chunk's valid local footprint, enforcing deterministic priority rules so
+     * neighboring chunks always agree on every overlapping voxel.
+     */
+    private void placeTreeBlock(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
+                                int wx, int y, int wz, int stateId, int priority) {
+        if (y < 0 || y >= Chunk.HEIGHT || !bounds.isValidHorizontal(wx, wz)) {
+            return;
+        }
+        int lx = wx - chunkMinX;
+        int lz = wz - chunkMinZ;
+        if (lx < 0 || lx >= maxLx || lz < 0 || lz >= maxLz) {
+            return;
+        }
+        int existingId = chunk.getStateId(lx, y, lz);
+        if (priority == TREE_PRIORITY_SOIL) {
+            if (existingId == ID_GRASS || existingId == ID_DIRT
+                    || existingId == ID_STONE || existingId == ID_ANDESITE || existingId == ID_DIORITE) {
+                chunk.setStateId(lx, y, lz, stateId);
+            }
+        } else if (priority == TREE_PRIORITY_LOG) {
+            if (existingId == ID_AIR || BlockStateRegistry.getStateById(existingId).isPlant()
+                    || BlockStateRegistry.getStateById(existingId).isLeaves()) {
+                chunk.setStateId(lx, y, lz, stateId);
+            }
+        } else {
+            if (existingId == ID_AIR || BlockStateRegistry.getStateById(existingId).isPlant()) {
+                chunk.setStateId(lx, y, lz, stateId);
+            }
+        }
+    }
+
+    private static long mix64(long z) {
+        z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+        z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+        return z ^ (z >>> 31);
+    }
+
+    private static double unitFromSeed(long h) {
+        return ((h >>> 11) * (1.0 / (1L << 53)));
+    }
+
+    private static int hashInt(int x, int y, int z, long seed) {
+        long h = mix64(seed ^ (x * 0x9E3779B97F4A7C15L) ^ (y * 0xBF58476D1CE4E5B9L) ^ (z * 0x94D049BB133111EBL));
+        return (int) (h & 0x7FFFFFFFL);
+    }
+
+    private void plantLegacyTreeV1(Chunk chunk, int cx, int cz, int tx, int tz, TreeType type, int seedHash, int maxLx, int maxLz) {
         if (tx < 0 || tx >= maxLx || tz < 0 || tz >= maxLz) {
             return;
         }

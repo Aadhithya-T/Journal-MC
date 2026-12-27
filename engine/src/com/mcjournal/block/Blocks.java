@@ -78,6 +78,18 @@ public final class Blocks {
     public static final BlockType DARK_OAK_LEAVES = register(new BlockType.Builder("dark_oak_leaves", (byte) 22)
             .name("Dark Oak Leaves").color("#234b1a").hardness(0.2f).transparent(true).build());
 
+    public static final BlockType FERN = register(new BlockType.Builder("fern", (byte) 23)
+            .name("Fern").color("#3f7c2c").plant(true).build());
+
+    public static final BlockType CORNFLOWER = register(new BlockType.Builder("cornflower", (byte) 24)
+            .name("Cornflower").color("#4669d4").plant(true).build());
+
+    public static final BlockType OXEYE_DAISY = register(new BlockType.Builder("oxeye_daisy", (byte) 25)
+            .name("Oxeye Daisy").color("#f2f2e8").plant(true).build());
+
+    public static final BlockType DEAD_BUSH = register(new BlockType.Builder("dead_bush", (byte) 26)
+            .name("Dead Bush").color("#8a6239").plant(true).build());
+
     static {
         // Eagerly trigger BlockStateRegistry so default states are bound on class load
         BlockStateRegistry.getTotalStates();
