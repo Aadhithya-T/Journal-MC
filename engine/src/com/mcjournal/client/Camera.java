@@ -81,6 +81,18 @@ public class Camera {
         this.fov = fov;
     }
 
+    public float getNear() {
+        return near;
+    }
+
+    public float getFar() {
+        return far;
+    }
+
+    public void setFar(float far) {
+        this.far = Math.max(near + 1.0f, far);
+    }
+
     public Matrix4f getViewMatrix() {
         return viewMatrix;
     }

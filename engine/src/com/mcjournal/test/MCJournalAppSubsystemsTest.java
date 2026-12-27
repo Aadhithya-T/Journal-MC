@@ -26,24 +26,30 @@ public class MCJournalAppSubsystemsTest {
     private static void testAtmosphericTimeSystem() {
         System.out.print("[P10.1] AtmosphericTimeSystem solar cycle & lighting... ");
         AtmosphericTimeSystem timeSystem = new AtmosphericTimeSystem();
-        // Solar orbit: tick 12,000 corresponds to peak elevation
-        timeSystem.setWorldTimeTicks(12000.0);
+        // Solar orbit aligned with WorldClock: tick 6,000 = 12:00 noon (peak elevation)
+        timeSystem.setWorldTimeTicks(6000.0);
         timeSystem.update(0.0, true, false);
 
         Vector3f sunDirHigh = timeSystem.getSunDir();
-        assert sunDirHigh.y > 0.0f : "Sun elevation should be high at tick 12000";
+        assert sunDirHigh.y > 0.9f : "Sun elevation should be high at tick 6000 (12:00 noon), got " + sunDirHigh.y;
         assert timeSystem.getDirectLightColor().length() > 0.5f : "Direct light color should be bright during peak day";
         float dayExposure = RenderingConfig.exposure;
 
-        // Advance to night (tick 0.0 / 24,000.0)
-        timeSystem.setWorldTimeTicks(0.0);
+        // Advance to midnight (tick 18,000 = 00:00)
+        timeSystem.setWorldTimeTicks(18000.0);
         timeSystem.update(0.0, true, false);
         Vector3f sunDirNight = timeSystem.getSunDir();
-        assert sunDirNight.y < 0.0f : "Sun elevation should be negative at tick 0";
+        assert sunDirNight.y < -0.9f : "Sun elevation should be negative at tick 18000 (00:00 midnight), got " + sunDirNight.y;
         assert timeSystem.getUnderwaterFogColor() != null : "Underwater fog color should be populated";
         assert RenderingConfig.exposure >= dayExposure : "Night exposure adaptation should boost visibility";
 
-        // Advance by delta time
+        // Verify dawn (tick 0 = 06:00) sits at horizon
+        timeSystem.setWorldTimeTicks(0.0);
+        timeSystem.update(0.0, true, false);
+        assert Math.abs(timeSystem.getSunDir().y) < 0.01f : "Sun elevation should be at horizon at tick 0 (06:00 dawn), got " + timeSystem.getSunDir().y;
+
+        // Advance by delta time from midnight
+        timeSystem.setWorldTimeTicks(18000.0);
         double startTicks = timeSystem.getWorldTimeTicks();
         timeSystem.update(1.0, true, false); // 1.0 second = 20 ticks
         assert Math.abs(timeSystem.getWorldTimeTicks() - ((startTicks + 20.0) % 24000.0)) < 0.001 : "Tick rate must be 20 ticks per second";

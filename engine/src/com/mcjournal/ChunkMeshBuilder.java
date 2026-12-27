@@ -256,31 +256,40 @@ public class ChunkMeshBuilder {
 
             if (!neighbor.is(Blocks.WATER) && neighborhood.isTransparent(nx, ny, nz)) {
                 int[][] c = CUBE_CORNERS[f];
-                float yOffset = -0.1f; // Slight Y offset for water surface
+                // M4 fix: lower only top corners of surface water blocks so vertical sides and
+                // bottom faces stay watertight against adjacent solid terrain and deeper water.
+                boolean isSurface = !neighborhood.isWater(x, y + 1, z);
+                float topOffset = isSurface ? -0.1f : 0.0f;
 
-                float x0 = wx + c[0][0], y0 = y + c[0][1] + yOffset, z0 = wz + c[0][2];
-                float x1 = wx + c[1][0], y1 = y + c[1][1] + yOffset, z1 = wz + c[1][2];
-                float x2 = wx + c[2][0], y2 = y + c[2][1] + yOffset, z2 = wz + c[2][2];
-                float x3 = wx + c[3][0], y3 = y + c[3][1] + yOffset, z3 = wz + c[3][2];
+                float x0 = wx + c[0][0], y0 = y + c[0][1] + (c[0][1] == 1 ? topOffset : 0.0f), z0 = wz + c[0][2];
+                float x1 = wx + c[1][0], y1 = y + c[1][1] + (c[1][1] == 1 ? topOffset : 0.0f), z1 = wz + c[1][2];
+                float x2 = wx + c[2][0], y2 = y + c[2][1] + (c[2][1] == 1 ? topOffset : 0.0f), z2 = wz + c[2][2];
+                float x3 = wx + c[3][0], y3 = y + c[3][1] + (c[3][1] == 1 ? topOffset : 0.0f), z3 = wz + c[3][2];
 
                 float s0 = neighborhood.computeWaterColumnDepth(x + c[0][0], y, z + c[0][2]) / 8.0f;
                 float s1 = neighborhood.computeWaterColumnDepth(x + c[1][0], y, z + c[1][2]) / 8.0f;
                 float s2 = neighborhood.computeWaterColumnDepth(x + c[2][0], y, z + c[2][2]) / 8.0f;
                 float s3 = neighborhood.computeWaterColumnDepth(x + c[3][0], y, z + c[3][2]) / 8.0f;
 
-                float g0 = neighborhood.computeWaterShoreline(x + c[0][0], y, z + c[0][2]);
-                float g1 = neighborhood.computeWaterShoreline(x + c[1][0], y, z + c[1][2]);
-                float g2 = neighborhood.computeWaterShoreline(x + c[2][0], y, z + c[2][2]);
-                float g3 = neighborhood.computeWaterShoreline(x + c[3][0], y, z + c[3][2]);
+                float g0 = isSurface ? neighborhood.computeWaterShoreline(x + c[0][0], y, z + c[0][2]) : 0.0f;
+                float g1 = isSurface ? neighborhood.computeWaterShoreline(x + c[1][0], y, z + c[1][2]) : 0.0f;
+                float g2 = isSurface ? neighborhood.computeWaterShoreline(x + c[2][0], y, z + c[2][2]) : 0.0f;
+                float g3 = isSurface ? neighborhood.computeWaterShoreline(x + c[3][0], y, z + c[3][2]) : 0.0f;
+
+                // Free vColor.b channel carries soft overhang corner AO (zero vertex-layout change)
+                float b0 = isSurface ? neighborhood.computeWaterCornerAO(x + c[0][0], y, z + c[0][2]) : 1.0f;
+                float b1 = isSurface ? neighborhood.computeWaterCornerAO(x + c[1][0], y, z + c[1][2]) : 1.0f;
+                float b2 = isSurface ? neighborhood.computeWaterCornerAO(x + c[2][0], y, z + c[2][2]) : 1.0f;
+                float b3 = isSurface ? neighborhood.computeWaterCornerAO(x + c[3][0], y, z + c[3][2]) : 1.0f;
 
                 float fnx = face.norm[0], fny = face.norm[1], fnz = face.norm[2];
 
                 // 1. Indexed interleaved vertices (4 vertices, 6 indices)
                 int base = verts.size() / 13;
-                verts.add13(x0, y0, z0, 0, 0, 0, 0, s0, g0, 0, fnx, fny, fnz);
-                verts.add13(x1, y1, z1, 1, 0, 0, 0, s1, g1, 0, fnx, fny, fnz);
-                verts.add13(x2, y2, z2, 1, 1, 0, 0, s2, g2, 0, fnx, fny, fnz);
-                verts.add13(x3, y3, z3, 0, 1, 0, 0, s3, g3, 0, fnx, fny, fnz);
+                verts.add13(x0, y0, z0, 0, 0, 0, 0, s0, g0, b0, fnx, fny, fnz);
+                verts.add13(x1, y1, z1, 1, 0, 0, 0, s1, g1, b1, fnx, fny, fnz);
+                verts.add13(x2, y2, z2, 1, 1, 0, 0, s2, g2, b2, fnx, fny, fnz);
+                verts.add13(x3, y3, z3, 0, 1, 0, 0, s3, g3, b3, fnx, fny, fnz);
 
                 indices.add6(base, base + 1, base + 2, base, base + 2, base + 3);
 
@@ -289,12 +298,12 @@ public class ChunkMeshBuilder {
                     pos.add9(x0, y0, z0, x1, y1, z1, x2, y2, z2);
                     norm.add9(fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz);
                     uv.add12(0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0);
-                    col.add9(s0, g0, 0, s1, g1, 0, s2, g2, 0);
+                    col.add9(s0, g0, b0, s1, g1, b1, s2, g2, b2);
 
                     pos.add9(x0, y0, z0, x2, y2, z2, x3, y3, z3);
                     norm.add9(fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz);
                     uv.add12(0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0);
-                    col.add9(s0, g0, 0, s2, g2, 0, s3, g3, 0);
+                    col.add9(s0, g0, b0, s2, g2, b2, s3, g3, b3);
                 }
             }
         }

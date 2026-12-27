@@ -3,12 +3,29 @@ package com.mcjournal.client;
 import static org.lwjgl.glfw.GLFW.*;
 
 /**
- * DebugController handles developer debugging hotkeys (F1-F12) to inspect rendering passes.
+ * DebugController handles developer debugging hotkeys (F1-F12, 0 to reset) to inspect rendering passes.
  */
 public class DebugController {
     private boolean wasF1Down = false;
     private boolean wasF2Down = false;
     private boolean wasF3Down = false;
+    private final boolean[] wasDebugKeyDown = new boolean[9];
+
+    private static final int[] DEBUG_KEYS = {
+        GLFW_KEY_F4, GLFW_KEY_F5, GLFW_KEY_F6, GLFW_KEY_F7, GLFW_KEY_F8,
+        GLFW_KEY_F9, GLFW_KEY_F10, GLFW_KEY_F11, GLFW_KEY_F12
+    };
+    private static final int[] DEBUG_MODES = {
+        RenderingConfig.DEBUG_MODE_DIRECT_LIGHT,
+        RenderingConfig.DEBUG_MODE_AMBIENT_LIGHT,
+        RenderingConfig.DEBUG_MODE_AO,
+        RenderingConfig.DEBUG_MODE_TOTAL_LIGHT,
+        RenderingConfig.DEBUG_MODE_PRE_TONEMAP,
+        RenderingConfig.DEBUG_MODE_FOG,
+        RenderingConfig.DEBUG_MODE_WATER_ALBEDO,
+        RenderingConfig.DEBUG_MODE_WATER_DEPTH,
+        RenderingConfig.DEBUG_MODE_WATER_TRANSMISSION
+    };
 
     public void update(InputHandler input) {
         update(input, null);
@@ -42,14 +59,20 @@ public class DebugController {
         }
         wasF3Down = f3Down;
 
-        if (input.isKeyDown(GLFW_KEY_F4)) RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_DIRECT_LIGHT;
-        if (input.isKeyDown(GLFW_KEY_F5)) RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_AMBIENT_LIGHT;
-        if (input.isKeyDown(GLFW_KEY_F6)) RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_AO;
-        if (input.isKeyDown(GLFW_KEY_F7)) RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_TOTAL_LIGHT;
-        if (input.isKeyDown(GLFW_KEY_F8)) RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_PRE_TONEMAP;
-        if (input.isKeyDown(GLFW_KEY_F9)) RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_FOG;
-        if (input.isKeyDown(GLFW_KEY_F10)) RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_WATER_ALBEDO;
-        if (input.isKeyDown(GLFW_KEY_F11)) RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_WATER_DEPTH;
-        if (input.isKeyDown(GLFW_KEY_F12)) RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_WATER_TRANSMISSION;
+        // 0: Reset shader debug mode back to normal rendering
+        if (input.isKeyDown(GLFW_KEY_0)) {
+            RenderingConfig.currentDebugMode = RenderingConfig.DEBUG_MODE_NORMAL;
+        }
+
+        // F4-F12: Edge-triggered toggles (press active mode key again to return to normal)
+        for (int i = 0; i < DEBUG_KEYS.length; i++) {
+            boolean down = input.isKeyDown(DEBUG_KEYS[i]);
+            if (down && !wasDebugKeyDown[i]) {
+                int target = DEBUG_MODES[i];
+                RenderingConfig.currentDebugMode =
+                    (RenderingConfig.currentDebugMode == target) ? RenderingConfig.DEBUG_MODE_NORMAL : target;
+            }
+            wasDebugKeyDown[i] = down;
+        }
     }
 }

@@ -197,7 +197,7 @@ public class FirstPersonHandRenderer {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, TEX_SIZE, TEX_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, TEX_SIZE, TEX_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
         MemoryUtil.memFree(buffer);
         glBindTexture(GL_TEXTURE_2D, 0);
     }
@@ -430,7 +430,13 @@ public class FirstPersonHandRenderer {
         MemoryUtil.memFree(buffer);
     }
 
+    private final Vector3f effectiveSunDir = new Vector3f();
+
     public void render(Camera camera, Player player, TextureAtlas atlas, Vector3f sunDir, Vector3f directLightColor, Vector3f skyAmbientColor, Vector3f groundAmbientColor, float aspectRatio) {
+        render(camera, player, atlas, sunDir, directLightColor, skyAmbientColor, groundAmbientColor, aspectRatio, RenderingConfig.exposure);
+    }
+
+    public void render(Camera camera, Player player, TextureAtlas atlas, Vector3f sunDir, Vector3f directLightColor, Vector3f skyAmbientColor, Vector3f groundAmbientColor, float aspectRatio, float exposure) {
         byte heldItem = player.getSelectedBlock();
         boolean isHoldingBlock = (heldItem != 0 && !Item.isLegacyTool(heldItem));
 
@@ -494,10 +500,16 @@ public class FirstPersonHandRenderer {
         handShader.setUniform("uProjection", viewmodelProjection);
         handShader.setUniform("uView", viewmodelView);
         handShader.setUniform("uModel", modelMatrix);
-        handShader.setUniform("uSunDir", (sunDir.y >= -0.05f) ? sunDir : new Vector3f(sunDir).negate());
+        if (sunDir.y >= -0.05f) {
+            effectiveSunDir.set(sunDir);
+        } else {
+            effectiveSunDir.set(sunDir).negate();
+        }
+        handShader.setUniform("uSunDir", effectiveSunDir);
         handShader.setUniform("uDirectLightColor", directLightColor);
         handShader.setUniform("uSkyAmbientColor", skyAmbientColor);
         handShader.setUniform("uGroundAmbientColor", groundAmbientColor);
+        handShader.setUniform("uExposure", exposure);
 
         // 1. Draw Steve Arm Mesh
         glActiveTexture(GL_TEXTURE0);

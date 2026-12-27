@@ -79,9 +79,22 @@ public class SkyRenderer {
     }
 
     public void render(Camera camera, Vector3f sunDir, Vector3f zenithColor, Vector3f horizonColor, Vector3f sunColor, float timeOfDay) {
+        render(camera, sunDir, zenithColor, horizonColor, sunColor, timeOfDay, RenderingConfig.exposure);
+    }
+
+    public void render(Camera camera, Vector3f sunDir, Vector3f zenithColor, Vector3f horizonColor, Vector3f sunColor, float timeOfDay, float exposure) {
+        render(camera, sunDir, zenithColor, horizonColor, horizonColor, horizonColor, horizonColor, sunColor, timeOfDay, exposure, 0.0f, false, false, false);
+    }
+
+    public void render(Camera camera, Vector3f sunDir,
+                       Vector3f zenithColor, Vector3f midSkyColor, Vector3f horizonColor,
+                       Vector3f horizonWarmColor, Vector3f antiSolarColor, Vector3f sunColor,
+                       float timeOfDay, float exposure, float time,
+                       boolean stylizedSky, boolean cloudsEnabled, boolean atmosphericFogEnabled) {
         if (skyVao == 0 || skyShader == null) return;
 
-        // Render behind everything with depth func LEQUAL
+        // Render behind everything with depth func LEQUAL and blending disabled
+        glDisable(GL_BLEND);
         glDepthFunc(GL_LEQUAL);
         glDepthMask(false);
 
@@ -90,9 +103,17 @@ public class SkyRenderer {
         skyShader.setUniform("uView", camera.getViewMatrix());
         skyShader.setUniform("uSunDir", sunDir);
         skyShader.setUniform("uZenithColor", zenithColor);
+        skyShader.setUniform("uMidSkyColor", midSkyColor);
         skyShader.setUniform("uHorizonColor", horizonColor);
+        skyShader.setUniform("uHorizonWarmColor", horizonWarmColor);
+        skyShader.setUniform("uAntiSolarColor", antiSolarColor);
         skyShader.setUniform("uSunColor", sunColor);
         skyShader.setUniform("uTimeOfDay", timeOfDay);
+        skyShader.setUniform("uExposure", exposure);
+        skyShader.setUniform("uTime", time);
+        skyShader.setUniform("uStylizedSky", stylizedSky ? 1 : 0);
+        skyShader.setUniform("uCloudsEnabled", cloudsEnabled ? 1 : 0);
+        skyShader.setUniform("uAtmosphericFogEnabled", atmosphericFogEnabled ? 1 : 0);
 
         glBindVertexArray(skyVao);
         glDrawArrays(GL_TRIANGLES, 0, 36);
@@ -101,7 +122,7 @@ public class SkyRenderer {
         skyShader.unbind();
 
         glDepthMask(true);
-        glDepthFunc(GL_LESS);
+        glDepthFunc(GL_LEQUAL);
     }
 
     public void cleanup() {

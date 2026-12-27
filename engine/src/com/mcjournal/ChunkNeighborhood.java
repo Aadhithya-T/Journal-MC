@@ -244,13 +244,67 @@ public class ChunkNeighborhood {
         return (float) depth;
     }
 
-    public float computeWaterShoreline(int lx, int y, int lz) {
-        if (isSolid(lx + 1, y, lz) ||
-            isSolid(lx - 1, y, lz) ||
-            isSolid(lx, y, lz + 1) ||
-            isSolid(lx, y, lz - 1)) {
+    /**
+     * Symmetric vertex-corner shoreline adjacency factor in [0.0..1.0].
+     * Grid corner (vx, vz) is shared by the 4 voxel cells (vx-1..vx, vz-1..vz):
+     * - 1.00: corner directly touches a solid block at water level (exact shore contact seam)
+     * - 0.50: 1 block away cardinally from solid terrain
+     * - 0.24: outer diagonal / 2-block shallow bank falloff
+     * - 0.00: open water
+     * Stays strictly within the 3x3 chunk neighborhood bounds.
+     */
+    public float computeWaterShoreline(int vx, int y, int vz) {
+        int solidCore = 0;
+        for (int dx = -1; dx <= 0; dx++) {
+            for (int dz = -1; dz <= 0; dz++) {
+                if (isSolid(vx + dx, y, vz + dz)) {
+                    solidCore++;
+                }
+            }
+        }
+        if (solidCore > 0) {
             return 1.0f;
         }
+
+        // Ring 1 cardinal extensions (4 pairs adjacent to the shared 2x2 vertex core)
+        boolean cardinalNear =
+            isSolid(vx - 2, y, vz - 1) || isSolid(vx - 2, y, vz) ||
+            isSolid(vx + 1, y, vz - 1) || isSolid(vx + 1, y, vz) ||
+            isSolid(vx - 1, y, vz - 2) || isSolid(vx, y, vz - 2) ||
+            isSolid(vx - 1, y, vz + 1) || isSolid(vx, y, vz + 1);
+        if (cardinalNear) {
+            return 0.48f;
+        }
+
+        // Outer diagonal corners (keeps rounded coves smooth without sharp steps)
+        boolean diagNear =
+            isSolid(vx - 2, y, vz - 2) || isSolid(vx + 1, y, vz - 2) ||
+            isSolid(vx - 2, y, vz + 1) || isSolid(vx + 1, y, vz + 1);
+        if (diagNear) {
+            return 0.22f;
+        }
+
         return 0.0f;
+    }
+
+    /**
+     * Soft symmetric overhang Ambient Occlusion factor for a water surface corner at (vx, y, vz).
+     * Checks the 4 voxel cells sharing this corner directly above the water plane (y + 1).
+     */
+    public float computeWaterCornerAO(int vx, int y, int vz) {
+        int occluders = 0;
+        for (int dx = -1; dx <= 0; dx++) {
+            for (int dz = -1; dz <= 0; dz++) {
+                if (isAOSolid(vx + dx, y + 1, vz + dz)) {
+                    occluders++;
+                }
+            }
+        }
+        return switch (occluders) {
+            case 0 -> 1.00f;
+            case 1 -> 0.86f;
+            case 2 -> 0.74f;
+            default -> 0.64f;
+        };
     }
 }

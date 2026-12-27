@@ -16,8 +16,28 @@ public class RenderingConfig {
     public static final float TONE_MAP_WHITE_POINT = 1.8f;
     public static float exposure = 1.0f;
 
+    /**
+     * Optional animation time override for deterministic visual capture harnesses.
+     * Negative values (default) use real-time GLFW elapsed time during normal gameplay.
+     */
+    public static float fixedAnimationTime = -1.0f;
+
     // ==========================================
-    // 2. DAYLIGHT BASELINE ILLUMINATION (UNTOUCHED)
+    // 1b. PHASE 2.5 M2 INDEPENDENT FEATURE TOGGLES
+    // ==========================================
+    /** Enables M2.1 stylized sky dome (multi-stop gradient, sunset transitions, natural night sky). False preserves M1 sky verbatim. */
+    public static boolean m2StylizedSkyEnabled = true;
+    /** Enables M2.2 drifting analytical procedural clouds on a curved sky layer. */
+    public static boolean m2CloudsEnabled = true;
+    /** Enables M2.3 atmospheric distance fog (aerial perspective, sun in-scattering, valley mist). */
+    public static boolean m2AtmosphericFogEnabled = true;
+    /** Enables M3 subtle world-space low-frequency tonal & strata variation on solid/cutout terrain. */
+    public static boolean m3SurfaceVariationEnabled = true;
+    /** Enables M4 stylized water overhaul (rotated anti-aliased waves, shoreline foam, 4-stop depth, analytical sky/cloud reflection). */
+    public static boolean m4StylizedWaterEnabled = true;
+
+    // ==========================================
+    // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f DAY_SUN_COLOR = new Vector3f(1.08f, 1.00f, 0.90f);
     public static final float DAY_SUN_INTENSITY = 0.58f;
@@ -28,11 +48,11 @@ public class RenderingConfig {
     public static final Vector3f DAY_GROUND_AMBIENT_COLOR = new Vector3f(0.38f, 0.36f, 0.32f);
     public static final float DAY_GROUND_AMBIENT_STRENGTH = 0.42f;
 
-    public static final Vector3f DAY_ZENITH_COLOR = new Vector3f(0.20f, 0.44f, 0.86f);
-    public static final Vector3f DAY_HORIZON_COLOR = new Vector3f(0.72f, 0.84f, 0.98f);
+    public static final Vector3f DAY_ZENITH_COLOR = new Vector3f(0.24f, 0.62f, 1.45f);
+    public static final Vector3f DAY_HORIZON_COLOR = new Vector3f(0.90f, 1.12f, 1.42f);
 
     // ==========================================
-    // 3. SUNSET / SUNRISE (UNTOUCHED)
+    // 3. SUNSET / SUNRISE (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f SUNSET_SUN_COLOR = new Vector3f(1.15f, 0.62f, 0.26f);
     public static final float SUNSET_SUN_INTENSITY = 0.48f;
@@ -47,7 +67,7 @@ public class RenderingConfig {
     public static final Vector3f SUNSET_HORIZON_COLOR = new Vector3f(0.92f, 0.56f, 0.34f);
 
     // ==========================================
-    // 4. NIGHT (UNTOUCHED)
+    // 4. NIGHT (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f NIGHT_MOON_COLOR = new Vector3f(0.55f, 0.70f, 0.95f);
     public static final float NIGHT_MOON_INTENSITY = 0.28f;
@@ -60,6 +80,30 @@ public class RenderingConfig {
 
     public static final Vector3f NIGHT_ZENITH_COLOR = new Vector3f(0.04f, 0.06f, 0.14f);
     public static final Vector3f NIGHT_HORIZON_COLOR = new Vector3f(0.10f, 0.14f, 0.24f);
+
+    // ==========================================
+    // 4b. M2 STYLIZED SKY DOME PALETTE (LINEAR HDR, CALIBRATED FOR REINHARD W=1.8)
+    // ==========================================
+    // Day: vibrant cobalt zenith (#357DD6) -> airy azure mid (#63A5E4) -> crisp cyan-blue horizon (#A3CBEE)
+    public static final Vector3f M2_DAY_ZENITH_COLOR = new Vector3f(0.032f, 0.240f, 1.050f);
+    public static final Vector3f M2_DAY_MID_COLOR = new Vector3f(0.135f, 0.500f, 1.280f);
+    public static final Vector3f M2_DAY_HORIZON_COLOR = new Vector3f(0.480f, 0.900f, 1.460f);
+    public static final Vector3f M2_DAY_HORIZON_WARM_COLOR = new Vector3f(0.950f, 0.910f, 0.840f);
+    public static final Vector3f M2_DAY_ANTI_SOLAR_COLOR = new Vector3f(0.360f, 0.680f, 1.260f);
+
+    // Sunset / Dawn: deep twilight indigo (#2B4380) -> dusky rose-violet (#976488) -> glowing apricot-coral (#E9935A)
+    public static final Vector3f M2_SUNSET_ZENITH_COLOR = new Vector3f(0.018f, 0.048f, 0.220f);
+    public static final Vector3f M2_SUNSET_MID_COLOR = new Vector3f(0.340f, 0.120f, 0.260f);
+    public static final Vector3f M2_SUNSET_HORIZON_COLOR = new Vector3f(1.180f, 0.320f, 0.095f);
+    public static final Vector3f M2_SUNSET_HORIZON_WARM_COLOR = new Vector3f(1.450f, 0.560f, 0.080f);
+    public static final Vector3f M2_SUNSET_ANTI_SOLAR_COLOR = new Vector3f(0.240f, 0.155f, 0.360f);
+
+    // Night: velvet midnight navy (#0F152A) -> deep indigo mid (#1A233C) -> misty sapphire horizon (#28344E)
+    public static final Vector3f M2_NIGHT_ZENITH_COLOR = new Vector3f(0.0014f, 0.0030f, 0.0145f);
+    public static final Vector3f M2_NIGHT_MID_COLOR = new Vector3f(0.0048f, 0.0095f, 0.0320f);
+    public static final Vector3f M2_NIGHT_HORIZON_COLOR = new Vector3f(0.0125f, 0.0230f, 0.0580f);
+    public static final Vector3f M2_NIGHT_HORIZON_WARM_COLOR = new Vector3f(0.0380f, 0.0600f, 0.1250f);
+    public static final Vector3f M2_NIGHT_ANTI_SOLAR_COLOR = new Vector3f(0.0080f, 0.0140f, 0.0420f);
 
     // ==========================================
     // 5. ATMOSPHERIC & UNDERWATER FOG
@@ -84,10 +128,22 @@ public class RenderingConfig {
     public static final float WATER_SPECULAR_STRENGTH = 0.32f;
     public static final float WATER_ABSORPTION_MU = 0.42f;                                    // Beer-Lambert transmission rate
 
+    // M4 stylized water palette (linear HDR, tuned for M2 sky + Reinhard W=1.8)
+    public static final Vector3f M4_WATER_EDGE_COLOR = new Vector3f(0.036f, 0.250f, 0.430f);    // Bright crystal turquoise-mint lip
+    public static final Vector3f M4_WATER_SHALLOW_COLOR = new Vector3f(0.015f, 0.175f, 0.415f); // Clear turquoise-azure shallows
+    public static final Vector3f M4_WATER_MID_COLOR = new Vector3f(0.006f, 0.075f, 0.345f);     // Natural coastal cobalt
+    public static final Vector3f M4_WATER_DEEP_COLOR = new Vector3f(0.002f, 0.022f, 0.200f);    // Rich velvety deep sapphire
+    public static final Vector3f M4_WATER_FOAM_COLOR = new Vector3f(0.860f, 0.920f, 0.950f);    // Soft stylized seafoam (lit by scene light)
+    public static final float M4_WATER_FRESNEL_F0 = 0.03f;
+    public static final float M4_WATER_ABSORPTION_MU = 0.36f;
+
     // ==========================================
     // 7. AMBIENT OCCLUSION & FOLIAGE
     // ==========================================
-    public static final float AO_MIN_CLAMP = 0.60f;
+    // Calibrated in Phase 2.5 M1: 0.0 removes artificial double-clamp so GreedySliceMesher's
+    // AO_CURVE [1.0, 0.78, 0.58, 0.42] provides crisp contact depth without crushing blacks.
+    public static float aoMinClamp = 0.0f;
+    public static final float AO_MIN_CLAMP = 0.0f;
     public static final float LEAF_ALPHA_CUTOFF = 0.50f;
 
     // ==========================================

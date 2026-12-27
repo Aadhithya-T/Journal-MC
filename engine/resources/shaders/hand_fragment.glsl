@@ -10,6 +10,7 @@ uniform vec3 uSunDir;
 uniform vec3 uDirectLightColor;
 uniform vec3 uSkyAmbientColor;
 uniform vec3 uGroundAmbientColor;
+uniform float uExposure;
 
 out vec4 fragColor;
 
@@ -19,17 +20,23 @@ void main() {
 
     vec3 normal = normalize(vNormal);
 
-    // Directional sunlight diffuse
-    float NdotL = max(dot(normal, uSunDir), 0.0);
+    // Soft Half-Lambert wrap matching chunk_fragment.glsl
+    float rawNdotL = clamp(dot(normal, normalize(uSunDir)), 0.0, 1.0);
+    float halfNdotL = dot(normal, normalize(uSunDir)) * 0.5 + 0.5;
+    float NdotL = mix(rawNdotL, halfNdotL * halfNdotL, 0.50);
 
     // Hemispherical ambient light (Sky vs Ground)
-    float hemi = normal.y * 0.5 + 0.5;
+    float hemi = clamp(normal.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 ambient = mix(uGroundAmbientColor, uSkyAmbientColor, hemi);
 
-    // Total lighting model for hand viewmodel (Authentic Minecraft illumination)
-    vec3 totalLight = ambient * 1.05 + uDirectLightColor * (NdotL * 0.72 + 0.28);
+    vec3 totalLight = uDirectLightColor * NdotL + ambient;
+    vec3 linearRadiance = texColor.rgb * totalLight;
 
-    vec3 finalColor = texColor.rgb * totalLight;
+    // Match chunk_fragment.glsl exposure + extended Reinhard (W = 1.8) + sRGB gamma
+    vec3 exposed = linearRadiance * uExposure;
+    const float W = 1.8;
+    vec3 toneMapped = (exposed * (vec3(1.0) + exposed / (W * W))) / (exposed + vec3(1.0));
+    vec3 displayColor = pow(max(toneMapped, vec3(0.0)), vec3(1.0 / 2.2));
 
-    fragColor = vec4(finalColor, 1.0);
+    fragColor = vec4(displayColor, 1.0);
 }
