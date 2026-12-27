@@ -251,6 +251,18 @@ public class ChunkMeshBuilder {
             int ny = y + face.dir[1];
             int nz = z + face.dir[2];
 
+            // Skip fake vertical water walls across unloaded interior chunk boundaries.
+            // Without this, chunks meshed before their neighbor finishes generating emit
+            // sea-floor-to-surface blue walls across open ocean until a rebuild uploads.
+            if (face.dir[0] != 0 || face.dir[2] != 0) {
+                boolean crossesChunk = (nx < 0 || nx >= Chunk.SIZE || nz < 0 || nz >= Chunk.SIZE);
+                if (crossesChunk
+                        && !neighborhood.isNeighborOutOfWorld(face.dir[0], face.dir[2])
+                        && !neighborhood.isNeighborLoaded(face.dir[0], face.dir[2])) {
+                    continue;
+                }
+            }
+
             int neighborId = neighborhood.getStateId(nx, ny, nz);
             BlockState neighbor = BlockStateRegistry.getStateById(neighborId);
 

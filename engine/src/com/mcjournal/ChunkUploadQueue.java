@@ -1,5 +1,7 @@
 package com.mcjournal;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
@@ -14,6 +16,7 @@ public class ChunkUploadQueue {
     private final int maxBytesPerFrame;
 
     private final ConcurrentLinkedQueue<UploadTask> pendingMeshUploads = new ConcurrentLinkedQueue<>();
+    private final Set<ChunkPos> pendingUploadPositions = ConcurrentHashMap.newKeySet();
     private final ConcurrentLinkedQueue<ChunkPos> pendingMeshUnloads = new ConcurrentLinkedQueue<>();
 
     public record UploadTask(ChunkPos pos, int byteSize) {}
@@ -32,7 +35,7 @@ public class ChunkUploadQueue {
     }
 
     public void queueUpload(ChunkPos pos, int byteSize) {
-        if (pos != null) {
+        if (pos != null && pendingUploadPositions.add(pos)) {
             pendingMeshUploads.offer(new UploadTask(pos, byteSize));
         }
     }
@@ -44,11 +47,15 @@ public class ChunkUploadQueue {
     }
 
     public UploadTask pollUploadTask() {
-        return pendingMeshUploads.poll();
+        UploadTask task = pendingMeshUploads.poll();
+        if (task != null) {
+            pendingUploadPositions.remove(task.pos());
+        }
+        return task;
     }
 
     public ChunkPos pollUpload() {
-        UploadTask task = pendingMeshUploads.poll();
+        UploadTask task = pollUploadTask();
         return task != null ? task.pos() : null;
     }
 
@@ -82,6 +89,7 @@ public class ChunkUploadQueue {
 
     public void clear() {
         pendingMeshUploads.clear();
+        pendingUploadPositions.clear();
         pendingMeshUnloads.clear();
     }
 }
