@@ -42,8 +42,8 @@ Ordered by **Visible Impact ÷ (Complexity + Risk + Performance Cost)**.
 | **M4** | Stylized water overhaul (foam, caustics, waves, reflections) | **High** | **Med** | **Low–Med** | Screenshot proof |
 | **M5** | Foliage life (wind sway, canopy AO, translucency, cleanup) | **High** | **Med** | **Low** | Screenshot proof |
 | **M6** | Soft stylized directional shadow mapping (toggleable) | **Very High** | **Med–High** | **Med** | Screenshot + FPS proof |
-| **M7** | Biome visual tinting & sky-visibility darkening (caves) | **High** | **Med** | **Low** | Screenshot proof |
-| **M8** | Atmospheric particles & gentle environmental polish | **Med–High** | **Low–Med** | **Low** | Screenshot proof |
+| **M7** | Biome visual tinting & sky-visibility darkening (caves) | **High** | **Med** | **Low** | Complete (`3a01f08`, `bdb478b`) |
+| **M8** | Atmospheric particles & gentle environmental polish | **Med–High** | **Low–Med** | **Low** | Complete (see `PHASE2_5_M8_REPORT.md`) |
 
 ---
 

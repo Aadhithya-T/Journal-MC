@@ -331,8 +331,9 @@ public class GameRenderer {
                 }
             }
 
-            // 4. Render Disintegration Particles
-            worldSession.getParticleManager().render(camera);
+            // 4. Render Disintegration & M8 Ambient Environmental Particles
+            worldSession.getParticleManager().setSunElevation(timeSystem.getSunDir().y);
+            worldSession.getParticleManager().render(camera, curTime, curFogColor, curFogStart, curFogEnd, RenderingConfig.exposure);
 
             // 4.5 Render First-Person Hand & Viewmodel (attenuated by M7 camera sky visibility in caves)
             if (!screenManager.hasScreen()) {

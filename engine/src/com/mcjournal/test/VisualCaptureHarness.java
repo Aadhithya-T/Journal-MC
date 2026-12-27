@@ -108,6 +108,7 @@ public class VisualCaptureHarness {
         boolean m5Suite = false;
         boolean m6Suite = false;
         boolean m7Suite = false;
+        boolean m8Suite = false;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
         Float aoOverride = null;
@@ -120,6 +121,8 @@ public class VisualCaptureHarness {
         Boolean m6ShadowsOverride = null;
         Boolean m7BiomeOverride = null;
         Boolean m7SkyOverride = null;
+        Boolean m8ParticlesOverride = null;
+        Integer m8DensityOverride = null;
         Integer shadowResOverride = null;
         Float shadowDistOverride = null;
         Float shadowStrengthOverride = null;
@@ -138,6 +141,8 @@ public class VisualCaptureHarness {
                 m6Suite = true;
             } else if ("--m7-suite".equalsIgnoreCase(arg)) {
                 m7Suite = true;
+            } else if ("--m8-suite".equalsIgnoreCase(arg)) {
+                m8Suite = true;
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 benchRuns = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--anim-time".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -166,6 +171,10 @@ public class VisualCaptureHarness {
                 m7BiomeOverride = parseToggle(args[++i], "--m7-biome");
             } else if ("--m7-sky".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 m7SkyOverride = parseToggle(args[++i], "--m7-sky");
+            } else if ("--m8-particles".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m8ParticlesOverride = parseToggle(args[++i], "--m8-particles");
+            } else if ("--m8-density".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m8DensityOverride = Integer.parseInt(args[++i]);
             } else if ("--shadow-res".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 shadowResOverride = Integer.parseInt(args[++i]);
             } else if ("--shadow-dist".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -187,6 +196,8 @@ public class VisualCaptureHarness {
         boolean prevM6Shadows = RenderingConfig.m6ShadowsEnabled;
         boolean prevM7Biome = RenderingConfig.m7BiomeAtmosphereEnabled;
         boolean prevM7Sky = RenderingConfig.m7SkyVisibilityEnabled;
+        boolean prevM8Particles = RenderingConfig.m8AmbientParticlesEnabled;
+        int prevM8Density = RenderingConfig.m8ParticleDensity;
         int prevShadowRes = RenderingConfig.m6ShadowResolution;
         float prevShadowDist = RenderingConfig.m6ShadowDistance;
         float prevShadowStrength = RenderingConfig.m6ShadowStrength;
@@ -221,6 +232,12 @@ public class VisualCaptureHarness {
         if (m7SkyOverride != null) {
             RenderingConfig.m7SkyVisibilityEnabled = m7SkyOverride;
         }
+        if (m8ParticlesOverride != null) {
+            RenderingConfig.m8AmbientParticlesEnabled = m8ParticlesOverride;
+        }
+        if (m8DensityOverride != null) {
+            RenderingConfig.m8ParticleDensity = m8DensityOverride;
+        }
         if (shadowResOverride != null) {
             RenderingConfig.m6ShadowResolution = shadowResOverride;
         }
@@ -253,12 +270,15 @@ public class VisualCaptureHarness {
             + ", str=" + RenderingConfig.m6ShadowStrength + ", pcf=" + RenderingConfig.m6ShadowPcfMode + ")"
             + " | m7Biome=" + RenderingConfig.m7BiomeAtmosphereEnabled
             + " | m7Sky=" + RenderingConfig.m7SkyVisibilityEnabled
+            + " | m8Particles=" + RenderingConfig.m8AmbientParticlesEnabled
+            + "(den=" + RenderingConfig.m8ParticleDensity + ")"
             + " | benchRuns=" + benchRuns
-            + (m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = m7Suite ? resolveM7Viewpoints()
+        List<Viewpoint> viewpoints = m8Suite ? resolveM8Viewpoints()
+            : m7Suite ? resolveM7Viewpoints()
             : m6Suite ? resolveM6ShadowViewpoints()
             : m5Suite ? resolveM5FoliageViewpoints()
             : m4Suite ? resolveM4WaterViewpoints()
@@ -431,6 +451,8 @@ public class VisualCaptureHarness {
             RenderingConfig.m6ShadowsEnabled = prevM6Shadows;
             RenderingConfig.m7BiomeAtmosphereEnabled = prevM7Biome;
             RenderingConfig.m7SkyVisibilityEnabled = prevM7Sky;
+            RenderingConfig.m8AmbientParticlesEnabled = prevM8Particles;
+            RenderingConfig.m8ParticleDensity = prevM8Density;
             RenderingConfig.m6ShadowResolution = prevShadowRes;
             RenderingConfig.m6ShadowDistance = prevShadowDist;
             RenderingConfig.m6ShadowStrength = prevShadowStrength;
@@ -771,6 +793,59 @@ public class VisualCaptureHarness {
                 structCamX, structCamY, structCamZ, structYaw, 15.0f, 3200.0),
             new Viewpoint("m6_08_overhang_cave", "Natural terrain overhang/cave shadow transition",
                 overhang[0] + 0.5f, overhang[1] + 0.5f, overhang[2] + 0.5f, overhang[3], 6.0f, 4500.0)
+        );
+    }
+
+    private static List<Viewpoint> resolveM8Viewpoints() {
+        TerrainGenerator gen = new TerrainGenerator(SEED, WorldBounds.DEFAULT);
+        BiomeSampler bs = gen.getBiomeSampler();
+        int cx0 = EngineConstants.DEFAULT_SPAWN_X;
+        int cz0 = EngineConstants.DEFAULT_SPAWN_Z;
+
+        int[] forest = findBiomeSpot(gen, bs, "forest", cx0, cz0, 900, 16, TerrainGenerator.SEA_LEVEL + 2, 95);
+        int forestY = gen.computeHeight(forest[0], forest[1]);
+
+        int[] plains = findBiomeSpot(gen, bs, "plains", cx0, cz0, 500, 16, TerrainGenerator.SEA_LEVEL + 2, 85);
+        int plainsY = gen.computeHeight(plains[0], plains[1]);
+
+        int[] desert = findBiomeSpot(gen, bs, "desert", cx0, cz0, 1000, 16, TerrainGenerator.SEA_LEVEL + 2, 90);
+        int desertY = gen.computeHeight(desert[0], desert[1]);
+        System.out.printf("  [M8-INFO] desert spot=(%d,%d,%d) biome=%s%n", desert[0], desertY, desert[1], bs.getBiome(desert[0], desert[1]).getId());
+
+        int[] deepCave = findDeepCaveSpot(gen, cx0, cz0, 480);
+        int[] canopy = findDenseCanopySpot(gen, forest[0], forest[1]);
+        int[] shore = findOpenShorelineSpot(gen, cx0, cz0, 500);
+        int shoreGroundY = Math.max(TerrainGenerator.SEA_LEVEL + 2, gen.computeHeight(shore[0], shore[1]));
+        float shoreYaw = yawToward(shore[2] - shore[0], shore[3] - shore[1]);
+
+        AtmosphericTimeSystem tmpTime = new AtmosphericTimeSystem();
+        tmpTime.setWorldTimeTicks(11450.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f sunsetDir = new Vector3f(tmpTime.getSunDir());
+        float sunsetYaw = yawToward(sunsetDir.x, sunsetDir.z);
+
+        tmpTime.setWorldTimeTicks(22200.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f moonDir = new Vector3f(tmpTime.getSunDir()).negate();
+        float nightYaw = yawToward(moonDir.x, moonDir.z);
+
+        return List.of(
+            new Viewpoint("m8_01_forest_midday", "Forest midday (pollen & fluttering leaves)",
+                forest[0] + 0.5f, forestY + 4.5f, forest[1] + 0.5f, 120.0f, 6.0f, 6000.0),
+            new Viewpoint("m8_02_plains_midday", "Plains midday (warm sunlit pollen motes)",
+                plains[0] + 0.5f, plainsY + 4.5f, plains[1] + 0.5f, 35.0f, 6.0f, 6000.0),
+            new Viewpoint("m8_03_desert_midday", "Desert dry biome (desert dust wisps, zero pollen/leaves)",
+                desert[0] + 0.5f, desertY + 4.5f, desert[1] + 0.5f, 25.0f, 8.0f, 6000.0),
+            new Viewpoint("m8_04_cave_dust", "Deep cave interior (subtle suspended cave dust motes)",
+                deepCave[0] + 0.5f, deepCave[1] + 0.6f, deepCave[2] + 0.5f, deepCave[3], 3.0f, 6000.0),
+            new Viewpoint("m8_05_dense_foliage", "Dense forest canopy (falling leaf flakes among leaves)",
+                canopy[0] + 0.5f, canopy[1] + 0.6f, canopy[2] + 0.5f, 60.0f, -10.0f, 5200.0),
+            new Viewpoint("m8_06_shoreline_mist", "Shoreline water (delicate low shore mist)",
+                shore[0] + 0.5f, shoreGroundY + 3.5f, shore[1] + 0.5f, shoreYaw, 14.0f, 6000.0),
+            new Viewpoint("m8_07_sunset", "Forest edge sunset (golden pollen/leaves at tick 11450)",
+                forest[0] + 0.5f, forestY + 4.5f, forest[1] + 0.5f, sunsetYaw, -4.0f, 11450.0),
+            new Viewpoint("m8_08_night_fireflies", "Forest edge night (subtle glowing fireflies at tick 22200)",
+                forest[0] + 0.5f, forestY + 4.0f, forest[1] + 0.5f, nightYaw, -4.0f, 22200.0)
         );
     }
 
@@ -1465,6 +1540,12 @@ public class VisualCaptureHarness {
         timeSystem.update(0.0, true, true);
         Vector3f sunDir = new Vector3f(timeSystem.getSunDir());
 
+        // Deterministic M8 ambient particles (immediately clears pool when disabled or density=0)
+        session.getParticleManager().populateDeterministic(
+            SEED, cm, camera.getPosition(), camera.getLookDirection(), sunDir.y,
+            Math.max(0.0f, RenderingConfig.fixedAnimationTime)
+        );
+
         // Warmup frames (deltaTime=0.0 freezes hand idle breathing bob for pixel-identical captures)
         for (int i = 0; i < WARMUP_FRAMES; i++) {
             renderer.render(0.0, 1.0f, session, timeSystem, player, camera, screenManager, window, input, 60, settings);
@@ -1497,12 +1578,16 @@ public class VisualCaptureHarness {
         if (outDir != null) {
             ImageIO.write(img, "PNG", outDir.resolve(pngName).toFile());
             ShadowMapRenderer smr = renderer.getShadowMapRenderer();
-            System.out.printf("  [SHOT] %-22s avg=%.2fms p50=%.2fms p95=%.2fms chunks=%d/%d sh=%d(%.2fms) sunY=%.3f%n",
+            ParticleManager pm = session.getParticleManager();
+            System.out.printf("  [SHOT] %-22s avg=%.2fms p50=%.2fms p95=%.2fms chunks=%d/%d sh=%d(%.2fms) amb=%d(dc=%d,%.3fms) sunY=%.3f%n",
                 vp.id, avgMs, p50Ms, p95Ms,
                 renderer.getChunkRenderer().getLastRenderedChunks(),
                 cm.getLoadedChunkCount(),
                 smr != null ? smr.getLastShadowChunks() : 0,
                 smr != null ? smr.getLastCpuPassMs() : 0.0,
+                pm != null ? pm.getAmbientCount() : 0,
+                pm != null ? pm.getLastAmbientDrawCalls() : 0,
+                pm != null ? (pm.getLastAmbientUpdateNanos() / 1_000_000.0) : 0.0,
                 sunDir.y);
         }
 
@@ -1603,7 +1688,9 @@ public class VisualCaptureHarness {
           .append(", str=").append(RenderingConfig.m6ShadowStrength)
           .append(", pcf=").append(RenderingConfig.m6ShadowPcfMode).append(")`")
           .append(" | `m7Biome=").append(RenderingConfig.m7BiomeAtmosphereEnabled)
-          .append("` | `m7Sky=").append(RenderingConfig.m7SkyVisibilityEnabled).append("`\n");
+          .append("` | `m7Sky=").append(RenderingConfig.m7SkyVisibilityEnabled)
+          .append("` | `m8Particles=").append(RenderingConfig.m8AmbientParticlesEnabled)
+          .append("(den=").append(RenderingConfig.m8ParticleDensity).append(")`\n");
         sb.append("- **GL Renderer:** `").append(glGetString(GL_RENDERER)).append("` (`").append(glGetString(GL_VERSION)).append("`)\n\n");
 
         sb.append("## Canonical Viewpoints & Frame Times\n\n");

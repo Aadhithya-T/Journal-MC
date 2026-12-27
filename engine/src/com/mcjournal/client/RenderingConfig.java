@@ -80,6 +80,16 @@ public class RenderingConfig {
     public static float m7BiomeAtmosphereStrength = 0.72f;
 
     // ==========================================
+    // 1e. PHASE 2.5 M8 ENVIRONMENTAL PARTICLES & AMBIENT EFFECTS
+    // ==========================================
+    /** Master toggle for M8 subtle biome/sky/time-aware ambient particles. False restores M7 exactly. */
+    public static boolean m8AmbientParticlesEnabled = true;
+    /** Ambient particle density: 0 = Off, 1 = Low (64 cap), 2 = Medium/Default (144 cap), 3 = High (256 cap). */
+    public static int m8ParticleDensity = 2;
+    /** Maximum spawn radius around the camera in blocks. */
+    public static float m8ParticleRadius = 18.0f;
+
+    // ==========================================
     // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f DAY_SUN_COLOR = new Vector3f(1.08f, 1.00f, 0.90f);

@@ -337,6 +337,7 @@ public class WorldSession implements WorldContextProvider {
             System.out.println("[WorldSession] 🚀 Spawned into fresh World at Y=" + spawnY + "!");
         }
 
+        this.particleManager.clear();
         this.inWorld = true;
         EventBus.getInstance().post(new WorldLoadedEvent(
             metadata != null ? metadata.getWorldId() : "default-world-id",
@@ -416,8 +417,11 @@ public class WorldSession implements WorldContextProvider {
         // Update Dropped Item Entities simulation & player magnet
         itemEntityManager.update(TICK_DURATION, chunkManager, player);
 
-        // Update Particle simulation
+        // Update Particle simulation (splash debris + M8 bounded ambient environmental particles)
         particleManager.update(TICK_DURATION, chunkManager);
+        particleManager.updateAmbient(TICK_DURATION, chunkManager,
+                player.pos.x, player.pos.y + Player.EYE_HEIGHT, player.pos.z,
+                particleManager.getLastSunDirY());
     }
 
     public void prepareRender(ChunkRenderer chunkRenderer) {
@@ -471,6 +475,7 @@ public class WorldSession implements WorldContextProvider {
             save(player, worldTimeTicks);
             String wid = getWorldId();
             inWorld = false;
+            particleManager.clear();
             EventBus.getInstance().post(new WorldUnloadedEvent(wid));
         }
         if (chunkManager != null) {
