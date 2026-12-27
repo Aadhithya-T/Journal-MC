@@ -507,12 +507,16 @@ public class ChunkManager {
 
             Chunk chunk = chunks.get(cpos);
             if (chunk != null) {
+                BlockState oldState = chunk.getBlockState(lx, wy, lz);
                 chunk.setBlockState(lx, wy, lz, state);
                 dirtyMeshChunks.add(cpos);
                 if (lx == 0 && bounds.isValidChunk(cx - 1, cz)) dirtyMeshChunks.add(new ChunkPos(cx - 1, cz));
                 if (lx == 15 && bounds.isValidChunk(cx + 1, cz)) dirtyMeshChunks.add(new ChunkPos(cx + 1, cz));
                 if (lz == 0 && bounds.isValidChunk(cx, cz - 1)) dirtyMeshChunks.add(new ChunkPos(cx, cz - 1));
                 if (lz == 15 && bounds.isValidChunk(cx, cz + 1)) dirtyMeshChunks.add(new ChunkPos(cx, cz + 1));
+                if (SkyVisibilityCalculator.affectsSkyLight(oldState, state)) {
+                    addLoadedSkyLightNeighbors(cx, cz, lx, lz, dirtyMeshChunks);
+                }
             }
         }
 
@@ -580,12 +584,70 @@ public class ChunkManager {
             chunks.put(cpos, chunk);
             chunkStatuses.put(cpos, ChunkStatus.GENERATED);
         }
+        BlockState oldState = chunk.getBlockState(lx, wy, lz);
         chunk.setBlockState(lx, wy, lz, state);
 
         // Track dirty chunk and boundary neighbors for asynchronous deduplicated meshing
         dirtyChunks.markBlockModified(wx, wy, wz);
+        if (SkyVisibilityCalculator.affectsSkyLight(oldState, state)) {
+            markLoadedSkyLightNeighborsDirty(cx, cz, lx, lz);
+        }
 
         return true;
+    }
+
+    /**
+     * Marks already-loaded neighbor chunks (cardinal + diagonal) within SkyVisibilityCalculator.PAD
+     * dirty when a voxel's sky-light opacity changes. Keeps DirtyChunkSet.markBlockModified semantics intact.
+     */
+    private void markLoadedSkyLightNeighborsDirty(int cx, int cz, int lx, int lz) {
+        int pad = SkyVisibilityCalculator.PAD;
+        boolean nearW = lx < pad;
+        boolean nearE = lx >= Chunk.SIZE - pad;
+        boolean nearS = lz < pad;
+        boolean nearN = lz >= Chunk.SIZE - pad;
+
+        if (nearW) markDirtyIfLoaded(cx - 1, cz);
+        if (nearE) markDirtyIfLoaded(cx + 1, cz);
+        if (nearS) markDirtyIfLoaded(cx, cz - 1);
+        if (nearN) markDirtyIfLoaded(cx, cz + 1);
+        if (nearW && nearS) markDirtyIfLoaded(cx - 1, cz - 1);
+        if (nearW && nearN) markDirtyIfLoaded(cx - 1, cz + 1);
+        if (nearE && nearS) markDirtyIfLoaded(cx + 1, cz - 1);
+        if (nearE && nearN) markDirtyIfLoaded(cx + 1, cz + 1);
+    }
+
+    private void addLoadedSkyLightNeighbors(int cx, int cz, int lx, int lz, Set<ChunkPos> out) {
+        int pad = SkyVisibilityCalculator.PAD;
+        boolean nearW = lx < pad;
+        boolean nearE = lx >= Chunk.SIZE - pad;
+        boolean nearS = lz < pad;
+        boolean nearN = lz >= Chunk.SIZE - pad;
+
+        if (nearW) addIfLoaded(cx - 1, cz, out);
+        if (nearE) addIfLoaded(cx + 1, cz, out);
+        if (nearS) addIfLoaded(cx, cz - 1, out);
+        if (nearN) addIfLoaded(cx, cz + 1, out);
+        if (nearW && nearS) addIfLoaded(cx - 1, cz - 1, out);
+        if (nearW && nearN) addIfLoaded(cx - 1, cz + 1, out);
+        if (nearE && nearS) addIfLoaded(cx + 1, cz - 1, out);
+        if (nearE && nearN) addIfLoaded(cx + 1, cz + 1, out);
+    }
+
+    private void markDirtyIfLoaded(int cx, int cz) {
+        if (!bounds.isValidChunk(cx, cz)) return;
+        ChunkPos pos = new ChunkPos(cx, cz);
+        if (chunks.containsKey(pos)) {
+            dirtyChunks.markDirty(pos);
+        }
+    }
+
+    private void addIfLoaded(int cx, int cz, Set<ChunkPos> out) {
+        if (!bounds.isValidChunk(cx, cz)) return;
+        ChunkPos pos = new ChunkPos(cx, cz);
+        if (chunks.containsKey(pos)) {
+            out.add(pos);
+        }
     }
 
     public DirtyChunkSet getDirtyChunks() {

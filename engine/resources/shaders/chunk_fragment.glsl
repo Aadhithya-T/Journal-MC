@@ -65,6 +65,16 @@ uniform float uShadowBiasMin;
 uniform float uShadowBiasSlope;
 uniform float uShadowNormalOffset;
 
+// M7 Biome Atmosphere & Sky-Visibility Lighting uniforms
+uniform sampler2DArray uBiomeTintMap;
+uniform vec2 uBiomeMapOrigin;
+uniform float uBiomeMapInvSpan;
+uniform int uM7BiomeEnabled;
+uniform int uM7SkyEnabled;
+uniform float uCaveSkyFloor;
+uniform float uCaveGroundFloor;
+uniform float uSkyVisCurve;
+
 out vec4 fragColor;
 
 float computeShadowVisibility(vec3 worldPos, vec3 norm, vec3 lightDir, float rawNdotL) {
@@ -128,8 +138,11 @@ float computeShadowVisibility(vec3 worldPos, vec3 norm, vec3 lightDir, float raw
 
 void main() {
     // 1. Texture Sample with Greedy Sub-Tile Atlas Wrapping & Seam-free Mipmapping
+    // Water skips atlas lookup (vTileBase.x carries M7 sky visibility on water vertices).
     vec4 texColor;
-    if (vTileBase.x <= 0.00001 && vTileBase.y <= 0.00001) {
+    if (uIsWater == 1) {
+        texColor = vec4(1.0);
+    } else if (vTileBase.x <= 0.00001 && vTileBase.y <= 0.00001) {
         texColor = texture(uAtlas, vUV);
     } else {
         vec2 localUV = fract(vUV);
@@ -149,24 +162,43 @@ void main() {
     vec3 norm = length(vNormal) > 0.1 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
     vec3 lightDir = normalize(uSunDir);
 
+    // M7 decode per-vertex sky visibility & foliage species inside existing 52-byte layout
+    float rawSkyVis = 1.0;
+    int foliageSpecies = 2;
+    if (uIsWater == 1) {
+        rawSkyVis = clamp(vTileBase.x, 0.0, 1.0);
+    } else if (uIsFoliage == 1) {
+        foliageSpecies = int(floor(vColor.g * 0.5 + 0.001));
+        rawSkyVis = clamp(vColor.g - float(foliageSpecies) * 2.0, 0.0, 1.0);
+    } else {
+        rawSkyVis = clamp(vColor.g, 0.0, 1.0);
+    }
+    float effectiveSkyVis = (uM7SkyEnabled == 1) ? rawSkyVis : 1.0;
+    float skyCurve = pow(effectiveSkyVis, uSkyVisCurve);
+    float skyAmbientScale = mix(uCaveSkyFloor, 1.0, skyCurve);
+    float groundAmbientScale = mix(uCaveGroundFloor, 1.0, skyCurve);
+    // Smoothly attenuate unshadowed direct sunlight in deeply enclosed caves beyond M6 cascade
+    float caveDirectMask = (uM7SkyEnabled == 1) ? smoothstep(0.0, 0.28, effectiveSkyVis) : 1.0;
+
     // 2. Physical Linear Lighting Calculations
     // Soft Half-Lambert wrap for gentle stylized lighting without crushing shadowed faces
     float rawNdotL = clamp(dot(norm, lightDir), 0.0, 1.0);
     float halfNdotL = dot(norm, lightDir) * 0.5 + 0.5;
     float NdotL = mix(rawNdotL, halfNdotL * halfNdotL, 0.50);
     float shadowVis = computeShadowVisibility(vWorldPos, norm, lightDir, rawNdotL);
-    vec3 directIllum = uDirectLightColor * NdotL * shadowVis;
+    vec3 directIllum = uDirectLightColor * NdotL * shadowVis * caveDirectMask;
 
     // Environmental Hemisphere Sky Light (Normals pointing up get sky color, down get ground bounce)
+    // M7 reduces sky ambient substantially in caves/overhangs without darkening exposed terrain.
     float upFactor = clamp(norm.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 ambientIllum = mix(uGroundAmbientColor, uSkyAmbientColor, upFactor);
+    vec3 ambientIllum = mix(uGroundAmbientColor * groundAmbientScale, uSkyAmbientColor * skyAmbientScale, upFactor);
 
     // Total incident lighting (un-occluded)
     vec3 totalIllum = directIllum + ambientIllum;
 
     // Baked Ambient Occlusion:
-    // - Solid blocks carry RGB AO in vColor (0.42..1.0).
-    // - Foliage cutouts pack (AO, foliageSpecies, windWeight) into vColor when uM5FoliageEnabled == 1.
+    // - Solid blocks carry AO in vColor.r (0.42..1.0); vColor.g carries M7 sky visibility.
+    // - Foliage cutouts pack (AO, speciesIdx * 2.0 + skyVis, windWeight) into vColor.
     vec3 clampedAO;
     float foliageAO = 1.0;
     if (uIsWater == 1) {
@@ -179,11 +211,29 @@ void main() {
             clampedAO = vec3(1.0);
         }
     } else {
-        clampedAO = mix(vec3(uAoMinClamp), vec3(1.0), vColor);
+        clampedAO = mix(vec3(uAoMinClamp), vec3(1.0), vec3(vColor.r));
     }
     vec3 finalLight = totalIllum * clampedAO;
 
     vec3 linearAlbedo = texColor.rgb;
+
+    // M7 smooth world-space biome tint lookup (zero vertex attributes, 48 KB texture array)
+    vec2 biomeUV = clamp((vWorldPos.xz - uBiomeMapOrigin) * uBiomeMapInvSpan, 0.0, 1.0);
+    vec3 biomeWaterTint = vec3(1.0);
+    if (uM7BiomeEnabled == 1) {
+        if (uIsWater == 1) {
+            biomeWaterTint = texture(uBiomeTintMap, vec3(biomeUV, 2.0)).rgb + vec3(0.5);
+        } else {
+            // Restrict biome tint strictly to green grass/leaf/stem texels so dirt, sand, stone,
+            // wood bark, poppy red petals, and dandelion yellow heads retain authentic colors.
+            float biomeGreenMask = smoothstep(0.006, 0.038, linearAlbedo.g - max(linearAlbedo.r, linearAlbedo.b * 0.90) * 1.05);
+            if (biomeGreenMask > 0.001) {
+                float layer = (uIsFoliage == 1) ? 1.0 : 0.0;
+                vec3 biomeTint = texture(uBiomeTintMap, vec3(biomeUV, layer)).rgb + vec3(0.5);
+                linearAlbedo = mix(linearAlbedo, linearAlbedo * biomeTint, biomeGreenMask);
+            }
+        }
+    }
 
     // M3 analytical world-space tonal & geological strata variation (fast trig, zero atlas/vertex cost)
     // Replaces 16-tap 3D value noise (which cost ~0.70ms/frame) with cheap continuous sine harmonics.
@@ -271,16 +321,20 @@ void main() {
         float t1 = smoothstep(0.25, 1.35, waterDepth);
         float t2 = smoothstep(1.10, 3.40, waterDepth);
         float t3 = smoothstep(2.90, 7.20, waterDepth);
-        waterBodyColor = mix(uWaterEdgeColor, uM4WaterShallowColor, t1);
-        waterBodyColor = mix(waterBodyColor, uM4WaterMidColor, t2);
-        waterBodyColor = mix(waterBodyColor, uM4WaterDeepColor, t3);
+        vec3 edgeCol = uWaterEdgeColor * biomeWaterTint;
+        vec3 shallowCol = uM4WaterShallowColor * biomeWaterTint;
+        vec3 midCol = uM4WaterMidColor * biomeWaterTint;
+        vec3 deepCol = uM4WaterDeepColor * biomeWaterTint;
+        waterBodyColor = mix(edgeCol, shallowCol, t1);
+        waterBodyColor = mix(waterBodyColor, midCol, t2);
+        waterBodyColor = mix(waterBodyColor, deepCol, t3);
 
         // Gentle shallow shoreline turquoise clarity & subtle under-surface sunlight shimmer
         float shallowMask = (1.0 - smoothstep(0.5, 3.2, waterDepth));
         if (isTopFace && shallowMask > 0.01) {
             float shimmerWave = 0.5 + 0.5 * sin(ph2 * 1.35 + ph3 * 1.15);
-            float shimmer = pow(shimmerWave, 2.2) * shallowMask * (0.24 * dayAmt + 0.12 * twilightAmt);
-            waterBodyColor = mix(waterBodyColor, uWaterEdgeColor * (1.28 + 0.35 * shimmer), max(shorelineFactor * 0.32, shimmer * 0.48));
+            float shimmer = pow(shimmerWave, 2.2) * shallowMask * (0.24 * dayAmt + 0.12 * twilightAmt) * caveDirectMask;
+            waterBodyColor = mix(waterBodyColor, edgeCol * (1.28 + 0.35 * shimmer), max(shorelineFactor * 0.32, shimmer * 0.48));
         }
 
         if (uIsUnderwater == 1 && isUnderside) {
@@ -319,8 +373,9 @@ void main() {
                 skyReflect = mix(skyReflect, cCol, cMask * (0.18 * dayAmt + 0.24 * twilightAmt + 0.09 * nightAmt));
             }
 
-            // Cap reflection blend so water keeps its stylized voxel-adventure blue identity
-            float reflWeight = clamp(fresnel * 0.62 + 0.06, 0.0, 0.64) * (isTopFace ? 1.0 : 0.45);
+            // Cap reflection blend so water keeps its stylized voxel-adventure blue identity;
+            // M7 attenuates sky reflection on sheltered underground cave water pools.
+            float reflWeight = clamp(fresnel * 0.62 + 0.06, 0.0, 0.64) * (isTopFace ? 1.0 : 0.45) * skyCurve;
             vec3 waterBase = waterBodyColor * finalLight * waterAO;
             vec3 waterSurface = mix(waterBase, skyReflect, reflWeight);
 
@@ -330,7 +385,7 @@ void main() {
             float broadSheen = pow(NdotH, 26.0) * (0.14 + 0.16 * twilightAmt);
             float coreSparkle = pow(NdotH, 96.0) * (0.42 + 0.26 * twilightAmt) * (0.35 + 0.65 * distFadeMid);
             vec3 glintTint = mix(uDirectLightColor, uHorizonWarmColor, twilightAmt * 0.45);
-            specularReflection = glintTint * (broadSheen + coreSparkle) * (isTopFace ? 1.0 : 0.25) * shadowVis;
+            specularReflection = glintTint * (broadSheen + coreSparkle) * (isTopFace ? 1.0 : 0.25) * shadowVis * caveDirectMask;
 
             linearRadiance = waterSurface + specularReflection;
 
@@ -354,7 +409,9 @@ void main() {
                     float foamAlpha = smoothstep(0.30, 0.82, foamRaw) * foamDistFade * 0.72;
 
                     if (foamAlpha > 0.005) {
-                        vec3 foamLight = uSkyAmbientColor * 1.05 + uDirectLightColor * (0.65 * shadowVis) + uGroundAmbientColor * 0.22;
+                        vec3 foamLight = uSkyAmbientColor * (1.05 * skyAmbientScale)
+                                       + uDirectLightColor * (0.65 * shadowVis * caveDirectMask)
+                                       + uGroundAmbientColor * (0.22 * groundAmbientScale);
                         vec3 foamCol = uWaterFoamColor * foamLight * waterAO;
                         linearRadiance = mix(linearRadiance, foamCol, foamAlpha);
                         waterAlpha = max(waterAlpha, foamAlpha * 0.86);
@@ -379,26 +436,29 @@ void main() {
         waterAlpha = mix(0.90, 0.38, transmission);
 
         float depthFactor = clamp(waterDepth / 6.0, 0.0, 1.0);
+        vec3 m1Shallow = uWaterShallowColor * biomeWaterTint;
+        vec3 m1Mid = uWaterMidColor * biomeWaterTint;
+        vec3 m1Deep = uWaterDeepColor * biomeWaterTint;
         if (depthFactor < 0.45) {
-            waterBodyColor = mix(uWaterShallowColor, uWaterMidColor, depthFactor / 0.45);
+            waterBodyColor = mix(m1Shallow, m1Mid, depthFactor / 0.45);
         } else {
-            waterBodyColor = mix(uWaterMidColor, uWaterDeepColor, (depthFactor - 0.45) / 0.55);
+            waterBodyColor = mix(m1Mid, m1Deep, (depthFactor - 0.45) / 0.55);
         }
 
         if (shorelineFactor > 0.1) {
-            waterBodyColor = mix(waterBodyColor, uWaterShallowColor * 1.10, shorelineFactor * 0.25);
+            waterBodyColor = mix(waterBodyColor, m1Shallow * 1.10, shorelineFactor * 0.25);
         }
 
         vec3 viewDir = normalize(uCameraPos - vWorldPos);
         float NdotV = clamp(dot(surfaceNorm, viewDir), 0.0, 1.0);
         fresnel = uWaterFresnelF0 + (1.0 - uWaterFresnelF0) * pow(1.0 - NdotV, 5.0);
 
-        vec3 skyReflectColor = mix(uGroundAmbientColor, uSkyAmbientColor, 0.90);
-        vec3 waterSurface = mix(waterBodyColor * finalLight, skyReflectColor, fresnel * 0.48);
+        vec3 skyReflectColor = mix(uGroundAmbientColor * groundAmbientScale, uSkyAmbientColor * skyAmbientScale, 0.90);
+        vec3 waterSurface = mix(waterBodyColor * finalLight, skyReflectColor, fresnel * 0.48 * skyCurve);
 
         vec3 halfDir = normalize(lightDir + viewDir);
         float spec = pow(max(0.0, dot(surfaceNorm, halfDir)), uWaterSpecularPower);
-        specularReflection = uDirectLightColor * (spec * uWaterSpecularStrength);
+        specularReflection = uDirectLightColor * (spec * uWaterSpecularStrength * caveDirectMask);
 
         linearRadiance = waterSurface + specularReflection;
     } else {
@@ -407,7 +467,6 @@ void main() {
         // M5 analytical leaf & plant translucency (subsurface sunlight transmission)
         // Subtle green-tinted warm glow when looking through canopies toward the sun/moon.
         if (uIsFoliage == 1 && uM5FoliageEnabled == 1) {
-            float foliageType = vColor.g;
             vec3 viewToFrag = normalize(vWorldPos - uCameraPos);
             vec3 rawSunDir = normalize(uRawSunDir);
             float sunElev = clamp(rawSunDir.y, -1.0, 1.0);
@@ -419,13 +478,13 @@ void main() {
             float transAmount = (backLight + wrapRim) * (0.35 + 0.65 * foliageAO);
 
             float speciesScale;
-            if (foliageType >= 0.82) {
+            if (foliageSpecies >= 4) {
                 speciesScale = 0.20; // Subtle glow on tall grass/flowers
-            } else if (foliageType >= 0.65) {
+            } else if (foliageSpecies == 3) {
                 speciesScale = 0.44; // Airy translucent birch leaves
-            } else if (foliageType >= 0.45) {
+            } else if (foliageSpecies == 2) {
                 speciesScale = 0.38; // Oak leaves
-            } else if (foliageType >= 0.25) {
+            } else if (foliageSpecies == 1) {
                 speciesScale = 0.24; // Dense dark oak canopy
             } else {
                 speciesScale = 0.28; // Spruce needles
@@ -433,7 +492,7 @@ void main() {
 
             float timeScale = 0.12 + 0.88 * dayAmt + 0.38 * twilightAmt;
             vec3 transTint = mix(linearAlbedo * vec3(1.12, 1.32, 0.62), vec3(0.42, 0.78, 0.24), 0.20);
-            float transShadowMask = mix(0.32, 1.0, shadowVis);
+            float transShadowMask = mix(0.32, 1.0, shadowVis) * caveDirectMask;
             linearRadiance += transTint * uDirectLightColor * (transAmount * speciesScale * timeScale * transShadowMask);
         }
     }

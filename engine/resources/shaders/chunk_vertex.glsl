@@ -23,9 +23,9 @@ void main() {
     vec3 worldPos = aPos;
 
     // M5 analytical world-space foliage wind sway (chunk-seamless, deterministic via uTime).
-    // Cutout vertices pack: aColor.r = AO, aColor.g = foliage species, aColor.b = wind anchor weight.
+    // Cutout vertices pack: aColor.r = AO, aColor.g = speciesIdx * 2.0 + skyVis (M7), aColor.b = wind anchor weight.
     if (uIsFoliage == 1 && uM5FoliageEnabled == 1 && uWindStrength > 0.001) {
-        float foliageType = aColor.g;
+        int species = int(floor(aColor.g * 0.5 + 0.001));
         float weight = aColor.b;
         if (weight > 0.001) {
             // Consistent world-space breeze direction + slow global swell + traveling gust fronts
@@ -41,23 +41,23 @@ void main() {
 
             float amp;
             float leanBias;
-            if (foliageType >= 0.95) {
+            if (species >= 5) {
                 // Tall grass: anchored roots, liveliest meadow wave
                 amp = 0.088;
                 leanBias = 0.032;
-            } else if (foliageType >= 0.82) {
+            } else if (species == 4) {
                 // Flowers (poppy, dandelion): restrained gentle bob
                 amp = 0.052;
                 leanBias = 0.018;
-            } else if (foliageType >= 0.65) {
+            } else if (species == 3) {
                 // Birch leaves: airy fluttering broadleaf
                 amp = 0.042;
                 leanBias = 0.012;
-            } else if (foliageType >= 0.45) {
+            } else if (species == 2) {
                 // Oak leaves: balanced woodland sway
                 amp = 0.032;
                 leanBias = 0.009;
-            } else if (foliageType >= 0.25) {
+            } else if (species == 1) {
                 // Dark oak leaves: denser heavy canopy
                 amp = 0.024;
                 leanBias = 0.007;
@@ -72,7 +72,7 @@ void main() {
 
             worldPos.xz += windDir * along + crossDir * across;
 
-            if (foliageType >= 0.82) {
+            if (species >= 4) {
                 // Slight natural tip dip as grass/flower stems bend
                 worldPos.y -= min(0.035, abs(along) * 0.22) * weight;
             } else {

@@ -25,10 +25,19 @@ public class GameRenderer {
     private BlockSelectionRenderer blockSelectionRenderer;
     private FirstPersonHandRenderer handRenderer;
     private ShadowMapRenderer shadowMapRenderer;
+    private BiomeTintMap biomeTintMap;
 
     private ShaderProgram chunkShader;
     private final FrustumCuller frustumCuller = new FrustumCuller();
     private final Vector3f effectiveSunDir = new Vector3f();
+    private final BiomeVisualPalette.BlendedTints camBiomeTints = new BiomeVisualPalette.BlendedTints();
+    private final Vector3f biomeZenith = new Vector3f();
+    private final Vector3f biomeMidSky = new Vector3f();
+    private final Vector3f biomeHorizon = new Vector3f();
+    private final Vector3f biomeHorizonWarm = new Vector3f();
+    private final Vector3f biomeAntiSolar = new Vector3f();
+    private final Vector3f biomeFog = new Vector3f();
+    private final org.joml.Vector2f biomeMapOriginVec = new org.joml.Vector2f();
 
     public void init() {
         guiRenderer = new GuiRenderer();
@@ -54,6 +63,13 @@ public class GameRenderer {
 
         shadowMapRenderer = new ShadowMapRenderer();
         shadowMapRenderer.init();
+
+        biomeTintMap = new BiomeTintMap();
+        biomeTintMap.init();
+    }
+
+    public BiomeTintMap getBiomeTintMap() {
+        return biomeTintMap;
     }
 
     public ShadowMapRenderer getShadowMapRenderer() {
@@ -135,7 +151,37 @@ public class GameRenderer {
                 curFogStart = Math.max(32.0f, (renderDist - 2.5f) * 16.0f);
                 curFogEnd = Math.max(curFogStart + 16.0f, (renderDist - 0.5f) * 16.0f);
             }
-            Vector3f curFogColor = isUnderwater ? timeSystem.getUnderwaterFogColor() : timeSystem.getHorizonColor();
+            // M7 Smooth Biome Atmosphere & Tint Map update (zero per-frame work when stationary)
+            boolean biomeEnabled = RenderingConfig.m7BiomeAtmosphereEnabled && !isUnderwater
+                && worldSession.getChunkManager().getGenerator() != null;
+            if (biomeEnabled) {
+                com.mcjournal.world.biome.BiomeSampler bs = worldSession.getChunkManager().getGenerator().getBiomeSampler();
+                biomeTintMap.update(bs, eyePos.x, eyePos.z);
+                BiomeVisualPalette.sampleBlended(bs, eyeBlockX, eyeBlockZ, camBiomeTints);
+                float sunY = timeSystem.getSunDir().y;
+                float tDay = Math.clamp((sunY + 0.15f) / 0.40f, 0.0f, 1.0f);
+                float dayAtmoWeight = tDay * tDay * (3.0f - 2.0f * tDay);
+                float atmoStrength = RenderingConfig.m7BiomeAtmosphereStrength * (0.40f + 0.60f * dayAtmoWeight);
+                biomeZenith.set(timeSystem.getZenithColor());
+                biomeMidSky.set(timeSystem.getMidSkyColor());
+                biomeHorizon.set(timeSystem.getHorizonColor());
+                biomeHorizonWarm.set(timeSystem.getHorizonWarmColor());
+                biomeAntiSolar.set(timeSystem.getAntiSolarColor());
+                camBiomeTints.applyToSky(biomeZenith, atmoStrength);
+                camBiomeTints.applyToSky(biomeMidSky, atmoStrength * 0.90f);
+                camBiomeTints.applyToFog(biomeHorizon, atmoStrength);
+                camBiomeTints.applyToWarm(biomeHorizonWarm, atmoStrength * 0.85f);
+                camBiomeTints.applyToSky(biomeAntiSolar, atmoStrength * 0.70f);
+                biomeFog.set(biomeHorizon); // Exact horizon/fog parity
+            } else {
+                biomeZenith.set(timeSystem.getZenithColor());
+                biomeMidSky.set(timeSystem.getMidSkyColor());
+                biomeHorizon.set(timeSystem.getHorizonColor());
+                biomeHorizonWarm.set(timeSystem.getHorizonWarmColor());
+                biomeAntiSolar.set(timeSystem.getAntiSolarColor());
+                biomeFog.set(isUnderwater ? timeSystem.getUnderwaterFogColor() : timeSystem.getHorizonColor());
+            }
+            Vector3f curFogColor = biomeFog;
 
             // 0. Render Directional Sun Shadow Map (skipped automatically at night or underwater)
             boolean shadowsActive = shadowMapRenderer.renderShadowPass(
@@ -151,8 +197,8 @@ public class GameRenderer {
                         timeOfDayFraction, RenderingConfig.exposure, curTime, false, false, false);
             } else {
                 skyRenderer.render(camera, timeSystem.getSunDir(),
-                        timeSystem.getZenithColor(), timeSystem.getMidSkyColor(), timeSystem.getHorizonColor(),
-                        timeSystem.getHorizonWarmColor(), timeSystem.getAntiSolarColor(), timeSystem.getSunColor(),
+                        biomeZenith, biomeMidSky, biomeHorizon,
+                        biomeHorizonWarm, biomeAntiSolar, timeSystem.getSunColor(),
                         timeOfDayFraction, RenderingConfig.exposure, curTime,
                         RenderingConfig.m2StylizedSkyEnabled, RenderingConfig.m2CloudsEnabled,
                         RenderingConfig.m2AtmosphericFogEnabled);
@@ -178,7 +224,7 @@ public class GameRenderer {
             chunkShader.setUniform("uFogStart", curFogStart);
             chunkShader.setUniform("uFogEnd", curFogEnd);
             chunkShader.setUniform("uRawSunDir", sunDir);
-            chunkShader.setUniform("uHorizonWarmColor", timeSystem.getHorizonWarmColor());
+            chunkShader.setUniform("uHorizonWarmColor", biomeHorizonWarm);
             boolean fogOff = (settings != null && settings.fogMode == 2);
             boolean fogFancy = (settings == null || settings.fogMode == 0);
             chunkShader.setUniform("uAtmosphericFogEnabled", (RenderingConfig.m2AtmosphericFogEnabled && !isUnderwater) ? 1 : 0);
@@ -202,9 +248,9 @@ public class GameRenderer {
             chunkShader.setUniform("uM3SurfaceVariation", RenderingConfig.m3SurfaceVariationEnabled ? 1 : 0);
             chunkShader.setUniform("uM4StylizedWater", RenderingConfig.m4StylizedWaterEnabled ? 1 : 0);
             chunkShader.setUniform("uCloudsEnabled", RenderingConfig.m2CloudsEnabled ? 1 : 0);
-            chunkShader.setUniform("uZenithColor", timeSystem.getZenithColor());
-            chunkShader.setUniform("uMidSkyColor", timeSystem.getMidSkyColor());
-            chunkShader.setUniform("uHorizonColor", timeSystem.getHorizonColor());
+            chunkShader.setUniform("uZenithColor", biomeZenith);
+            chunkShader.setUniform("uMidSkyColor", biomeMidSky);
+            chunkShader.setUniform("uHorizonColor", biomeHorizon);
             chunkShader.setUniform("uWaterEdgeColor", RenderingConfig.M4_WATER_EDGE_COLOR);
             chunkShader.setUniform("uWaterFoamColor", RenderingConfig.M4_WATER_FOAM_COLOR);
             chunkShader.setUniform("uM4WaterFresnelF0", RenderingConfig.M4_WATER_FRESNEL_F0);
@@ -227,6 +273,18 @@ public class GameRenderer {
             chunkShader.setUniform("uShadowNormalOffset", RenderingConfig.m6ShadowNormalOffset);
             shadowMapRenderer.bindDepthTexture(1);
             chunkShader.setUniform("uShadowMap", 1);
+
+            // M7 Biome Tint Map (bound on texture unit 2) & Sky-Visibility Lighting uniforms
+            biomeTintMap.bind(2);
+            chunkShader.setUniform("uBiomeTintMap", 2);
+            biomeMapOriginVec.set(biomeTintMap.getWorldOriginX(), biomeTintMap.getWorldOriginZ());
+            chunkShader.setUniform("uBiomeMapOrigin", biomeMapOriginVec);
+            chunkShader.setUniform("uBiomeMapInvSpan", biomeTintMap.getInvWorldSpan());
+            chunkShader.setUniform("uM7BiomeEnabled", biomeEnabled ? 1 : 0);
+            chunkShader.setUniform("uM7SkyEnabled", RenderingConfig.m7SkyVisibilityEnabled ? 1 : 0);
+            chunkShader.setUniform("uCaveSkyFloor", RenderingConfig.m7CaveSkyAmbientFloor);
+            chunkShader.setUniform("uCaveGroundFloor", RenderingConfig.m7CaveGroundAmbientFloor);
+            chunkShader.setUniform("uSkyVisCurve", RenderingConfig.m7SkyVisCurvePower);
             atlas.bind(0);
 
             // 1. Render Solid Geometry
@@ -252,6 +310,7 @@ public class GameRenderer {
             chunkRenderer.renderWater(isUnderwater);
 
             chunkShader.unbind();
+            biomeTintMap.unbind(2);
             shadowMapRenderer.unbindDepthTexture(1);
             atlas.bind(0);
             atlas.unbind();
@@ -325,6 +384,7 @@ public class GameRenderer {
     }
 
     public void cleanup() {
+        if (biomeTintMap != null) biomeTintMap.cleanup();
         if (shadowMapRenderer != null) shadowMapRenderer.cleanup();
         if (chunkShader != null) chunkShader.cleanup();
         if (skyRenderer != null) skyRenderer.cleanup();

@@ -107,6 +107,7 @@ public class VisualCaptureHarness {
         boolean m4Suite = false;
         boolean m5Suite = false;
         boolean m6Suite = false;
+        boolean m7Suite = false;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
         Float aoOverride = null;
@@ -117,6 +118,8 @@ public class VisualCaptureHarness {
         Boolean m4WaterOverride = null;
         Boolean m5FoliageOverride = null;
         Boolean m6ShadowsOverride = null;
+        Boolean m7BiomeOverride = null;
+        Boolean m7SkyOverride = null;
         Integer shadowResOverride = null;
         Float shadowDistOverride = null;
         Float shadowStrengthOverride = null;
@@ -133,6 +136,8 @@ public class VisualCaptureHarness {
                 m5Suite = true;
             } else if ("--m6-suite".equalsIgnoreCase(arg)) {
                 m6Suite = true;
+            } else if ("--m7-suite".equalsIgnoreCase(arg)) {
+                m7Suite = true;
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 benchRuns = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--anim-time".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -157,6 +162,10 @@ public class VisualCaptureHarness {
                 m5FoliageOverride = parseToggle(args[++i], "--m5-foliage");
             } else if ("--m6-shadows".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 m6ShadowsOverride = parseToggle(args[++i], "--m6-shadows");
+            } else if ("--m7-biome".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m7BiomeOverride = parseToggle(args[++i], "--m7-biome");
+            } else if ("--m7-sky".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m7SkyOverride = parseToggle(args[++i], "--m7-sky");
             } else if ("--shadow-res".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 shadowResOverride = Integer.parseInt(args[++i]);
             } else if ("--shadow-dist".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -176,6 +185,8 @@ public class VisualCaptureHarness {
         boolean prevM4Water = RenderingConfig.m4StylizedWaterEnabled;
         boolean prevM5Foliage = RenderingConfig.m5FoliageEnabled;
         boolean prevM6Shadows = RenderingConfig.m6ShadowsEnabled;
+        boolean prevM7Biome = RenderingConfig.m7BiomeAtmosphereEnabled;
+        boolean prevM7Sky = RenderingConfig.m7SkyVisibilityEnabled;
         int prevShadowRes = RenderingConfig.m6ShadowResolution;
         float prevShadowDist = RenderingConfig.m6ShadowDistance;
         float prevShadowStrength = RenderingConfig.m6ShadowStrength;
@@ -203,6 +214,12 @@ public class VisualCaptureHarness {
         }
         if (m6ShadowsOverride != null) {
             RenderingConfig.m6ShadowsEnabled = m6ShadowsOverride;
+        }
+        if (m7BiomeOverride != null) {
+            RenderingConfig.m7BiomeAtmosphereEnabled = m7BiomeOverride;
+        }
+        if (m7SkyOverride != null) {
+            RenderingConfig.m7SkyVisibilityEnabled = m7SkyOverride;
         }
         if (shadowResOverride != null) {
             RenderingConfig.m6ShadowResolution = shadowResOverride;
@@ -234,12 +251,15 @@ public class VisualCaptureHarness {
             + " | m6Shadows=" + RenderingConfig.m6ShadowsEnabled
             + " (res=" + RenderingConfig.m6ShadowResolution + ", dist=" + RenderingConfig.m6ShadowDistance
             + ", str=" + RenderingConfig.m6ShadowStrength + ", pcf=" + RenderingConfig.m6ShadowPcfMode + ")"
+            + " | m7Biome=" + RenderingConfig.m7BiomeAtmosphereEnabled
+            + " | m7Sky=" + RenderingConfig.m7SkyVisibilityEnabled
             + " | benchRuns=" + benchRuns
-            + (m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = m6Suite ? resolveM6ShadowViewpoints()
+        List<Viewpoint> viewpoints = m7Suite ? resolveM7Viewpoints()
+            : m6Suite ? resolveM6ShadowViewpoints()
             : m5Suite ? resolveM5FoliageViewpoints()
             : m4Suite ? resolveM4WaterViewpoints()
             : resolveCanonicalViewpoints();
@@ -296,6 +316,13 @@ public class VisualCaptureHarness {
             }
             if (m6Suite) {
                 placeM6ContactTestStructure(cm, viewpoints.get(6));
+                cm.processGpuUploads(renderer.getChunkRenderer());
+                while (cm.hasPendingUploads()) {
+                    cm.processGpuUploads(renderer.getChunkRenderer());
+                }
+            }
+            if (m7Suite) {
+                placeM7CaveEntranceCutawayIfNeeded(cm, viewpoints.get(5));
                 cm.processGpuUploads(renderer.getChunkRenderer());
                 while (cm.hasPendingUploads()) {
                     cm.processGpuUploads(renderer.getChunkRenderer());
@@ -402,6 +429,8 @@ public class VisualCaptureHarness {
             RenderingConfig.m4StylizedWaterEnabled = prevM4Water;
             RenderingConfig.m5FoliageEnabled = prevM5Foliage;
             RenderingConfig.m6ShadowsEnabled = prevM6Shadows;
+            RenderingConfig.m7BiomeAtmosphereEnabled = prevM7Biome;
+            RenderingConfig.m7SkyVisibilityEnabled = prevM7Sky;
             RenderingConfig.m6ShadowResolution = prevShadowRes;
             RenderingConfig.m6ShadowDistance = prevShadowDist;
             RenderingConfig.m6ShadowStrength = prevShadowStrength;
@@ -743,6 +772,329 @@ public class VisualCaptureHarness {
             new Viewpoint("m6_08_overhang_cave", "Natural terrain overhang/cave shadow transition",
                 overhang[0] + 0.5f, overhang[1] + 0.5f, overhang[2] + 0.5f, overhang[3], 6.0f, 4500.0)
         );
+    }
+
+    private static List<Viewpoint> resolveM7Viewpoints() {
+        TerrainGenerator gen = new TerrainGenerator(SEED, WorldBounds.DEFAULT);
+        BiomeSampler bs = gen.getBiomeSampler();
+        int cx0 = EngineConstants.DEFAULT_SPAWN_X;
+        int cz0 = EngineConstants.DEFAULT_SPAWN_Z;
+
+        // 1. Plains midday
+        int[] plains = findBiomeSpot(gen, bs, "plains", cx0, cz0, 500, 16, TerrainGenerator.SEA_LEVEL + 2, 85);
+        int plainsY = gen.computeHeight(plains[0], plains[1]);
+
+        // 2. Forest midday
+        int[] forest = findBiomeSpot(gen, bs, "forest", cx0, cz0, 900, 16, TerrainGenerator.SEA_LEVEL + 2, 95);
+        int forestY = gen.computeHeight(forest[0], forest[1]);
+
+        // 3. Beneath dense forest canopy (stand on ground under highest local leaf cover)
+        int[] canopy = findDenseCanopySpot(gen, forest[0], forest[1]);
+        System.out.printf("  [M7-INFO] canopy spot=(%d,%d,%d) leafCols=%d%n", canopy[0], canopy[1], canopy[2], canopy[3]);
+
+        // 4. Biome transition (prefer forest/plains/desert/mountains meeting cleanly above sea level)
+        int[] trans = findBiomeTransitionSpot(gen, bs, cx0, cz0, 950, false);
+        int transGroundY = Math.max(TerrainGenerator.SEA_LEVEL + 4, gen.computeHeight(trans[0], trans[1]));
+        System.out.printf("  [M7-INFO] biome transition=(%d,%d) biomes=%s -> %s%n",
+            trans[0], trans[1], bs.getBiome(trans[0], trans[1]).getId(), bs.getBiome(trans[2], trans[3]).getId());
+
+        // 5. Mountain slopes (exposed & sheltered surfaces)
+        int[] mtn = findHighestSlopeSpot(gen, bs, cx0, cz0, 1000);
+        int mtnStandY = Math.max(TerrainGenerator.SEA_LEVEL + 12, gen.computeHeight(mtn[0], mtn[1]) + 10);
+        float mtnYaw = yawToward(mtn[2] - mtn[0], mtn[3] - mtn[1]);
+
+        // 6. Cave entrance / overhang mouth (harness-only cavern arch carved into a real mountain slope
+        //    in _visual_capture_tmp so exterior-to-interior transition is always unobstructed and dramatic)
+        int[] caveAnchor = findMountainCliffFace(gen, bs, mtn[2], mtn[3]);
+        System.out.printf("  [M7-INFO] cave entrance anchor=(%d,%d,%d) yaw=%d%n",
+            caveAnchor[0], caveAnchor[1], caveAnchor[2], caveAnchor[3]);
+
+        // 7. Deep cave interior (carved deep underground inside real TerrainGenerator cavern/tunnel)
+        int[] deepCave = findDeepCaveSpot(gen, cx0, cz0, 480);
+        System.out.printf("  [M7-INFO] deep cave=(%d,%d,%d) surf=%d yaw=%d%n",
+            deepCave[0], deepCave[1], deepCave[2], gen.computeHeight(deepCave[0], deepCave[2]), deepCave[3]);
+
+        // 8. Water near a biome boundary
+        int[] waterTrans = findBiomeTransitionSpot(gen, bs, cx0, cz0, 950, true);
+        int waterStandY = Math.max(TerrainGenerator.SEA_LEVEL + 5, gen.computeHeight(waterTrans[0], waterTrans[1]) + 4);
+        System.out.printf("  [M7-INFO] water boundary=(%d,%d) biomes=%s -> %s%n",
+            waterTrans[0], waterTrans[1], bs.getBiome(waterTrans[0], waterTrans[1]).getId(), bs.getBiome(waterTrans[2], waterTrans[3]).getId());
+
+        // 9. Sunset & 10. Night (aligned with authoritative WorldClock)
+        AtmosphericTimeSystem tmpTime = new AtmosphericTimeSystem();
+        tmpTime.setWorldTimeTicks(11450.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f sunsetDir = new Vector3f(tmpTime.getSunDir());
+        int[] sunsetSpot = findOpenLookSpot(gen, cx0, cz0, 600, sunsetDir.x, sunsetDir.z);
+        int sunsetY = Math.max(TerrainGenerator.SEA_LEVEL + 8, gen.computeHeight(sunsetSpot[0], sunsetSpot[1]) + 7);
+        float sunsetYaw = yawToward(sunsetDir.x, sunsetDir.z);
+
+        tmpTime.setWorldTimeTicks(22200.0);
+        tmpTime.update(0.0, true, true);
+        Vector3f moonDir = new Vector3f(tmpTime.getSunDir()).negate();
+        float nightYaw = yawToward(moonDir.x, moonDir.z);
+
+        return List.of(
+            new Viewpoint("m7_01_plains_midday", "Plains midday (warm lush meadow baseline)",
+                plains[0] + 0.5f, plainsY + 6.0f, plains[1] + 0.5f, 35.0f, 8.0f, 6000.0),
+            new Viewpoint("m7_02_forest_midday", "Forest midday (cool woodland foliage & fog)",
+                forest[0] + 0.5f, forestY + 5.5f, forest[1] + 0.5f, 120.0f, 8.0f, 6000.0),
+            new Viewpoint("m7_03_forest_canopy", "Beneath dense forest canopy looking across shade & leaves",
+                canopy[0] + 0.5f, canopy[1] + 0.6f, canopy[2] + 0.5f, 60.0f, -14.0f, 5200.0),
+            new Viewpoint("m7_04_biome_transition", "Smooth environmental transition across neighboring biomes",
+                trans[0] + 0.5f, transGroundY + 11.0f, trans[1] + 0.5f, yawToward(trans[2] - trans[0], trans[3] - trans[1]), 14.0f, 6000.0),
+            new Viewpoint("m7_05_mountain_slopes", "Mountain slopes with exposed and sheltered rock faces",
+                mtn[0] + 0.5f, mtnStandY, mtn[1] + 0.5f, mtnYaw, -2.0f, 4500.0),
+            new Viewpoint("m7_06_cave_entrance", "Cave entrance exterior-to-interior sky-visibility transition",
+                caveAnchor[0] + 0.5f, caveAnchor[1] + 0.6f, caveAnchor[2] + 0.5f, caveAnchor[3], 4.0f, 6000.0),
+            new Viewpoint("m7_07_deep_cave", "Deep subterranean cave with strongly reduced sky ambient",
+                deepCave[0] + 0.5f, deepCave[1] + 0.6f, deepCave[2] + 0.5f, deepCave[3], 3.0f, 6000.0),
+            new Viewpoint("m7_08_water_biome_boundary", "Water shoreline spanning neighboring biomes",
+                waterTrans[0] + 0.5f, waterStandY + 3.0f, waterTrans[1] + 0.5f, yawToward(waterTrans[2] - waterTrans[0], waterTrans[3] - waterTrans[1]), 18.0f, 6000.0),
+            new Viewpoint("m7_09_sunset", "Sunset atmospheric and biome color harmony",
+                sunsetSpot[0] + 0.5f, sunsetY, sunsetSpot[1] + 0.5f, sunsetYaw, -3.0f, 11450.0),
+            new Viewpoint("m7_10_night", "Night rendering compatibility check",
+                plains[0] + 0.5f, plainsY + 4.0f, plains[1] + 0.5f, nightYaw, -18.0f, 22200.0)
+        );
+    }
+
+    private static int[] findDenseCanopySpot(TerrainGenerator gen, int forestX, int forestZ) {
+        int fcx0 = Math.floorDiv(forestX, 16);
+        int fcz0 = Math.floorDiv(forestZ, 16);
+        int bestX = forestX, bestY = gen.computeHeight(forestX, forestZ) + 2, bestZ = forestZ, bestScore = -1;
+        for (int cz = fcz0 - 4; cz <= fcz0 + 4; cz++) {
+            for (int cx = fcx0 - 4; cx <= fcx0 + 4; cx++) {
+                com.mcjournal.Chunk ch = gen.generateChunk(cx, cz);
+                for (int lz = 2; lz <= 13; lz++) {
+                    for (int lx = 2; lx <= 13; lx++) {
+                        int wx = cx * 16 + lx;
+                        int wz = cz * 16 + lz;
+                        int surf = gen.computeHeight(wx, wz);
+                        if (surf < TerrainGenerator.SEA_LEVEL + 2 || surf > 105) continue;
+                        if (ch.getStateId(lx, surf + 1, lz) != 0 || ch.getStateId(lx, surf + 2, lz) != 0) continue;
+                        int leavesOverhead = 0;
+                        for (int dz = -2; dz <= 2; dz++) {
+                            for (int dx = -2; dx <= 2; dx++) {
+                                int nx = lx + dx, nz = lz + dz;
+                                if (nx < 0 || nx >= 16 || nz < 0 || nz >= 16) continue;
+                                for (int y = surf + 3; y <= surf + 12 && y < 200; y++) {
+                                    int sid = ch.getStateId(nx, y, nz);
+                                    if (sid != 0 && com.mcjournal.block.BlockStateRegistry.getStateById(sid).isLeaves()) {
+                                        leavesOverhead++;
+                                    }
+                                }
+                            }
+                        }
+                        if (leavesOverhead > bestScore) {
+                            bestScore = leavesOverhead;
+                            bestX = wx;
+                            bestY = surf + 2;
+                            bestZ = wz;
+                        }
+                    }
+                }
+            }
+        }
+        return new int[]{bestX, bestY, bestZ, bestScore};
+    }
+
+    private static int[] findBiomeTransitionSpot(TerrainGenerator gen, BiomeSampler bs, int cx0, int cz0, int maxRadius, boolean preferWater) {
+        int bestX = cx0, bestZ = cz0, bestLookX = cx0 + 28, bestLookZ = cz0;
+        int bestScore = Integer.MIN_VALUE;
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
+        for (int r = 16; r <= maxRadius; r += 20) {
+            for (int dz = -r; dz <= r; dz += 20) {
+                for (int dx = -r; dx <= r; dx += 20) {
+                    if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
+                    int wx = cx0 + dx;
+                    int wz = cz0 + dz;
+                    if (wx < 280 || wx > 2220 || wz < 280 || wz > 2220) continue;
+                    Biome b0 = bs.getBiome(wx, wz);
+                    int h0 = gen.computeHeight(wx, wz);
+                    for (int[] d : dirs) {
+                        int tx = wx + d[0] * 32;
+                        int tz = wz + d[1] * 32;
+                        Biome b1 = bs.getBiome(tx, tz);
+                        if (b0.getId().equals(b1.getId())) continue;
+                        int waterCount = 0;
+                        int landCount = 0;
+                        int grassCount = 0;
+                        for (int s = -12; s <= 44; s += 8) {
+                            int sx = wx + d[0] * s;
+                            int sz = wz + d[1] * s;
+                            int sh = gen.computeHeight(sx, sz);
+                            if (sh <= TerrainGenerator.SEA_LEVEL) waterCount++;
+                            else {
+                                landCount++;
+                                String bid = bs.getBiome(sx, sz).getId();
+                                if ("plains".equals(bid) || "forest".equals(bid)) grassCount++;
+                            }
+                        }
+                        if (preferWater) {
+                            if (waterCount < 2 || landCount < 2) continue;
+                            int score = waterCount * 8 + landCount * 5;
+                            if (("ocean".equals(b0.getId()) || "ocean".equals(b1.getId())) && (grassCount >= 1)) score += 30;
+                            if (("desert".equals(b0.getId()) || "desert".equals(b1.getId()))) score += 25;
+                            if (h0 < TerrainGenerator.SEA_LEVEL + 1 || h0 > TerrainGenerator.SEA_LEVEL + 12) score -= 20;
+                            if (score > bestScore) {
+                                bestScore = score;
+                                bestX = wx - d[0] * 12;
+                                bestZ = wz - d[1] * 12;
+                                bestLookX = tx;
+                                bestLookZ = tz;
+                            }
+                        } else {
+                            if (landCount < 5 || h0 < TerrainGenerator.SEA_LEVEL + 2) continue;
+                            int score = landCount * 4 + grassCount * 6;
+                            if (("forest".equals(b0.getId()) && "plains".equals(b1.getId()))
+                                || ("plains".equals(b0.getId()) && "forest".equals(b1.getId()))) score += 40;
+                            if (("desert".equals(b0.getId()) || "desert".equals(b1.getId())) && grassCount >= 2) score += 50;
+                            if (("mountains".equals(b0.getId()) || "mountains".equals(b1.getId())) && grassCount >= 2) score += 35;
+                            if (score > bestScore) {
+                                bestScore = score;
+                                bestX = wx - d[0] * 16;
+                                bestZ = wz - d[1] * 16;
+                                bestLookX = tx;
+                                bestLookZ = tz;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return new int[]{bestX, bestZ, bestLookX, bestLookZ};
+    }
+
+    private static int[] findMountainCliffFace(TerrainGenerator gen, BiomeSampler bs, int peakX, int peakZ) {
+        int baseX = peakX - 36;
+        int baseZ = peakZ - 14;
+        int groundY = Math.max(TerrainGenerator.SEA_LEVEL + 6, gen.computeHeight(baseX, baseZ));
+        // Camera sits 13 blocks south-west looking cleanly into an east-facing rock overhang & cave mouth
+        int camX = baseX - 11;
+        int camY = groundY + 2;
+        int camZ = baseZ + 2;
+        int yaw = Math.round(yawToward(baseX + 4 - camX, baseZ - camZ));
+        return new int[]{camX, camY, camZ, yaw, baseX, groundY, baseZ};
+    }
+
+    private static int[] findDeepCaveSpot(TerrainGenerator gen, int cx0, int cz0, int maxRadius) {
+        int fcx0 = Math.floorDiv(cx0, 16);
+        int fcz0 = Math.floorDiv(cz0, 16);
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int r = 0; r <= Math.max(4, maxRadius / 16); r++) {
+            for (int cz = fcz0 - r; cz <= fcz0 + r; cz++) {
+                for (int cx = fcx0 - r; cx <= fcx0 + r; cx++) {
+                    if (Math.abs(cx - fcx0) != r && Math.abs(cz - fcz0) != r) continue;
+                    com.mcjournal.Chunk ch = gen.generateChunk(cx, cz);
+                    for (int y = 40; y >= 18; y--) {
+                        for (int lz = 3; lz <= 12; lz++) {
+                            for (int lx = 3; lx <= 12; lx++) {
+                                int wx = cx * 16 + lx;
+                                int wz = cz * 16 + lz;
+                                int surf = gen.computeHeight(wx, wz);
+                                if (surf - y < 24) continue;
+                                // Require comfortable open cavern pocket (3 high) with solid stone floor and thick roof
+                                if (ch.getStateId(lx, y, lz) != 0 || ch.getStateId(lx, y + 1, lz) != 0 || ch.getStateId(lx, y + 2, lz) != 0) continue;
+                                if (ch.getStateId(lx, y - 1, lz) == 0) continue;
+                                boolean roofSolid = true;
+                                for (int ry = y + 3; ry <= y + 8; ry++) {
+                                    if (ch.getStateId(lx, ry, lz) == 0) { roofSolid = false; break; }
+                                }
+                                if (!roofSolid) continue;
+                                for (int[] d : dirs) {
+                                    int clear = 0;
+                                    for (int step = 1; step <= 7; step++) {
+                                        int nx = lx + d[0] * step;
+                                        int nz = lz + d[1] * step;
+                                        if (nx < 0 || nx >= 16 || nz < 0 || nz >= 16) break;
+                                        if (ch.getStateId(nx, y, nz) == 0 && ch.getStateId(nx, y + 1, nz) == 0) clear++;
+                                        else break;
+                                    }
+                                    if (clear >= 5) {
+                                        return new int[]{wx, y + 1, wz, Math.round(yawToward(d[0], d[1]))};
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return new int[]{cx0, 28, cz0, 0};
+    }
+
+    /**
+     * Deterministically carves a stone overhang arch and deep horizontal cave corridor into the
+     * temporary _visual_capture_tmp world ONLY (never modifies TerrainGenerator or user saves)
+     * so m7_06_cave_entrance shows an unmistakable sunlit exterior -> shaded overhang -> dark cave transition.
+     */
+    private static void placeM7CaveEntranceCutawayIfNeeded(ChunkManager cm, Viewpoint caveVp) {
+        int camX = (int) Math.floor(caveVp.x);
+        int camY = (int) Math.floor(caveVp.y - 0.6f);
+        int camZ = (int) Math.floor(caveVp.z);
+        int baseX = camX + 11;
+        int groundY = camY - 2;
+        int baseZ = camZ - 2;
+
+        com.mcjournal.block.BlockState stone = com.mcjournal.block.Blocks.STONE.getDefaultState();
+        com.mcjournal.block.BlockState andesite = com.mcjournal.block.Blocks.ANDESITE.getDefaultState();
+        com.mcjournal.block.BlockState cobble = com.mcjournal.block.Blocks.COBBLESTONE.getDefaultState();
+        com.mcjournal.block.BlockState grass = com.mcjournal.block.Blocks.GRASS.getDefaultState();
+        com.mcjournal.block.BlockState dirt = com.mcjournal.block.Blocks.DIRT.getDefaultState();
+        com.mcjournal.block.BlockState air = com.mcjournal.block.Blocks.AIR.getDefaultState();
+
+        // Sunlit grass/stone approach apron in front of the cave mouth
+        for (int dx = -14; dx <= 2; dx++) {
+            for (int dz = -6; dz <= 6; dz++) {
+                int wx = baseX + dx;
+                int wz = baseZ + dz;
+                for (int y = groundY - 3; y < groundY; y++) {
+                    cm.setBlockStateAt(wx, y, wz, stone);
+                }
+                cm.setBlockStateAt(wx, groundY, wz, dx >= -3 ? cobble : grass);
+                for (int y = groundY + 1; y <= groundY + 14; y++) {
+                    cm.setBlockStateAt(wx, y, wz, air);
+                }
+            }
+        }
+        // Solid stone bluff with an overhanging lip and deep 18-block tunnel fading to dark cave
+        for (int dx = 0; dx <= 22; dx++) {
+            for (int dz = -8; dz <= 8; dz++) {
+                int wx = baseX + dx;
+                int wz = baseZ + dz;
+                int hillTop = groundY + 10 + (dx / 3) - Math.abs(dz) / 2;
+                for (int y = groundY - 2; y <= hillTop; y++) {
+                    boolean overhangLip = (dx <= 3 && y >= groundY + 6);
+                    if (dx >= 4 || overhangLip || Math.abs(dz) >= 4 || y <= groundY) {
+                        com.mcjournal.block.BlockState mat = ((dx + y + dz) & 7) == 0 ? andesite : stone;
+                        if (y == hillTop && dx >= 6 && Math.abs(dz) <= 6) mat = grass;
+                        else if (y == hillTop - 1 && dx >= 6 && Math.abs(dz) <= 6) mat = dirt;
+                        cm.setBlockStateAt(wx, y, wz, mat);
+                    }
+                }
+            }
+        }
+        // Carve cave archway (wide mouth narrowing gently into deep interior, sealed at back)
+        for (int dx = 0; dx <= 19; dx++) {
+            int halfW = (dx < 4) ? 4 : (dx < 10 ? 3 : 2);
+            int roofH = (dx < 4) ? 6 : (dx < 10 ? 5 : 4);
+            for (int dz = -halfW; dz <= halfW; dz++) {
+                for (int y = groundY + 1; y <= groundY + roofH; y++) {
+                    if (y == groundY + roofH && Math.abs(dz) == halfW) continue; // Rounded arch corners
+                    cm.setBlockStateAt(baseX + dx, y, baseZ + dz, air);
+                }
+            }
+        }
+        cm.flushDirtyChunks();
+        int minCx = Math.floorDiv(baseX - 15, 16);
+        int maxCx = Math.floorDiv(baseX + 24, 16);
+        int minCz = Math.floorDiv(baseZ - 9, 16);
+        int maxCz = Math.floorDiv(baseZ + 9, 16);
+        for (int cz = minCz - 1; cz <= maxCz + 1; cz++) {
+            for (int cx = minCx - 1; cx <= maxCx + 1; cx++) {
+                cm.rebuildSingleMesh(cx, cz);
+            }
+        }
     }
 
     private static int[] findFlatDrySpot(TerrainGenerator gen, BiomeSampler bs, int cx0, int cz0, int maxRadius) {
@@ -1239,7 +1591,7 @@ public class VisualCaptureHarness {
         sb.append("- **Load Radius:** `").append(CHUNK_LOAD_RADIUS).append("` chunks synchronously meshed/uploaded before each shot\n");
         sb.append("- **Timing:** `").append(WARMUP_FRAMES).append("` warmup + `").append(TIMED_FRAMES).append("` timed frames (`glFinish()`)\n");
         sb.append("- **AO Min Clamp:** `").append(RenderingConfig.aoMinClamp).append("` | **Fixed Animation Time:** `").append(RenderingConfig.fixedAnimationTime).append("`\n");
-        sb.append("- **M2–M6 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
+        sb.append("- **M2–M7 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
           .append("` | `clouds=").append(RenderingConfig.m2CloudsEnabled)
           .append("` | `fog=").append(RenderingConfig.m2AtmosphericFogEnabled)
           .append("` | `m3Var=").append(RenderingConfig.m3SurfaceVariationEnabled)
@@ -1249,7 +1601,9 @@ public class VisualCaptureHarness {
           .append(" (res=").append(RenderingConfig.m6ShadowResolution)
           .append(", dist=").append(RenderingConfig.m6ShadowDistance)
           .append(", str=").append(RenderingConfig.m6ShadowStrength)
-          .append(", pcf=").append(RenderingConfig.m6ShadowPcfMode).append(")`\n");
+          .append(", pcf=").append(RenderingConfig.m6ShadowPcfMode).append(")`")
+          .append(" | `m7Biome=").append(RenderingConfig.m7BiomeAtmosphereEnabled)
+          .append("` | `m7Sky=").append(RenderingConfig.m7SkyVisibilityEnabled).append("`\n");
         sb.append("- **GL Renderer:** `").append(glGetString(GL_RENDERER)).append("` (`").append(glGetString(GL_VERSION)).append("`)\n\n");
 
         sb.append("## Canonical Viewpoints & Frame Times\n\n");

@@ -126,12 +126,24 @@ public class GreedySliceMesher {
     }
 
     public static long packKey(int stateId, int rot, int ao0, int ao1, int ao2, int ao3) {
+        return packKey(stateId, rot, ao0, ao1, ao2, ao3, 3, 3, 3, 3);
+    }
+
+    /**
+     * Packs block state, rotation, 4 x 2-bit AO levels, and 4 x 2-bit sky-visibility buckets (34/64 bits).
+     */
+    public static long packKey(int stateId, int rot, int ao0, int ao1, int ao2, int ao3,
+                               int sv0, int sv1, int sv2, int sv3) {
         return (stateId & 0xFFFFL)
             | ((long) (rot & 3) << 16)
             | ((long) (ao0 & 3) << 18)
             | ((long) (ao1 & 3) << 20)
             | ((long) (ao2 & 3) << 22)
-            | ((long) (ao3 & 3) << 24);
+            | ((long) (ao3 & 3) << 24)
+            | ((long) (sv0 & 3) << 26)
+            | ((long) (sv1 & 3) << 28)
+            | ((long) (sv2 & 3) << 30)
+            | ((long) (sv3 & 3) << 32);
     }
 
     public static int unpackStateId(long key) {
@@ -146,11 +158,31 @@ public class GreedySliceMesher {
         return (int) ((key >> (18 + cornerIdx * 2)) & 3);
     }
 
+    public static int unpackSkyVis(long key, int cornerIdx) {
+        return (int) ((key >> (26 + cornerIdx * 2)) & 3);
+    }
+
     /**
      * Meshes all solid opaque faces within the chunk into interleaved vertices and indexed triangles.
      */
     public void meshSolid(
         ChunkNeighborhood neighborhood,
+        ChunkMeshBuilder.FloatArrayList vertexList,
+        ChunkMeshBuilder.IntArrayList indexList,
+        ChunkMeshBuilder.FloatArrayList legacyPosList,
+        ChunkMeshBuilder.FloatArrayList legacyUvList,
+        ChunkMeshBuilder.FloatArrayList legacyNormList,
+        ChunkMeshBuilder.FloatArrayList legacyColList
+    ) {
+        meshSolid(neighborhood, null, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+    }
+
+    /**
+     * Meshes all solid opaque faces with optional snapshot-derived corner sky visibility (M7).
+     */
+    public void meshSolid(
+        ChunkNeighborhood neighborhood,
+        SkyVisibilityCalculator.SkyVolume skyVol,
         ChunkMeshBuilder.FloatArrayList vertexList,
         ChunkMeshBuilder.IntArrayList indexList,
         ChunkMeshBuilder.FloatArrayList legacyPosList,
@@ -169,25 +201,25 @@ public class GreedySliceMesher {
 
         // 1. TOP (+Y, Face 2) & BOTTOM (-Y, Face 3) SLICES
         for (int y = 0; y < Chunk.HEIGHT; y++) {
-            meshYSlice(neighborhood, y, 2, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
-            meshYSlice(neighborhood, y, 3, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+            meshYSlice(neighborhood, skyVol, y, 2, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+            meshYSlice(neighborhood, skyVol, y, 3, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
         }
 
         // 2. RIGHT (+X, Face 0) & LEFT (-X, Face 1) SLICES
         for (int x = 0; x < maxLx; x++) {
-            meshXSlice(neighborhood, x, 0, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
-            meshXSlice(neighborhood, x, 1, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+            meshXSlice(neighborhood, skyVol, x, 0, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+            meshXSlice(neighborhood, skyVol, x, 1, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
         }
 
         // 3. FRONT (+Z, Face 4) & BACK (-Z, Face 5) SLICES
         for (int z = 0; z < maxLz; z++) {
-            meshZSlice(neighborhood, z, 4, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
-            meshZSlice(neighborhood, z, 5, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+            meshZSlice(neighborhood, skyVol, z, 4, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+            meshZSlice(neighborhood, skyVol, z, 5, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
         }
     }
 
     private void meshYSlice(
-        ChunkNeighborhood neighborhood, int y, int faceIdx,
+        ChunkNeighborhood neighborhood, SkyVisibilityCalculator.SkyVolume skyVol, int y, int faceIdx,
         int worldOriginX, int worldOriginZ, int cx, int cz,
         int maxLx, int maxLz,
         ChunkMeshBuilder.FloatArrayList vertexList,
@@ -228,7 +260,12 @@ public class GreedySliceMesher {
                 int ao2 = computeCornerOcclusion(neighborhood, x, y, z, face, 2);
                 int ao3 = computeCornerOcclusion(neighborhood, x, y, z, face, 3);
 
-                mask[idx] = packKey(stateId, 0, ao0, ao1, ao2, ao3);
+                int sv0 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 0)) : 3;
+                int sv1 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 1)) : 3;
+                int sv2 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 2)) : 3;
+                int sv3 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 3)) : 3;
+
+                mask[idx] = packKey(stateId, 0, ao0, ao1, ao2, ao3, sv0, sv1, sv2, sv3);
             }
         }
 
@@ -272,7 +309,7 @@ public class GreedySliceMesher {
     }
 
     private void meshXSlice(
-        ChunkNeighborhood neighborhood, int x, int faceIdx,
+        ChunkNeighborhood neighborhood, SkyVisibilityCalculator.SkyVolume skyVol, int x, int faceIdx,
         int worldOriginX, int worldOriginZ, int cx, int cz,
         int maxLx, int maxLz,
         ChunkMeshBuilder.FloatArrayList vertexList,
@@ -311,7 +348,12 @@ public class GreedySliceMesher {
                 int ao2 = computeCornerOcclusion(neighborhood, x, y, z, face, 2);
                 int ao3 = computeCornerOcclusion(neighborhood, x, y, z, face, 3);
 
-                mask[idx] = packKey(stateId, 0, ao0, ao1, ao2, ao3);
+                int sv0 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 0)) : 3;
+                int sv1 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 1)) : 3;
+                int sv2 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 2)) : 3;
+                int sv3 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 3)) : 3;
+
+                mask[idx] = packKey(stateId, 0, ao0, ao1, ao2, ao3, sv0, sv1, sv2, sv3);
             }
         }
 
@@ -355,7 +397,7 @@ public class GreedySliceMesher {
     }
 
     private void meshZSlice(
-        ChunkNeighborhood neighborhood, int z, int faceIdx,
+        ChunkNeighborhood neighborhood, SkyVisibilityCalculator.SkyVolume skyVol, int z, int faceIdx,
         int worldOriginX, int worldOriginZ, int cx, int cz,
         int maxLx, int maxLz,
         ChunkMeshBuilder.FloatArrayList vertexList,
@@ -394,7 +436,12 @@ public class GreedySliceMesher {
                 int ao2 = computeCornerOcclusion(neighborhood, x, y, z, face, 2);
                 int ao3 = computeCornerOcclusion(neighborhood, x, y, z, face, 3);
 
-                mask[idx] = packKey(stateId, 0, ao0, ao1, ao2, ao3);
+                int sv0 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 0)) : 3;
+                int sv1 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 1)) : 3;
+                int sv2 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 2)) : 3;
+                int sv3 = (skyVol != null) ? SkyVisibilityCalculator.quantizeBucket(skyVol.sampleFaceCorner(x, y, z, face, 3)) : 3;
+
+                mask[idx] = packKey(stateId, 0, ao0, ao1, ao2, ao3, sv0, sv1, sv2, sv3);
             }
         }
 
@@ -452,6 +499,10 @@ public class GreedySliceMesher {
         float s1 = AO_CURVE[unpackAO(key, 1)];
         float s2 = AO_CURVE[unpackAO(key, 2)];
         float s3 = AO_CURVE[unpackAO(key, 3)];
+        float sv0 = SkyVisibilityCalculator.bucketToNormalized(unpackSkyVis(key, 0));
+        float sv1 = SkyVisibilityCalculator.bucketToNormalized(unpackSkyVis(key, 1));
+        float sv2 = SkyVisibilityCalculator.bucketToNormalized(unpackSkyVis(key, 2));
+        float sv3 = SkyVisibilityCalculator.bucketToNormalized(unpackSkyVis(key, 3));
 
         BlockState block = BlockStateRegistry.getStateById(stateId);
         int slot = block.getFaceTextureSlot(faceIdx);
@@ -515,19 +566,21 @@ public class GreedySliceMesher {
         float u3 = 0, v3 = h;
 
         // 1. Emit 4 unique vertices into interleaved vertex buffer (52 bytes / vertex)
+        // aColor packs: r = AO, g = sky visibility (M7), b = AO (kept for backward compatibility)
         int baseIndex = vertexList.size() / 13;
 
         // v0
-        vertexList.add13(x0, y0, z0, u0, v0, uTileMin, vTileMin, s0, s0, s0, nx, ny, nz);
+        vertexList.add13(x0, y0, z0, u0, v0, uTileMin, vTileMin, s0, sv0, s0, nx, ny, nz);
         // v1
-        vertexList.add13(x1, y1, z1, u1, v1, uTileMin, vTileMin, s1, s1, s1, nx, ny, nz);
+        vertexList.add13(x1, y1, z1, u1, v1, uTileMin, vTileMin, s1, sv1, s1, nx, ny, nz);
         // v2
-        vertexList.add13(x2, y2, z2, u2, v2, uTileMin, vTileMin, s2, s2, s2, nx, ny, nz);
+        vertexList.add13(x2, y2, z2, u2, v2, uTileMin, vTileMin, s2, sv2, s2, nx, ny, nz);
         // v3
-        vertexList.add13(x3, y3, z3, u3, v3, uTileMin, vTileMin, s3, s3, s3, nx, ny, nz);
+        vertexList.add13(x3, y3, z3, u3, v3, uTileMin, vTileMin, s3, sv3, s3, nx, ny, nz);
 
-        // 2. Emit 6 indices for indexed triangle drawing with diagonal flip
-        if (s0 + s2 > s1 + s3) {
+        // 2. Emit 6 indices for indexed triangle drawing with AO + sky-visibility diagonal flip
+        boolean flipDiag = (s0 + sv0 * 0.5f + s2 + sv2 * 0.5f) > (s1 + sv1 * 0.5f + s3 + sv3 * 0.5f);
+        if (flipDiag) {
             indexList.add6(baseIndex, baseIndex + 1, baseIndex + 2, baseIndex, baseIndex + 2, baseIndex + 3);
         } else {
             indexList.add6(baseIndex + 1, baseIndex + 2, baseIndex + 3, baseIndex + 1, baseIndex + 3, baseIndex);
@@ -535,26 +588,26 @@ public class GreedySliceMesher {
 
         // 3. Optional backward compatibility for unindexed legacy arrays
         if (legacyPosList != null) {
-            if (s0 + s2 > s1 + s3) {
+            if (flipDiag) {
                 legacyPosList.add9(x0, y0, z0, x1, y1, z1, x2, y2, z2);
                 legacyNormList.add9(nx, ny, nz, nx, ny, nz, nx, ny, nz);
                 legacyUvList.add12(u0, v0, uTileMin, vTileMin, u1, v1, uTileMin, vTileMin, u2, v2, uTileMin, vTileMin);
-                legacyColList.add9(s0, s0, s0, s1, s1, s1, s2, s2, s2);
+                legacyColList.add9(s0, sv0, s0, s1, sv1, s1, s2, sv2, s2);
 
                 legacyPosList.add9(x0, y0, z0, x2, y2, z2, x3, y3, z3);
                 legacyNormList.add9(nx, ny, nz, nx, ny, nz, nx, ny, nz);
                 legacyUvList.add12(u0, v0, uTileMin, vTileMin, u2, v2, uTileMin, vTileMin, u3, v3, uTileMin, vTileMin);
-                legacyColList.add9(s0, s0, s0, s2, s2, s2, s3, s3, s3);
+                legacyColList.add9(s0, sv0, s0, s2, sv2, s2, s3, sv3, s3);
             } else {
                 legacyPosList.add9(x1, y1, z1, x2, y2, z2, x3, y3, z3);
                 legacyNormList.add9(nx, ny, nz, nx, ny, nz, nx, ny, nz);
                 legacyUvList.add12(u1, v1, uTileMin, vTileMin, u2, v2, uTileMin, vTileMin, u3, v3, uTileMin, vTileMin);
-                legacyColList.add9(s1, s1, s1, s2, s2, s2, s3, s3, s3);
+                legacyColList.add9(s1, sv1, s1, s2, sv2, s2, s3, sv3, s3);
 
                 legacyPosList.add9(x1, y1, z1, x3, y3, z3, x0, y0, z0);
                 legacyNormList.add9(nx, ny, nz, nx, ny, nz, nx, ny, nz);
                 legacyUvList.add12(u1, v1, uTileMin, vTileMin, u3, v3, uTileMin, vTileMin, u0, v0, uTileMin, vTileMin);
-                legacyColList.add9(s1, s1, s1, s3, s3, s3, s0, s0, s0);
+                legacyColList.add9(s1, sv1, s1, s3, sv3, s3, s0, sv0, s0);
             }
         }
     }

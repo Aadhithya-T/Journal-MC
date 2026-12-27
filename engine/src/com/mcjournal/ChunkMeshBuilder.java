@@ -132,9 +132,15 @@ public class ChunkMeshBuilder {
         FloatArrayList waterUv = new FloatArrayList(5461);
         FloatArrayList waterCol = new FloatArrayList(4096);
 
+        // 0. Snapshot-derived sky visibility volume (computed once per mesh build on worker thread)
+        SkyVisibilityCalculator.SkyVolume skyVol =
+            com.mcjournal.client.RenderingConfig.m7SkyVisibilityEnabled
+                ? SkyVisibilityCalculator.compute(neighborhood)
+                : null;
+
         // 1. OPAQUE SOLID PASS — Full 2D Greedy Meshing with Ambient Occlusion & Indexed Geometry
         GreedySliceMesher mesher = SLICE_MESHER.get();
-        mesher.meshSolid(neighborhood, solidVerts, solidIndices, solidPos, solidUv, solidNorm, solidCol);
+        mesher.meshSolid(neighborhood, skyVol, solidVerts, solidIndices, solidPos, solidUv, solidNorm, solidCol);
 
         // 2. CUTOUT & FLUID PASS — Foliage Cross-Quads, Leaves & Water Surfaces
         int cx = neighborhood.getCenterCx();
@@ -156,21 +162,21 @@ public class ChunkMeshBuilder {
 
                     // A. Cross-Foliage (Tall Grass, Poppy, Dandelion)
                     if (block.isPlant()) {
-                        buildCrossFoliage(neighborhood, x, y, z, wx, wz, block,
+                        buildCrossFoliage(neighborhood, skyVol, x, y, z, wx, wz, block,
                             cutoutVerts, cutoutIndices, cutoutPos, cutoutNorm, cutoutUv, cutoutCol);
                         continue;
                     }
 
                     // B. Cutout Leaves (Oak, Birch, Spruce, Dark Oak)
                     if (block.isLeaves()) {
-                        buildLeafBlock(neighborhood, x, y, z, wx, wz, block,
+                        buildLeafBlock(neighborhood, skyVol, x, y, z, wx, wz, block,
                             cutoutVerts, cutoutIndices, cutoutPos, cutoutNorm, cutoutUv, cutoutCol);
                         continue;
                     }
 
                     // C. Water Surface
                     if (block.is(Blocks.WATER)) {
-                        buildWaterBlock(neighborhood, x, y, z, wx, wz, block,
+                        buildWaterBlock(neighborhood, skyVol, x, y, z, wx, wz, block,
                             waterVerts, waterIndices, waterPos, waterNorm, waterUv, waterCol);
                     }
                 }
@@ -187,20 +193,37 @@ public class ChunkMeshBuilder {
         );
     }
 
-    private static float getLeafTypeCode(BlockState block) {
-        if (block.is(Blocks.SPRUCE_LEAVES)) return 0.15f;
-        if (block.is(Blocks.DARK_OAK_LEAVES)) return 0.35f;
-        if (block.is(Blocks.BIRCH_LEAVES)) return 0.75f;
-        return 0.55f; // Oak leaves default
+    public static final int SPECIES_SPRUCE = 0;
+    public static final int SPECIES_DARK_OAK = 1;
+    public static final int SPECIES_OAK = 2;
+    public static final int SPECIES_BIRCH = 3;
+    public static final int SPECIES_FLOWER = 4;
+    public static final int SPECIES_TALL_GRASS = 5;
+
+    /**
+     * Packs discrete foliage species index [0..5] and continuous sky visibility [0..1]
+     * into the unnormalized float32 aColor.g channel with a full 1.0 margin between species.
+     * Matched verbatim in chunk_vertex.glsl, shadow_vertex.glsl, and chunk_fragment.glsl.
+     */
+    public static float packFoliageChannel(int speciesIdx, float skyVis) {
+        return speciesIdx * 2.0f + Math.clamp(skyVis, 0.0f, 1.0f);
     }
 
-    private static float getPlantTypeCode(BlockState block) {
-        if (block.is(Blocks.POPPY) || block.is(Blocks.DANDELION)) return 0.90f;
-        return 1.00f; // Tall grass
+    private static int getLeafSpeciesIndex(BlockState block) {
+        if (block.is(Blocks.SPRUCE_LEAVES)) return SPECIES_SPRUCE;
+        if (block.is(Blocks.DARK_OAK_LEAVES)) return SPECIES_DARK_OAK;
+        if (block.is(Blocks.BIRCH_LEAVES)) return SPECIES_BIRCH;
+        return SPECIES_OAK; // Oak leaves default
+    }
+
+    private static int getPlantSpeciesIndex(BlockState block) {
+        if (block.is(Blocks.POPPY) || block.is(Blocks.DANDELION)) return SPECIES_FLOWER;
+        return SPECIES_TALL_GRASS; // Tall grass
     }
 
     private static void buildLeafBlock(
-        ChunkNeighborhood neighborhood, int x, int y, int z, int wx, int wz, BlockState block,
+        ChunkNeighborhood neighborhood, SkyVisibilityCalculator.SkyVolume skyVol,
+        int x, int y, int z, int wx, int wz, BlockState block,
         FloatArrayList verts, IntArrayList indices,
         FloatArrayList pos, FloatArrayList norm, FloatArrayList uv, FloatArrayList col
     ) {
@@ -208,7 +231,7 @@ public class ChunkMeshBuilder {
         float[] tileBounds = GreedySliceMesher.getTileBounds(slot);
         float uTileMin = tileBounds[0];
         float vTileMin = tileBounds[2];
-        float typeCode = getLeafTypeCode(block);
+        int speciesIdx = getLeafSpeciesIndex(block);
 
         for (int f = 0; f < 6; f++) {
             GreedySliceMesher.FaceDef face = GreedySliceMesher.FACES[f];
@@ -228,12 +251,17 @@ public class ChunkMeshBuilder {
 
                 float fnx = face.norm[0], fny = face.norm[1], fnz = face.norm[2];
 
-                // Pack M5 foliage channels inside existing 52-byte aColor (zero layout change):
-                // r = canopy corner AO, g = foliage species code, b = symmetric wind anchor weight
+                // Pack M5+M7 foliage channels inside existing 52-byte aColor (zero layout change):
+                // r = canopy corner AO, g = speciesIdx * 2.0 + skyVis, b = symmetric wind anchor weight
                 float ao0 = neighborhood.computeLeafCornerAO(x + c[0][0], y + c[0][1], z + c[0][2], fny);
                 float ao1 = neighborhood.computeLeafCornerAO(x + c[1][0], y + c[1][1], z + c[1][2], fny);
                 float ao2 = neighborhood.computeLeafCornerAO(x + c[2][0], y + c[2][1], z + c[2][2], fny);
                 float ao3 = neighborhood.computeLeafCornerAO(x + c[3][0], y + c[3][1], z + c[3][2], fny);
+
+                float g0 = packFoliageChannel(speciesIdx, skyVol != null ? skyVol.sampleVertexCornerNormalized(x + c[0][0], y + c[0][1], z + c[0][2]) : 1.0f);
+                float g1 = packFoliageChannel(speciesIdx, skyVol != null ? skyVol.sampleVertexCornerNormalized(x + c[1][0], y + c[1][1], z + c[1][2]) : 1.0f);
+                float g2 = packFoliageChannel(speciesIdx, skyVol != null ? skyVol.sampleVertexCornerNormalized(x + c[2][0], y + c[2][1], z + c[2][2]) : 1.0f);
+                float g3 = packFoliageChannel(speciesIdx, skyVol != null ? skyVol.sampleVertexCornerNormalized(x + c[3][0], y + c[3][1], z + c[3][2]) : 1.0f);
 
                 float w0 = neighborhood.computeLeafWindWeight(x + c[0][0], y + c[0][1], z + c[0][2]);
                 float w1 = neighborhood.computeLeafWindWeight(x + c[1][0], y + c[1][1], z + c[1][2]);
@@ -242,10 +270,10 @@ public class ChunkMeshBuilder {
 
                 // 1. Indexed interleaved vertices (4 vertices, 6 indices)
                 int base = verts.size() / 13;
-                verts.add13(x0, y0, z0, 0, 0, uTileMin, vTileMin, ao0, typeCode, w0, fnx, fny, fnz);
-                verts.add13(x1, y1, z1, 1, 0, uTileMin, vTileMin, ao1, typeCode, w1, fnx, fny, fnz);
-                verts.add13(x2, y2, z2, 1, 1, uTileMin, vTileMin, ao2, typeCode, w2, fnx, fny, fnz);
-                verts.add13(x3, y3, z3, 0, 1, uTileMin, vTileMin, ao3, typeCode, w3, fnx, fny, fnz);
+                verts.add13(x0, y0, z0, 0, 0, uTileMin, vTileMin, ao0, g0, w0, fnx, fny, fnz);
+                verts.add13(x1, y1, z1, 1, 0, uTileMin, vTileMin, ao1, g1, w1, fnx, fny, fnz);
+                verts.add13(x2, y2, z2, 1, 1, uTileMin, vTileMin, ao2, g2, w2, fnx, fny, fnz);
+                verts.add13(x3, y3, z3, 0, 1, uTileMin, vTileMin, ao3, g3, w3, fnx, fny, fnz);
 
                 indices.add6(base, base + 1, base + 2, base, base + 2, base + 3);
 
@@ -254,19 +282,20 @@ public class ChunkMeshBuilder {
                     pos.add9(x0, y0, z0, x1, y1, z1, x2, y2, z2);
                     norm.add9(fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz);
                     uv.add12(0, 0, uTileMin, vTileMin, 1, 0, uTileMin, vTileMin, 1, 1, uTileMin, vTileMin);
-                    col.add9(ao0, typeCode, w0, ao1, typeCode, w1, ao2, typeCode, w2);
+                    col.add9(ao0, g0, w0, ao1, g1, w1, ao2, g2, w2);
 
                     pos.add9(x0, y0, z0, x2, y2, z2, x3, y3, z3);
                     norm.add9(fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz);
                     uv.add12(0, 0, uTileMin, vTileMin, 1, 1, uTileMin, vTileMin, 0, 1, uTileMin, vTileMin);
-                    col.add9(ao0, typeCode, w0, ao2, typeCode, w2, ao3, typeCode, w3);
+                    col.add9(ao0, g0, w0, ao2, g2, w2, ao3, g3, w3);
                 }
             }
         }
     }
 
     private static void buildWaterBlock(
-        ChunkNeighborhood neighborhood, int x, int y, int z, int wx, int wz, BlockState block,
+        ChunkNeighborhood neighborhood, SkyVisibilityCalculator.SkyVolume skyVol,
+        int x, int y, int z, int wx, int wz, BlockState block,
         FloatArrayList verts, IntArrayList indices,
         FloatArrayList pos, FloatArrayList norm, FloatArrayList uv, FloatArrayList col
     ) {
@@ -319,14 +348,21 @@ public class ChunkMeshBuilder {
                 float b2 = isSurface ? neighborhood.computeWaterCornerAO(x + c[2][0], y, z + c[2][2]) : 1.0f;
                 float b3 = isSurface ? neighborhood.computeWaterCornerAO(x + c[3][0], y, z + c[3][2]) : 1.0f;
 
+                // M7 sky visibility stored in unused aUV.z channel for smooth discontinuity-free interpolation
+                int skySampleY = isSurface ? Math.min(Chunk.HEIGHT - 1, y + 1) : y;
+                float sv0 = (skyVol != null) ? skyVol.sampleWaterCornerNormalized(x + c[0][0], skySampleY, z + c[0][2]) : 1.0f;
+                float sv1 = (skyVol != null) ? skyVol.sampleWaterCornerNormalized(x + c[1][0], skySampleY, z + c[1][2]) : 1.0f;
+                float sv2 = (skyVol != null) ? skyVol.sampleWaterCornerNormalized(x + c[2][0], skySampleY, z + c[2][2]) : 1.0f;
+                float sv3 = (skyVol != null) ? skyVol.sampleWaterCornerNormalized(x + c[3][0], skySampleY, z + c[3][2]) : 1.0f;
+
                 float fnx = face.norm[0], fny = face.norm[1], fnz = face.norm[2];
 
                 // 1. Indexed interleaved vertices (4 vertices, 6 indices)
                 int base = verts.size() / 13;
-                verts.add13(x0, y0, z0, 0, 0, 0, 0, s0, g0, b0, fnx, fny, fnz);
-                verts.add13(x1, y1, z1, 1, 0, 0, 0, s1, g1, b1, fnx, fny, fnz);
-                verts.add13(x2, y2, z2, 1, 1, 0, 0, s2, g2, b2, fnx, fny, fnz);
-                verts.add13(x3, y3, z3, 0, 1, 0, 0, s3, g3, b3, fnx, fny, fnz);
+                verts.add13(x0, y0, z0, 0, 0, sv0, 0, s0, g0, b0, fnx, fny, fnz);
+                verts.add13(x1, y1, z1, 1, 0, sv1, 0, s1, g1, b1, fnx, fny, fnz);
+                verts.add13(x2, y2, z2, 1, 1, sv2, 0, s2, g2, b2, fnx, fny, fnz);
+                verts.add13(x3, y3, z3, 0, 1, sv3, 0, s3, g3, b3, fnx, fny, fnz);
 
                 indices.add6(base, base + 1, base + 2, base, base + 2, base + 3);
 
@@ -334,12 +370,12 @@ public class ChunkMeshBuilder {
                 if (pos != null) {
                     pos.add9(x0, y0, z0, x1, y1, z1, x2, y2, z2);
                     norm.add9(fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz);
-                    uv.add12(0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0, 0);
+                    uv.add12(0, 0, sv0, 0, 1, 0, sv1, 0, 1, 1, sv2, 0);
                     col.add9(s0, g0, b0, s1, g1, b1, s2, g2, b2);
 
                     pos.add9(x0, y0, z0, x2, y2, z2, x3, y3, z3);
                     norm.add9(fnx, fny, fnz, fnx, fny, fnz, fnx, fny, fnz);
-                    uv.add12(0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0);
+                    uv.add12(0, 0, sv0, 0, 1, 1, sv2, 0, 0, 1, sv3, 0);
                     col.add9(s0, g0, b0, s2, g2, b2, s3, g3, b3);
                 }
             }
@@ -347,7 +383,8 @@ public class ChunkMeshBuilder {
     }
 
     private static void buildCrossFoliage(
-        ChunkNeighborhood neighborhood, int x, int y, int z, int wx, int wz, BlockState block,
+        ChunkNeighborhood neighborhood, SkyVisibilityCalculator.SkyVolume skyVol,
+        int x, int y, int z, int wx, int wz, BlockState block,
         FloatArrayList verts, IntArrayList indices,
         FloatArrayList pos, FloatArrayList norm, FloatArrayList uv, FloatArrayList col
     ) {
@@ -367,30 +404,34 @@ public class ChunkMeshBuilder {
         float fx = wx + 0.5f + jitterX;
         float fz = wz + 0.5f + jitterZ;
 
-        float typeCode = getPlantTypeCode(block);
+        int speciesIdx = getPlantSpeciesIndex(block);
+        float skyBase = (skyVol != null) ? skyVol.getSkyLightNormalized(x, y, z) : 1.0f;
+        float skyTop = (skyVol != null) ? skyVol.getSkyLightNormalized(x, Math.min(Chunk.HEIGHT - 1, y + 1), z) : 1.0f;
+        float gBase = packFoliageChannel(speciesIdx, skyBase);
+        float gTop = packFoliageChannel(speciesIdx, skyTop);
 
         // Diagonal 1
         addFoliageQuad(fx - w, y, fz - w, fx + w, y, fz + w, fx + w, y + h, fz + w, fx - w, y + h, fz - w,
-            uTileMin, vTileMin, typeCode, verts, indices, pos, norm, uv, col);
+            uTileMin, vTileMin, gBase, gTop, verts, indices, pos, norm, uv, col);
         // Diagonal 2
         addFoliageQuad(fx - w, y, fz + w, fx + w, y, fz - w, fx + w, y + h, fz - w, fx - w, y + h, fz + w,
-            uTileMin, vTileMin, typeCode, verts, indices, pos, norm, uv, col);
+            uTileMin, vTileMin, gBase, gTop, verts, indices, pos, norm, uv, col);
     }
 
     private static void addFoliageQuad(
         float x0, float y0, float z0, float x1, float y1, float z1, float x2, float y2, float z2, float x3, float y3, float z3,
-        float uTileMin, float vTileMin, float typeCode,
+        float uTileMin, float vTileMin, float gBase, float gTop,
         FloatArrayList verts, IntArrayList indices,
         FloatArrayList pos, FloatArrayList norm, FloatArrayList uv, FloatArrayList col
     ) {
         // Single-sided quad only: ChunkRenderer.renderCutout() already disables GL_CULL_FACE,
         // cutting cross-foliage triangle count in half without changing appearance.
-        // aColor packs: r = root-to-tip AO (0.62 base -> 1.00 tip), g = plant species, b = wind weight (0.0 base -> 1.0 tip)
+        // aColor packs: r = root-to-tip AO (0.62 base -> 1.00 tip), g = speciesIdx * 2.0 + skyVis, b = wind weight (0.0 base -> 1.0 tip)
         int base = verts.size() / 13;
-        verts.add13(x0, y0, z0, 0, 0, uTileMin, vTileMin, 0.62f, typeCode, 0.0f, 0, 1, 0);
-        verts.add13(x1, y1, z1, 1, 0, uTileMin, vTileMin, 0.62f, typeCode, 0.0f, 0, 1, 0);
-        verts.add13(x2, y2, z2, 1, 1, uTileMin, vTileMin, 1.00f, typeCode, 1.0f, 0, 1, 0);
-        verts.add13(x3, y3, z3, 0, 1, uTileMin, vTileMin, 1.00f, typeCode, 1.0f, 0, 1, 0);
+        verts.add13(x0, y0, z0, 0, 0, uTileMin, vTileMin, 0.62f, gBase, 0.0f, 0, 1, 0);
+        verts.add13(x1, y1, z1, 1, 0, uTileMin, vTileMin, 0.62f, gBase, 0.0f, 0, 1, 0);
+        verts.add13(x2, y2, z2, 1, 1, uTileMin, vTileMin, 1.00f, gTop, 1.0f, 0, 1, 0);
+        verts.add13(x3, y3, z3, 0, 1, uTileMin, vTileMin, 1.00f, gTop, 1.0f, 0, 1, 0);
         indices.add6(base, base + 1, base + 2, base, base + 2, base + 3);
 
         if (pos != null) {
@@ -400,8 +441,8 @@ public class ChunkMeshBuilder {
             norm.add9(0, 1, 0, 0, 1, 0, 0, 1, 0);
             uv.add12(0, 0, uTileMin, vTileMin, 1, 0, uTileMin, vTileMin, 1, 1, uTileMin, vTileMin);
             uv.add12(0, 0, uTileMin, vTileMin, 1, 1, uTileMin, vTileMin, 0, 1, uTileMin, vTileMin);
-            col.add9(0.62f, typeCode, 0.0f, 0.62f, typeCode, 0.0f, 1.00f, typeCode, 1.0f);
-            col.add9(0.62f, typeCode, 0.0f, 1.00f, typeCode, 1.0f, 1.00f, typeCode, 1.0f);
+            col.add9(0.62f, gBase, 0.0f, 0.62f, gBase, 0.0f, 1.00f, gTop, 1.0f);
+            col.add9(0.62f, gBase, 0.0f, 1.00f, gTop, 1.0f, 1.00f, gTop, 1.0f);
         }
     }
 

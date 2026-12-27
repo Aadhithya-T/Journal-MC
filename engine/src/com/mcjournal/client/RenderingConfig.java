@@ -64,6 +64,22 @@ public class RenderingConfig {
     public static float m6ShadowPolyOffsetUnits = 2.0f;
 
     // ==========================================
+    // 1d. PHASE 2.5 M7 BIOME ATMOSPHERE & SKY-VISIBILITY LIGHTING
+    // ==========================================
+    /** Enables M7 biome-dependent grass, foliage, water, and atmospheric fog/sky tinting. False restores M6 palette. */
+    public static boolean m7BiomeAtmosphereEnabled = true;
+    /** Enables M7 snapshot-derived sky-visibility darkening in caves, overhangs, and dense canopies. False restores M6 ambient. */
+    public static boolean m7SkyVisibilityEnabled = true;
+    /** Minimum sky ambient fraction preserved in deeply enclosed caves (skyVis = 0). */
+    public static float m7CaveSkyAmbientFloor = 0.08f;
+    /** Minimum ground bounce ambient fraction preserved in deeply enclosed caves (readable silhouette, never pure black). */
+    public static float m7CaveGroundAmbientFloor = 0.19f;
+    /** Response exponent shaping sky-visibility falloff from exposed sky to deep caves. */
+    public static float m7SkyVisCurvePower = 1.15f;
+    /** Strength multiplier for biome-dependent atmospheric fog and sky color modulation. */
+    public static float m7BiomeAtmosphereStrength = 0.72f;
+
+    // ==========================================
     // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f DAY_SUN_COLOR = new Vector3f(1.08f, 1.00f, 0.90f);
