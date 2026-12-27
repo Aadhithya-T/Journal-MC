@@ -1,0 +1,70 @@
+{
+  "schema": "journal-mc-material-preset-v1",
+  "status": "export-specification-only",
+  "note": "Material Maker is not installed in the build environment. Author .ptex graphs in Material Maker GUI and export 64x64 RGBA8 sRGB PNG albedo maps matching these exact slot names.",
+  "atlas": {
+    "grid": 8,
+    "tileSize": 64,
+    "atlasSize": 512,
+    "format": "PNG",
+    "colorSpace": "sRGB",
+    "channels": 4,
+    "channelLayout": "RGBA8",
+    "origin": "top-left (MaterialAtlasLoader flips vertically on load thread to match OpenGL bottom-left atlas layout)",
+    "alphaPolicy": "opaque (alpha=255) for solid blocks",
+    "tiling": "seamless both axes"
+  },
+  "cliExportTemplate": "material_maker --export-material --target Blender -o assets/materials/exported <material_files.ptex>",
+  "runtimeChannels": {
+    "albedo": "supported (via -Dmcjournal.materialOverrides=<dir>)",
+    "normal": "documented only — not loaded by current OpenGL 3.3 shader",
+    "roughness": "documented only — not loaded by current OpenGL 3.3 shader",
+    "metallic": "documented only — not loaded by current OpenGL 3.3 shader",
+    "emission": "documented only — not loaded by current OpenGL 3.3 shader"
+  },
+  "slots": [
+    {
+      "slot": 0,
+      "material": "grass_top",
+      "file": "grass_top.png",
+      "block": "grass (top face +Y)",
+      "recommendedAlpha": 255
+    },
+    {
+      "slot": 1,
+      "material": "grass_side",
+      "file": "grass_side.png",
+      "block": "grass (side faces +/-X, +/-Z)",
+      "recommendedAlpha": 255,
+      "orientationNote": "grass fringe along top edge (y=0 in PNG)"
+    },
+    {
+      "slot": 2,
+      "material": "dirt",
+      "file": "dirt.png",
+      "block": "dirt (all faces) and grass bottom (-Y)",
+      "recommendedAlpha": 255
+    },
+    {
+      "slot": 3,
+      "material": "stone",
+      "file": "stone.png",
+      "block": "stone (all faces)",
+      "recommendedAlpha": 255
+    },
+    {
+      "slot": 7,
+      "material": "oak_log_side",
+      "file": "oak_log_side.png",
+      "block": "oak_log bark sides (axis-aware)",
+      "recommendedAlpha": 255
+    },
+    {
+      "slot": 8,
+      "material": "oak_log_top",
+      "file": "oak_log_top.png",
+      "block": "oak_log rings end caps (axis-aware)",
+      "recommendedAlpha": 255
+    }
+  ]
+}

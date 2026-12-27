@@ -112,6 +112,9 @@ public class MasterTestSuite {
         // Texture Redesign: Authentic Stone & Cobblestone
         runSuite("Texture Redesign: Authentic Stone & Cobblestone", () -> StoneAndCobblestoneRedesignTest.main(new String[0]));
 
+        // Phase 2 (Open-Source Integration): Material Maker Albedo Override Loader
+        runSuite("Integration Phase 2: Material Atlas Loader (STBImage)", () -> MaterialAtlasLoaderTest.main(new String[0]));
+
         // P12 & P13 Performance Instrumentation & Constants
         runSuite("P12 & P13: Engine Instrumentation & Constants", () -> EngineInstrumentationTest.main(new String[0]));
 
