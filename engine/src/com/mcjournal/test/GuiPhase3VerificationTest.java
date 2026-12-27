@@ -300,16 +300,22 @@ public class GuiPhase3VerificationTest {
     private static void testNonSurvivalWorldSafety() {
         System.out.print("[Phase 3.9] Non-survival exploration & world safety (no death state)... ");
 
-        // Save a test world
+        // Save a test world inside an isolated saves directory
+        java.io.File testSavesDir = new java.io.File("build/test_gui_phase3_saves");
+        String worldId = WorldSaveManager.createNewWorldId();
         WorldSaveManager.SavedWorld testWorld = new WorldSaveManager.SavedWorld();
+        testWorld.worldId = worldId;
         testWorld.name = "ExplorationWorld";
         testWorld.seed = 42L;
-        WorldSaveManager.saveWorld(testWorld.name, testWorld.biome, testWorld.seed, null, 12000.0, (com.mcjournal.ChunkManager) null);
+        WorldSaveManager.saveWorld(testSavesDir, worldId, testWorld.name, testWorld.biome, testWorld.seed, null, 12000.0, (com.mcjournal.ChunkManager) null);
 
         // Verify the world STILL exists on disk
-        WorldSaveManager.SavedWorld reloaded = WorldSaveManager.loadWorld();
+        WorldSaveManager.SavedWorld reloaded = WorldSaveManager.loadWorldById(testSavesDir, worldId);
         assert reloaded != null : "World save must exist on disk!";
         assert reloaded.name.equals("ExplorationWorld");
+        assert worldId.equals(reloaded.worldId);
+        WorldSaveManager.deleteWorld(testSavesDir, worldId);
+        testSavesDir.delete();
 
         // Player instance has no death state
         Player p = new Player();

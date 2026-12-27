@@ -61,6 +61,9 @@ public class MasterTestSuite {
         // PR 5: Region Metadata Journal Crash Recovery
         runSuite("PR 5: Region Metadata Journal Crash Recovery", () -> RegionJournalRecoveryTest.main(new String[0]));
 
+        // World Identity & Persistence Integrity (UUID isolation, rejection rollback, shutdown drain, failure propagation, sync lifecycle)
+        runSuite("World Identity & Persistence Integrity", () -> WorldIdentityAndPersistenceIntegrityTest.main(new String[0]));
+
         // Phase 5: Terrain & Biome Architecture
         runSuite("Phase 5: Terrain & Biome Architecture", () -> FiniteTerrainGenerationTest.main(new String[0]));
 

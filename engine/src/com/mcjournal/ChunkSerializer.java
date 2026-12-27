@@ -69,6 +69,8 @@ public class ChunkSerializer {
         return baos.toByteArray();
     }
 
+    private static final int FAST_LUT_SIZE = 4096;
+
     private static byte[] serializePaletted(Chunk.VoxelSnapshot snapshot, byte version) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream(4096);
         DataOutputStream dos = new DataOutputStream(baos);
@@ -79,16 +81,38 @@ public class ChunkSerializer {
 
         short[] globalStates = snapshot.ownedStateIds();
 
-        // 1. Build local palette of unique BlockStates in this chunk
-        Map<Integer, Integer> globalToLocal = new HashMap<>();
-        List<BlockState> palette = new ArrayList<>();
+        // 1. Build local palette using a flat int[] lookup table for common state IDs (zero boxing)
+        //    with a HashMap fallback for state IDs >= FAST_LUT_SIZE.
+        int[] fastLut = new int[FAST_LUT_SIZE];
+        Arrays.fill(fastLut, -1);
+        Map<Integer, Integer> overflowMap = null;
+        List<BlockState> palette = new ArrayList<>(32);
+        int[] localIndices = new int[Chunk.TOTAL_VOXELS];
 
         for (int i = 0; i < Chunk.TOTAL_VOXELS; i++) {
             int gId = globalStates[i] & 0xFFFF;
-            if (!globalToLocal.containsKey(gId)) {
-                globalToLocal.put(gId, palette.size());
-                palette.add(BlockStateRegistry.getStateById(gId));
+            int localIdx;
+            if (gId < FAST_LUT_SIZE) {
+                localIdx = fastLut[gId];
+                if (localIdx < 0) {
+                    localIdx = palette.size();
+                    fastLut[gId] = localIdx;
+                    palette.add(BlockStateRegistry.getStateById(gId));
+                }
+            } else {
+                if (overflowMap == null) {
+                    overflowMap = new HashMap<>();
+                }
+                Integer existing = overflowMap.get(gId);
+                if (existing == null) {
+                    localIdx = palette.size();
+                    overflowMap.put(gId, localIdx);
+                    palette.add(BlockStateRegistry.getStateById(gId));
+                } else {
+                    localIdx = existing;
+                }
             }
+            localIndices[i] = localIdx;
         }
 
         int paletteSize = palette.size();
@@ -97,31 +121,33 @@ public class ChunkSerializer {
             dos.writeUTF(state.getSerializedName());
         }
 
-        // 2. Compress local palette indices (1 byte per voxel if <= 256 entries, else 2 bytes)
-        byte[] compressedData;
-        ByteArrayOutputStream chunkBuffer = new ByteArrayOutputStream(4096);
-        try (DeflaterOutputStream deflater = new DeflaterOutputStream(chunkBuffer);
-             DataOutputStream chunkDos = new DataOutputStream(deflater)) {
-            boolean useByteIndices = (paletteSize <= 256);
-            chunkDos.writeBoolean(useByteIndices);
-
-            if (useByteIndices) {
-                for (int i = 0; i < Chunk.TOTAL_VOXELS; i++) {
-                    int gId = globalStates[i] & 0xFFFF;
-                    int localIdx = globalToLocal.get(gId);
-                    chunkDos.writeByte(localIdx);
-                }
-            } else {
-                for (int i = 0; i < Chunk.TOTAL_VOXELS; i++) {
-                    int gId = globalStates[i] & 0xFFFF;
-                    int localIdx = globalToLocal.get(gId);
-                    chunkDos.writeShort(localIdx);
-                }
+        // 2. Pack local palette indices into a single contiguous byte[] before Deflate
+        //    (bit-for-bit identical payload format, eliminates 65,536 synchronized DataOutputStream calls).
+        boolean useByteIndices = (paletteSize <= 256);
+        byte[] rawPayload;
+        if (useByteIndices) {
+            rawPayload = new byte[1 + Chunk.TOTAL_VOXELS];
+            rawPayload[0] = 1; // DataOutputStream.writeBoolean(true)
+            for (int i = 0; i < Chunk.TOTAL_VOXELS; i++) {
+                rawPayload[1 + i] = (byte) localIndices[i];
             }
-            chunkDos.flush();
+        } else {
+            rawPayload = new byte[1 + Chunk.TOTAL_VOXELS * 2];
+            rawPayload[0] = 0; // DataOutputStream.writeBoolean(false)
+            int pos = 1;
+            for (int i = 0; i < Chunk.TOTAL_VOXELS; i++) {
+                int idx = localIndices[i];
+                rawPayload[pos++] = (byte) (idx >>> 8);
+                rawPayload[pos++] = (byte) idx;
+            }
+        }
+
+        ByteArrayOutputStream chunkBuffer = new ByteArrayOutputStream(4096);
+        try (DeflaterOutputStream deflater = new DeflaterOutputStream(chunkBuffer)) {
+            deflater.write(rawPayload);
             deflater.finish();
         }
-        compressedData = chunkBuffer.toByteArray();
+        byte[] compressedData = chunkBuffer.toByteArray();
 
         dos.writeInt(compressedData.length);
         dos.write(compressedData);

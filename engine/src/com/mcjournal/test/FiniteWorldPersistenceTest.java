@@ -284,7 +284,7 @@ public class FiniteWorldPersistenceTest {
         overflowEast.spawnY = 66;
         overflowEast.spawnZ = 1250;
 
-        session.enterWorld(42L, overflowEast.name, "Plains", overflowEast, player, camera, null, settings, null);
+        session.enterWorld(TEST_BASE_DIR, 42L, overflowEast.name, "Plains", overflowEast, player, camera, null, settings, null);
 
         // Player must be relocated to spawn because AABB maxX was 2500.15 > 2500.0
         assert Math.abs(player.pos.x - 1250.0f) < 1e-4f : "Player should be relocated to spawn X=1250, got: " + player.pos.x;
@@ -305,7 +305,7 @@ public class FiniteWorldPersistenceTest {
         overflowCeiling.spawnY = 66;
         overflowCeiling.spawnZ = 1250;
 
-        session.enterWorld(42L, overflowCeiling.name, "Plains", overflowCeiling, player, camera, null, settings, null);
+        session.enterWorld(TEST_BASE_DIR, 42L, overflowCeiling.name, "Plains", overflowCeiling, player, camera, null, settings, null);
 
         // Player must be relocated to spawn Y=66
         assert Math.abs(player.pos.y - 66.0f) < 1e-4f : "Player should be relocated to spawn Y=66, got: " + player.pos.y;
@@ -325,7 +325,7 @@ public class FiniteWorldPersistenceTest {
         flushValid.spawnY = 66;
         flushValid.spawnZ = 1250;
 
-        session.enterWorld(42L, flushValid.name, "Plains", flushValid, player, camera, null, settings, null);
+        session.enterWorld(TEST_BASE_DIR, 42L, flushValid.name, "Plains", flushValid, player, camera, null, settings, null);
 
         assert Math.abs(player.pos.x - 2499.7f) < 1e-4f : "Valid flush player X=2499.7 must be preserved, got: " + player.pos.x;
         assert Math.abs(player.pos.z - 1250.0f) < 1e-4f : "Valid player Z must be preserved";

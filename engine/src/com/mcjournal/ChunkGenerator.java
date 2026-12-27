@@ -3,6 +3,8 @@ package com.mcjournal;
 import com.mcjournal.block.BlockState;
 import com.mcjournal.world.WorldBounds;
 
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -103,7 +105,15 @@ public class ChunkGenerator {
         chunkDeltas.computeIfAbsent(cpos, k -> new ConcurrentHashMap<>()).put(idx, state);
     }
 
-    public ConcurrentMap<ChunkPos, Map<Integer, BlockState>> getChunkDeltas() {
-        return chunkDeltas;
+    /**
+     * Returns a deeply unmodifiable snapshot of registered block-state deltas.
+     * External callers cannot mutate the generator's internal delta maps.
+     */
+    public Map<ChunkPos, Map<Integer, BlockState>> getChunkDeltas() {
+        Map<ChunkPos, Map<Integer, BlockState>> copy = new HashMap<>(chunkDeltas.size());
+        for (Map.Entry<ChunkPos, Map<Integer, BlockState>> entry : chunkDeltas.entrySet()) {
+            copy.put(entry.getKey(), Map.copyOf(entry.getValue()));
+        }
+        return Collections.unmodifiableMap(copy);
     }
 }

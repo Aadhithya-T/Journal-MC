@@ -246,7 +246,13 @@ public class ChunkLifecycleAndPersistenceStressTest {
         // 1. Failed save against blocked directory
         ChunkPersistence broken = new ChunkPersistence(blocker, WorldBounds.DEFAULT);
         try {
-            broken.saveAllDirtyAsync(List.of(chunk)).get(5, TimeUnit.SECONDS);
+            boolean failedExceptionally = false;
+            try {
+                broken.saveAllDirtyAsync(List.of(chunk)).get(5, TimeUnit.SECONDS);
+            } catch (ExecutionException expected) {
+                failedExceptionally = expected.getCause() instanceof ChunkPersistence.BatchPersistenceException;
+            }
+            assert failedExceptionally : "Failed save batch must complete exceptionally with BatchPersistenceException";
             assert chunk.isDirty() : "Failed save must retain dirty state";
             assert chunk.hasUnsnapshottedChanges() : "Failed save must clear in-flight so retry works";
             assert chunk.getPersistedVersion() == 0 : "Failed save must not advance persistedVersion";

@@ -99,9 +99,10 @@ public class PersistenceRoundTripTest {
         long seed = 9876543210L;
         double worldTime = 14500.0;
 
-        File worldDir = new File("saves/p11_fidelity_test_world");
-        deleteRecursively(worldDir);
-        WorldSaveManager.deleteWorld();
+        File testSavesDir = new File("build/test_p11_saves");
+        deleteRecursively(testSavesDir);
+        String worldId = WorldSaveManager.createNewWorldId();
+        File worldDir = WorldSaveManager.resolveWorldDirectory(testSavesDir, worldId).getRootDir();
 
         ChunkManager cm = new ChunkManager(2, seed, worldDir);
 
@@ -123,12 +124,13 @@ public class PersistenceRoundTripTest {
         player.hotbarBlocks[2] = (byte) Blocks.COBBLESTONE.getLegacyId();
         player.hotbarCounts[2] = 48;
 
-        // Save World
-        WorldSaveManager.saveWorld(worldName, biome, seed, player, worldTime, cm);
+        // Save World into its isolated UUID directory
+        WorldSaveManager.saveWorld(testSavesDir, worldId, worldName, biome, seed, player, worldTime, cm);
 
-        // Load World back from disk
-        WorldSaveManager.SavedWorld loaded = WorldSaveManager.loadWorld();
+        // Load World back from disk by UUID
+        WorldSaveManager.SavedWorld loaded = WorldSaveManager.loadWorldById(testSavesDir, worldId);
         assert loaded != null : "World save must successfully load from disk";
+        assert worldId.equals(loaded.worldId) : "Loaded worldId must match";
 
         // Verify World Metadata
         assert loaded.name.equals(worldName) : "World name mismatch";
@@ -151,8 +153,8 @@ public class PersistenceRoundTripTest {
 
         // Clean up test files
         cm.shutdown();
-        deleteRecursively(worldDir);
-        WorldSaveManager.deleteWorld();
+        WorldSaveManager.deleteWorld(testSavesDir, worldId);
+        deleteRecursively(testSavesDir);
 
         System.out.println("PASSED");
     }

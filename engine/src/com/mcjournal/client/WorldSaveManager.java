@@ -3,34 +3,49 @@ package com.mcjournal.client;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.mcjournal.ChunkManager;
+import com.mcjournal.ChunkPersistence;
 import com.mcjournal.block.BlockState;
 import com.mcjournal.block.BlockStateRegistry;
 import com.mcjournal.storage.WorldStorageDirectory;
 import com.mcjournal.world.WorldConfiguration;
 import com.mcjournal.world.context.WorldMetadata;
-import java.util.UUID;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.*;
 
 /**
- * Unified binary world persistence manager (.jmc) with asynchronous save support (P9.1 - P9.4, Phase 4).
- * Stores world metadata, finite world configuration, and player state in versioned binary format (formatVersion = 4),
- * relying on RegionManager (.jmc) for all voxel block persistence.
+ * Per-world persistence manager (.jmc) using stable UUID world identity.
+ *
+ * <p>Every world lives inside its own isolated {@link WorldStorageDirectory}
+ * ({@code saves/<worldId>/}) containing {@code world.jmc}, {@code world_metadata.json},
+ * {@code landmarks.json}, {@code regions/}, {@code journal/}, and {@code backups/}.
+ * Display names are never used as storage paths or primary identity keys.</p>
+ *
+ * <p>Failure contract:
+ * <ul>
+ *   <li>Async methods complete normally only when data is durably committed, and complete
+ *       exceptionally on I/O errors, metadata errors, or executor rejections.</li>
+ *   <li>Synchronous save methods throw {@link ChunkPersistence.PersistenceException} on failure.</li>
+ * </ul>
+ * </p>
  */
 public class WorldSaveManager {
     public static final int MAGIC = 0x4A4D4357; // "JMCW" (Journal-MC World)
     public static final int FORMAT_VERSION = 4;
+    public static final File DEFAULT_SAVES_DIR = new File("saves");
+    public static final long DEFAULT_SAVE_TIMEOUT_SECONDS = 30L;
 
-    private static final File SAVE_FILE_JMC = new File("saves/world.jmc");
-    private static final File SAVE_FILE_LEGACY_JSON = new File("saves/hardcore_world.json");
+    private static final String WORLD_BINARY_FILENAME = "world.jmc";
+    private static final String WORLD_METADATA_FILENAME = "world_metadata.json";
+    private static final String LEGACY_JSON_FILENAME = "hardcore_world.json";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private static final ExecutorService SAVE_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -47,6 +62,9 @@ public class WorldSaveManager {
         public long seed = 12345L;
         public String createdAt = "";
         public String savedAt = "";
+
+        // Authoritative directory on disk (not serialized into binary save)
+        public transient File worldDir = null;
 
         // Player State
         public float playerX = 8.0f;
@@ -111,33 +129,254 @@ public class WorldSaveManager {
         }
     }
 
-    public static boolean hasWorld() {
-        return (SAVE_FILE_JMC.exists() && SAVE_FILE_JMC.length() > 0)
-            || (SAVE_FILE_LEGACY_JSON.exists() && SAVE_FILE_LEGACY_JSON.length() > 0);
+    // =========================================================================
+    // Identity & Storage Directory Resolution
+    // =========================================================================
+
+    public static String createNewWorldId() {
+        return UUID.randomUUID().toString();
     }
 
-    public static SavedWorld loadWorld() {
-        if (!hasWorld()) return null;
+    /**
+     * Resolves an isolated {@link WorldStorageDirectory} for the given stable world UUID.
+     * Throws {@link IllegalArgumentException} if {@code worldId} is null or blank.
+     */
+    public static WorldStorageDirectory resolveWorldDirectory(File savesDir, String worldId) {
+        if (worldId == null || worldId.isBlank()) {
+            throw new IllegalArgumentException("World ID cannot be null or blank");
+        }
+        File base = (savesDir != null) ? savesDir : DEFAULT_SAVES_DIR;
+        return new WorldStorageDirectory(base, worldId);
+    }
 
-        // 1. Try loading modern versioned binary save (.jmc)
-        if (SAVE_FILE_JMC.exists() && SAVE_FILE_JMC.length() > 0) {
-            try {
-                return loadBinarySave(SAVE_FILE_JMC);
-            } catch (Exception e) {
-                System.err.println("[WorldSaveManager] Failed to load binary world.jmc: " + e.getMessage() + ", checking legacy fallback...");
+    public static WorldStorageDirectory resolveWorldDirectory(String worldId) {
+        return resolveWorldDirectory(DEFAULT_SAVES_DIR, worldId);
+    }
+
+    /**
+     * Lists all valid UUID-isolated worlds under {@code saves/}, ordered most recently modified first.
+     */
+    public static List<SavedWorld> listWorlds() {
+        return listWorlds(DEFAULT_SAVES_DIR);
+    }
+
+    /**
+     * Lists all valid isolated worlds inside {@code savesDir}, ordered most recently saved first.
+     * Does not silently mutate disk state.
+     */
+    public static List<SavedWorld> listWorlds(File savesDir) {
+        File base = (savesDir != null) ? savesDir : DEFAULT_SAVES_DIR;
+        if (!base.exists() || !base.isDirectory()) {
+            return List.of();
+        }
+        File[] children = base.listFiles(File::isDirectory);
+        if (children == null || children.length == 0) {
+            return List.of();
+        }
+
+        List<SavedWorld> worlds = new ArrayList<>();
+        Set<String> seenWorldIds = new HashSet<>();
+
+        for (File dir : children) {
+            SavedWorld world = loadWorldFromDir(dir);
+            if (world != null) {
+                world.worldDir = dir;
+                if (world.worldId != null && !world.worldId.isBlank() && seenWorldIds.add(world.worldId)) {
+                    worlds.add(world);
+                }
             }
         }
 
-        // 2. Fallback to legacy JSON format and automatically migrate to v3 .jmc
-        if (SAVE_FILE_LEGACY_JSON.exists() && SAVE_FILE_LEGACY_JSON.length() > 0) {
-            SavedWorld legacy = loadLegacyJsonSave(SAVE_FILE_LEGACY_JSON);
-            if (legacy != null) {
-                migrateLegacyToBinary(legacy);
-                return legacy;
+        worlds.sort((a, b) -> {
+            long ta = (a.worldDir != null) ? new File(a.worldDir, WORLD_BINARY_FILENAME).lastModified() : 0L;
+            long tb = (b.worldDir != null) ? new File(b.worldDir, WORLD_BINARY_FILENAME).lastModified() : 0L;
+            int cmp = Long.compare(tb, ta);
+            if (cmp != 0) return cmp;
+            String sa = a.savedAt != null ? a.savedAt : "";
+            String sb = b.savedAt != null ? b.savedAt : "";
+            return sb.compareTo(sa);
+        });
+        return worlds;
+    }
+
+    public static boolean hasWorld() {
+        return hasWorld(DEFAULT_SAVES_DIR);
+    }
+
+    public static boolean hasWorld(File savesDir) {
+        if (!listWorlds(savesDir).isEmpty()) {
+            return true;
+        }
+        return hasLegacyGlobalSave(savesDir);
+    }
+
+    public static boolean hasLegacyGlobalSave(File savesDir) {
+        File base = (savesDir != null) ? savesDir : DEFAULT_SAVES_DIR;
+        File legacyBin = new File(base, WORLD_BINARY_FILENAME);
+        File legacyJson = new File(base, LEGACY_JSON_FILENAME);
+        return (legacyBin.exists() && legacyBin.length() > 0)
+                || (legacyJson.exists() && legacyJson.length() > 0);
+    }
+
+    // =========================================================================
+    // Loading & Legacy Migration
+    // =========================================================================
+
+    /**
+     * Loads a specific world by its stable UUID.
+     */
+    public static SavedWorld loadWorldById(String worldId) {
+        return loadWorldById(DEFAULT_SAVES_DIR, worldId);
+    }
+
+    private static Path resolveDirectChildWorldPath(File base, String worldId, String action) {
+        String trimmed = worldId.trim();
+        if (trimmed.isEmpty() || trimmed.equals(".") || trimmed.equals("..")
+                || trimmed.indexOf('/') >= 0 || trimmed.indexOf('\\') >= 0
+                || trimmed.indexOf('\0') >= 0) {
+            throw new SecurityException("Invalid world ID for " + action + ": " + worldId);
+        }
+        Path basePath = base.toPath().toAbsolutePath().normalize();
+        Path resolved = basePath.resolve(trimmed).normalize();
+        if (!resolved.startsWith(basePath) || resolved.equals(basePath)
+                || !basePath.equals(resolved.getParent())) {
+            throw new SecurityException("Invalid world ID path for " + action + ": " + worldId);
+        }
+        return resolved;
+    }
+
+    public static SavedWorld loadWorldById(File savesDir, String worldId) {
+        if (worldId == null || worldId.isBlank()) return null;
+        File base = (savesDir != null) ? savesDir : DEFAULT_SAVES_DIR;
+        Path resolved = resolveDirectChildWorldPath(base, worldId, "load");
+        File dir = resolved.toFile();
+        if (dir.exists() && dir.isDirectory()) {
+            return loadWorldFromDir(dir);
+        }
+        // Fallback: scan directories in case a migrated/legacy directory name differs from metadata worldId
+        for (SavedWorld w : listWorlds(base)) {
+            if (worldId.trim().equals(w.worldId)) {
+                return w;
             }
         }
-
         return null;
+    }
+
+    /**
+     * Loads a world strictly from its own directory ({@code <worldDir>/world.jmc}).
+     */
+    public static SavedWorld loadWorldFromDir(File worldDir) {
+        if (worldDir == null || !worldDir.exists() || !worldDir.isDirectory()) return null;
+        File binaryFile = new File(worldDir, WORLD_BINARY_FILENAME);
+        if (binaryFile.exists() && binaryFile.length() > 0) {
+            SavedWorld world = loadWorld(binaryFile);
+            if (world != null) {
+                world.worldDir = worldDir;
+            }
+            return world;
+        }
+        return null;
+    }
+
+    /**
+     * Explicitly migrates a legacy global save ({@code saves/world.jmc} or {@code saves/hardcore_world.json})
+     * into its own isolated UUID world directory ({@code saves/<worldId>/}) and archives the old global files.
+     *
+     * @return the migrated {@link SavedWorld}, or {@code null} if no legacy global save exists.
+     */
+    public static SavedWorld migrateLegacyGlobalSave(File savesDir) {
+        File base = (savesDir != null) ? savesDir : DEFAULT_SAVES_DIR;
+        File legacyBin = new File(base, WORLD_BINARY_FILENAME);
+        File legacyMeta = new File(base, WORLD_METADATA_FILENAME);
+        File legacyJson = new File(base, LEGACY_JSON_FILENAME);
+
+        SavedWorld legacy = null;
+        File sourceFile = null;
+
+        if (legacyBin.exists() && legacyBin.length() > 0) {
+            try {
+                legacy = loadBinarySave(legacyBin);
+                sourceFile = legacyBin;
+            } catch (Exception e) {
+                System.err.println("[WorldSaveManager] Failed to load legacy global world.jmc: " + e.getMessage());
+            }
+        }
+        if (legacy == null && legacyJson.exists() && legacyJson.length() > 0) {
+            legacy = loadLegacyJsonSave(legacyJson);
+            sourceFile = legacyJson;
+        }
+        if (legacy == null || sourceFile == null) {
+            return null;
+        }
+
+        String worldId = (legacy.worldId != null && !legacy.worldId.isBlank())
+                ? legacy.worldId
+                : UUID.nameUUIDFromBytes(((legacy.name != null ? legacy.name : "World") + ":" + legacy.seed)
+                        .getBytes(StandardCharsets.UTF_8)).toString();
+        legacy.worldId = worldId;
+        if (legacy.formatVersion < 3) {
+            legacy.formatVersion = 3;
+        }
+
+        WorldStorageDirectory storage = resolveWorldDirectory(base, worldId);
+        File targetBinary = storage.getBinarySaveFile();
+
+        // Non-destructive guard: never overwrite an already-existing migrated world with a legacy save.
+        if (targetBinary.exists() && targetBinary.length() > 0) {
+            System.err.println("[WorldSaveManager] Skipping legacy global migration for worldId=" + worldId
+                    + ": target world already exists at " + storage.getRootDir().getPath()
+                    + ". Leaving both existing world and legacy source untouched.");
+            return loadWorldFromDir(storage.getRootDir());
+        }
+
+        try {
+            saveBinaryDirect(legacy, targetBinary);
+            legacy.worldDir = storage.getRootDir();
+
+            // Copy legacy global landmarks/regions only if the target doesn't already have them
+            File legacyLandmarks = new File(base, "landmarks.json");
+            if (legacyLandmarks.exists() && !storage.getLandmarksFile().exists()) {
+                Files.copy(legacyLandmarks.toPath(), storage.getLandmarksFile().toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            File legacyRegions = new File(base, "regions");
+            if (legacyRegions.exists() && legacyRegions.isDirectory()) {
+                copyDirectoryIfAbsent(legacyRegions, storage.getRegionsDir());
+            }
+
+            // Archive ONLY the legacy source file that was actually migrated (never rename an unparseable/corrupt file)
+            archiveFile(sourceFile);
+            if (sourceFile.equals(legacyBin)) {
+                archiveFile(legacyMeta);
+            }
+            archiveFile(legacyLandmarks);
+            System.out.println("[WorldSaveManager] Migrated legacy global save into isolated world directory: "
+                    + storage.getRootDir().getPath() + " (worldId=" + worldId + ")");
+            return legacy;
+        } catch (IOException e) {
+            throw new ChunkPersistence.PersistenceException(
+                    "Failed to migrate legacy global save into " + storage.getRootDir().getPath(), e);
+        }
+    }
+
+    private static void archiveFile(File file) throws IOException {
+        if (file == null || !file.exists()) return;
+        File backup = new File(file.getParentFile(), file.getName() + ".migrated");
+        Files.move(file.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private static void copyDirectoryIfAbsent(File srcDir, File dstDir) throws IOException {
+        if (!srcDir.exists()) return;
+        dstDir.mkdirs();
+        File[] files = srcDir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            File target = new File(dstDir, f.getName());
+            if (f.isDirectory()) {
+                copyDirectoryIfAbsent(f, target);
+            } else if (!target.exists()) {
+                Files.copy(f.toPath(), target.toPath());
+            }
+        }
     }
 
     public static SavedWorld loadWorld(File file) {
@@ -235,8 +474,11 @@ public class WorldSaveManager {
                 world.spawnZ = (int) world.playerZ;
             }
 
-                        // Load or initialize worldId from metadata JSON
-            File metaFile = new File(file.getParentFile(), "world_metadata.json");
+            File parentDir = file.getParentFile();
+            world.worldDir = parentDir;
+
+            // Load authoritative worldId from sibling world_metadata.json
+            File metaFile = new File(parentDir, WORLD_METADATA_FILENAME);
             if (metaFile.exists()) {
                 WorldMetadata meta = WorldMetadata.fromJson(WorldStorageDirectory.readStringSafe(metaFile));
                 if (meta != null && meta.getWorldId() != null && !meta.getWorldId().isBlank()) {
@@ -244,7 +486,9 @@ public class WorldSaveManager {
                 }
             }
             if (world.worldId == null || world.worldId.isBlank()) {
-                world.worldId = UUID.nameUUIDFromBytes((world.name + ":" + world.seed).getBytes()).toString();
+                world.worldId = UUID.nameUUIDFromBytes(
+                        ((world.name != null ? world.name : "World") + ":" + world.seed)
+                                .getBytes(StandardCharsets.UTF_8)).toString();
             }
 
             return world;
@@ -252,7 +496,7 @@ public class WorldSaveManager {
     }
 
     private static SavedWorld loadLegacyJsonSave(File file) {
-        try (FileReader reader = new FileReader(file)) {
+        try (FileReader reader = new FileReader(file, StandardCharsets.UTF_8)) {
             SavedWorld world = GSON.fromJson(reader, SavedWorld.class);
             if (world != null) {
                 if (world.modifiedBlockStates == null) world.modifiedBlockStates = new HashMap<>();
@@ -261,6 +505,9 @@ public class WorldSaveManager {
                 if (world.worldTime <= 0.0 && world.createdAt == null) world.worldTime = 6000.0;
                 world.formatVersion = 3; // Legacy JSON maps to format version 3
                 world.isLegacy = true;
+                world.worldId = UUID.nameUUIDFromBytes(
+                        ((world.name != null ? world.name : "World") + ":" + world.seed)
+                                .getBytes(StandardCharsets.UTF_8)).toString();
             }
             return world;
         } catch (Exception e) {
@@ -269,28 +516,27 @@ public class WorldSaveManager {
         }
     }
 
-    private static void migrateLegacyToBinary(SavedWorld legacy) {
-        try {
-            System.out.println("[WorldSaveManager] Migrating legacy JSON world save to version 3 binary .jmc format...");
-            legacy.formatVersion = 3;
-            saveBinaryDirect(legacy, SAVE_FILE_JMC);
-
-            File backup = new File(SAVE_FILE_LEGACY_JSON.getParentFile(), "hardcore_world.json.migrated");
-            Files.move(SAVE_FILE_LEGACY_JSON.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            System.out.println("[WorldSaveManager] Migration complete! Legacy JSON archived to " + backup.getName());
-        } catch (Exception e) {
-            System.err.println("[WorldSaveManager] Migration failed: " + e.getMessage());
-        }
-    }
+    // =========================================================================
+    // Saving (Atomic, Per-World Scoped, Consistent Failure Contract)
+    // =========================================================================
 
     public static void saveBinaryDirect(SavedWorld world, File targetFile) throws IOException {
-        targetFile.getParentFile().mkdirs();
-        File tempFile = new File(targetFile.getParentFile(), targetFile.getName() + ".tmp");
+        if (world == null) throw new IOException("Cannot save null SavedWorld");
+        if (targetFile == null) throw new IOException("Target save file cannot be null");
+
+        File parent = targetFile.getParentFile();
+        if (parent != null) {
+            parent.mkdirs();
+        }
+        File tempFile = new File(parent, targetFile.getName() + ".tmp");
 
         int version = (world.formatVersion != 0) ? world.formatVersion : FORMAT_VERSION;
+        String nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+        String createdStr = (world.createdAt != null && !world.createdAt.isEmpty()) ? world.createdAt : nowStr;
 
         try {
-            try (DataOutputStream dos = new DataOutputStream(new BufferedOutputStream(new FileOutputStream(tempFile)))) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(256);
+            try (DataOutputStream dos = new DataOutputStream(baos)) {
                 dos.writeInt(MAGIC);
                 dos.writeInt(version);
 
@@ -318,8 +564,8 @@ public class WorldSaveManager {
                     dos.writeInt(world.hotbarCounts != null && i < world.hotbarCounts.length ? world.hotbarCounts[i] : 0);
                 }
 
-                dos.writeUTF(world.createdAt != null && !world.createdAt.isEmpty() ? world.createdAt : LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
-                dos.writeUTF(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+                dos.writeUTF(createdStr);
+                dos.writeUTF(nowStr);
 
                 if (version >= 4) {
                     dos.writeInt(world.worldWidth);
@@ -331,27 +577,13 @@ public class WorldSaveManager {
                     dos.writeInt(world.spawnY);
                     dos.writeInt(world.spawnZ);
                 }
-
                 dos.flush();
             }
 
-            // Also write decoupled world_metadata.json atomically
-            try {
-                File metaFile = new File(targetFile.getParentFile(), "world_metadata.json");
-                WorldMetadata meta = null;
-                if (metaFile.exists()) {
-                    meta = WorldMetadata.fromJson(WorldStorageDirectory.readStringSafe(metaFile));
-                    if (meta != null) {
-                        meta.setWorldName(world.name);
-                    }
-                }
-                if (meta == null) {
-                    meta = WorldMetadata.createNew(world.name, world.seed, world.toWorldConfiguration());
-                }
-                meta.updateTime((long) Math.floor(world.worldTime / 24000.0) + 1, world.worldTime);
-                WorldStorageDirectory.writeStringAtomic(metaFile, meta.toJson());
-            } catch (Exception e) {
-                System.err.println("[WorldSaveManager] Warning: failed to save world_metadata.json: " + e.getMessage());
+            try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+                fos.write(baos.toByteArray());
+                fos.flush();
+                fos.getFD().sync();
             }
 
             try {
@@ -365,21 +597,43 @@ public class WorldSaveManager {
             }
             throw e;
         }
+
+        // Write sibling world_metadata.json atomically, preserving authoritative worldId
+        File metaFile = new File(parent, WORLD_METADATA_FILENAME);
+        WorldMetadata meta = null;
+        if (metaFile.exists()) {
+            meta = WorldMetadata.fromJson(WorldStorageDirectory.readStringSafe(metaFile));
+            if (meta != null) {
+                meta.setWorldName(world.name);
+            }
+        }
+        if (meta == null) {
+            String authoritativeId = (world.worldId != null && !world.worldId.isBlank())
+                    ? world.worldId
+                    : UUID.randomUUID().toString();
+            world.worldId = authoritativeId;
+            meta = WorldMetadata.createWithId(authoritativeId, world.name, world.seed, world.toWorldConfiguration());
+        } else if (world.worldId == null || world.worldId.isBlank()) {
+            world.worldId = meta.getWorldId();
+        }
+        meta.updateTime((long) Math.floor(Math.max(0.0, world.worldTime) / 24000.0) + 1, world.worldTime);
+        WorldStorageDirectory.writeStringAtomic(metaFile, meta.toJson());
     }
 
     /**
-     * Asynchronous save: snapshot on main thread, flush chunks and metadata on background thread (P9.4).
+     * Builds a point-in-time {@link SavedWorld} snapshot bound to an explicit {@code worldId}.
      */
-    public static CompletableFuture<Void> saveWorldAsync(
-            String name, String biome, long seed, Player player, double worldTime, ChunkManager chunkManager) {
-
-        // 1. Snapshot metadata and player state immediately on calling thread
+    public static SavedWorld createSnapshot(String worldId, String name, String biome, long seed,
+                                            Player player, double worldTime, ChunkManager chunkManager,
+                                            String createdAt) {
         SavedWorld snapshot = new SavedWorld();
         snapshot.formatVersion = FORMAT_VERSION;
-        snapshot.name = name;
-        snapshot.biome = biome;
+        snapshot.worldId = (worldId != null && !worldId.isBlank()) ? worldId.trim() : createNewWorldId();
+        snapshot.name = (name != null && !name.isBlank()) ? name.trim() : "World";
+        snapshot.biome = (biome != null && !biome.isBlank()) ? biome : "Plains";
         snapshot.seed = seed;
         snapshot.worldTime = worldTime;
+        snapshot.createdAt = (createdAt != null) ? createdAt : "";
         if (player != null) {
             snapshot.playerX = player.pos.x;
             snapshot.playerY = player.pos.y;
@@ -411,99 +665,197 @@ public class WorldSaveManager {
             snapshot.spawnY = WorldConfiguration.DEFAULT_SPAWN_Y;
             snapshot.spawnZ = WorldConfiguration.DEFAULT_SPAWN_Z;
         }
+        return snapshot;
+    }
 
-        // 2. Snapshot and trigger asynchronous chunk save
+    /**
+     * Asynchronously saves world metadata, player state, and dirty chunks strictly inside
+     * the given world directory. Completes exceptionally if any save operation fails or is rejected.
+     */
+    public static CompletableFuture<Void> saveWorldAsync(File worldDir, SavedWorld snapshot, ChunkManager chunkManager) {
+        if (worldDir == null) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("World directory cannot be null"));
+        }
+        if (snapshot == null) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("SavedWorld snapshot cannot be null"));
+        }
+
+        File targetBinary = new File(worldDir, WORLD_BINARY_FILENAME);
+
+        // 1. Snapshot and trigger asynchronous chunk save
         CompletableFuture<Void> chunkSaveFuture = (chunkManager != null)
                 ? chunkManager.saveAllModifiedChunksAsync()
                 : CompletableFuture.completedFuture(null);
 
-        // 3. Write binary metadata file asynchronously
-        CompletableFuture<Void> metaSaveFuture = CompletableFuture.runAsync(() -> {
-            try {
-                saveBinaryDirect(snapshot, SAVE_FILE_JMC);
-                System.out.println("[WorldSaveManager] Saved binary world metadata to " + SAVE_FILE_JMC.getName() + " (v" + FORMAT_VERSION + ")");
-            } catch (IOException e) {
-                System.err.println("[WorldSaveManager] Failed to write binary world.jmc: " + e.getMessage());
-            }
-        }, SAVE_EXECUTOR);
+        // 2. Write per-world binary metadata file asynchronously, propagating failures
+        CompletableFuture<Void> metaSaveFuture = new CompletableFuture<>();
+        try {
+            SAVE_EXECUTOR.execute(() -> {
+                try {
+                    saveBinaryDirect(snapshot, targetBinary);
+                    snapshot.worldDir = worldDir;
+                    metaSaveFuture.complete(null);
+                } catch (IOException | RuntimeException e) {
+                    metaSaveFuture.completeExceptionally(
+                            new ChunkPersistence.PersistenceException(
+                                    "Failed to write world save to " + targetBinary.getPath() + ": " + e.getMessage(), e));
+                } catch (Error err) {
+                    metaSaveFuture.completeExceptionally(err);
+                    throw err;
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            metaSaveFuture.completeExceptionally(e);
+        }
 
         return CompletableFuture.allOf(chunkSaveFuture, metaSaveFuture);
     }
 
-    public static void saveWorld(String name, String biome, long seed, Player player, double worldTime, ChunkManager chunkManager) {
+    public static CompletableFuture<Void> saveWorldAsync(File savesDir, String worldId, String name, String biome,
+                                                         long seed, Player player, double worldTime,
+                                                         ChunkManager chunkManager) {
+        WorldStorageDirectory storage = resolveWorldDirectory(savesDir, worldId);
+        SavedWorld snapshot = createSnapshot(storage.getWorldId(), name, biome, seed, player, worldTime, chunkManager, null);
+        return saveWorldAsync(storage.getRootDir(), snapshot, chunkManager);
+    }
+
+    public static CompletableFuture<Void> saveWorldAsync(String worldId, String name, String biome, long seed,
+                                                         Player player, double worldTime, ChunkManager chunkManager) {
+        return saveWorldAsync(DEFAULT_SAVES_DIR, worldId, name, biome, seed, player, worldTime, chunkManager);
+    }
+
+    /**
+     * Synchronously saves world metadata, player state, and dirty chunks strictly inside
+     * the given world directory. Throws {@link ChunkPersistence.PersistenceException} on failure.
+     */
+    public static void saveWorld(File worldDir, SavedWorld snapshot, ChunkManager chunkManager) {
         try {
-            saveWorldAsync(name, biome, seed, player, worldTime, chunkManager).get(10, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            System.err.println("[WorldSaveManager] Synchronous world save failed: " + e.getMessage());
+            saveWorldAsync(worldDir, snapshot, chunkManager).get(DEFAULT_SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof ChunkPersistence.PersistenceException pe) {
+                throw pe;
+            }
+            throw new ChunkPersistence.PersistenceException(
+                    "World save failed for " + (worldDir != null ? worldDir.getPath() : "null"), cause);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ChunkPersistence.PersistenceException("World save interrupted", e);
+        } catch (TimeoutException e) {
+            throw new ChunkPersistence.PersistenceException(
+                    "World save timed out after " + DEFAULT_SAVE_TIMEOUT_SECONDS + "s", e);
         }
     }
 
-    @Deprecated
-    public static void saveWorld(String name, String biome, long seed, Player player, double worldTime, Map<String, BlockState> unused) {
-        saveWorld(name, biome, seed, player, worldTime, (ChunkManager) null);
+    public static void saveWorld(File savesDir, String worldId, String name, String biome, long seed,
+                                 Player player, double worldTime, ChunkManager chunkManager) {
+        WorldStorageDirectory storage = resolveWorldDirectory(savesDir, worldId);
+        SavedWorld snapshot = createSnapshot(storage.getWorldId(), name, biome, seed, player, worldTime, chunkManager, null);
+        saveWorld(storage.getRootDir(), snapshot, chunkManager);
     }
 
-    public static void renameWorld(String newName) {
-        SavedWorld world = loadWorld();
-        if (world != null && newName != null && !newName.trim().isEmpty()) {
-            world.name = newName.trim();
-            try {
-                saveBinaryDirect(world, SAVE_FILE_JMC);
-                File metaFile = new File(SAVE_FILE_JMC.getParentFile(), "world_metadata.json");
-                if (metaFile.exists()) {
-                    WorldMetadata meta = WorldMetadata.fromJson(WorldStorageDirectory.readStringSafe(metaFile));
-                    if (meta != null) {
-                        meta.setWorldName(world.name);
-                        WorldStorageDirectory.writeStringAtomic(metaFile, meta.toJson());
-                    }
-                }
-                System.out.println("[WorldSaveManager] World renamed to: " + world.name);
-            } catch (Exception e) {
-                System.err.println("[WorldSaveManager] Failed to rename world: " + e.getMessage());
+    public static void saveWorld(String worldId, String name, String biome, long seed,
+                                 Player player, double worldTime, ChunkManager chunkManager) {
+        saveWorld(DEFAULT_SAVES_DIR, worldId, name, biome, seed, player, worldTime, chunkManager);
+    }
+
+    /**
+     * Saves only the binary/metadata state for a world (used during controlled shutdown when
+     * {@link ChunkManager#shutdown()} drains and flushes chunk persistence separately).
+     */
+    public static void saveWorldMetadataOnly(File worldDir, SavedWorld snapshot) throws IOException {
+        if (worldDir == null) throw new IOException("World directory cannot be null");
+        if (snapshot == null) throw new IOException("SavedWorld snapshot cannot be null");
+        saveBinaryDirect(snapshot, new File(worldDir, WORLD_BINARY_FILENAME));
+        snapshot.worldDir = worldDir;
+    }
+
+    // =========================================================================
+    // Rename & Delete (Strictly Scoped to Single World UUID)
+    // =========================================================================
+
+    /**
+     * Renames a world's display name WITHOUT changing its UUID or directory path.
+     *
+     * @return {@code true} if the world existed and was renamed; {@code false} if not found.
+     * @throws ChunkPersistence.PersistenceException if the rename write fails.
+     */
+    public static boolean renameWorld(String worldId, String newName) {
+        return renameWorld(DEFAULT_SAVES_DIR, worldId, newName);
+    }
+
+    public static boolean renameWorld(File savesDir, String worldId, String newName) {
+        if (worldId == null || worldId.isBlank() || newName == null || newName.trim().isEmpty()) {
+            return false;
+        }
+        SavedWorld world = loadWorldById(savesDir, worldId);
+        if (world == null || world.worldDir == null) {
+            return false;
+        }
+        world.name = newName.trim();
+        File targetBinary = new File(world.worldDir, WORLD_BINARY_FILENAME);
+        try {
+            saveBinaryDirect(world, targetBinary);
+            System.out.println("[WorldSaveManager] Renamed world " + world.worldId + " display name to: " + world.name);
+            return true;
+        } catch (IOException e) {
+            throw new ChunkPersistence.PersistenceException(
+                    "Failed to rename world " + world.worldId + ": " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Permanently deletes ONLY the world identified by {@code worldId}.
+     * Never modifies or removes other worlds in the saves directory.
+     *
+     * @return {@code true} if the world directory existed and was deleted; {@code false} otherwise.
+     */
+    public static boolean deleteWorld(String worldId) {
+        return deleteWorld(DEFAULT_SAVES_DIR, worldId);
+    }
+
+    public static boolean deleteWorld(File savesDir, String worldId) {
+        if (worldId == null || worldId.isBlank()) {
+            return false;
+        }
+        File base = (savesDir != null) ? savesDir : DEFAULT_SAVES_DIR;
+        Path basePath = base.toPath().toAbsolutePath().normalize();
+        Path resolved = resolveDirectChildWorldPath(base, worldId, "deletion");
+        File dir = resolved.toFile();
+        if (!dir.exists()) {
+            // Check if a directory with matching metadata worldId exists (e.g., migrated legacy folder)
+            SavedWorld located = loadWorldById(base, worldId);
+            if (located == null || located.worldDir == null || !located.worldDir.exists()) {
+                return false;
+            }
+            dir = located.worldDir;
+            Path locatedPath = dir.toPath().toAbsolutePath().normalize();
+            if (!locatedPath.startsWith(basePath) || locatedPath.equals(basePath)
+                    || !basePath.equals(locatedPath.getParent())) {
+                throw new SecurityException("Refusing to delete directory outside saves root: " + dir);
             }
         }
+        if (Files.isSymbolicLink(dir.toPath())) {
+            throw new SecurityException("Refusing to recursively delete symbolic link world directory: " + dir);
+        }
+        boolean deleted = deleteDirectoryContents(dir);
+        if (deleted) {
+            System.out.println("[WorldSaveManager] Deleted world " + worldId + " (" + dir.getName() + ").");
+        }
+        return deleted;
     }
 
-    public static void deleteWorld() {
-        if (SAVE_FILE_JMC.exists()) {
-            SAVE_FILE_JMC.delete();
-        }
-        File metaFile = new File("saves/world_metadata.json");
-        if (metaFile.exists()) metaFile.delete();
-        File lmFile = new File("saves/landmarks.json");
-        if (lmFile.exists()) lmFile.delete();
-        if (SAVE_FILE_LEGACY_JSON.exists()) {
-            SAVE_FILE_LEGACY_JSON.delete();
-        }
-        File legacyMigrated = new File("saves/hardcore_world.json.migrated");
-        if (legacyMigrated.exists()) {
-            legacyMigrated.delete();
-        }
-
-        // Recursively clean region files in saves/
-        File savesDir = new File("saves");
-        if (savesDir.exists()) {
-            deleteDirectoryContents(new File(savesDir, "regions"));
-            File[] subdirs = savesDir.listFiles(File::isDirectory);
-            if (subdirs != null) {
-                for (File dir : subdirs) {
-                    deleteDirectoryContents(dir);
-                    dir.delete();
-                }
-            }
-        }
-        System.out.println("[WorldSaveManager] World save and chunk regions permanently deleted.");
-    }
-
-    private static void deleteDirectoryContents(File dir) {
-        if (dir == null || !dir.exists()) return;
+    private static boolean deleteDirectoryContents(File dir) {
+        if (dir == null || !dir.exists()) return false;
         File[] files = dir.listFiles();
         if (files != null) {
             for (File f : files) {
-                if (f.isDirectory()) deleteDirectoryContents(f);
+                if (f.isDirectory()) {
+                    deleteDirectoryContents(f);
+                }
                 f.delete();
             }
         }
-        dir.delete();
+        return dir.delete();
     }
 }

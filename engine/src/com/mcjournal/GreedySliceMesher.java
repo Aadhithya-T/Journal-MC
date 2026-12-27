@@ -168,13 +168,9 @@ public class GreedySliceMesher {
     public void meshSolid(
         ChunkNeighborhood neighborhood,
         ChunkMeshBuilder.FloatArrayList vertexList,
-        ChunkMeshBuilder.IntArrayList indexList,
-        ChunkMeshBuilder.FloatArrayList legacyPosList,
-        ChunkMeshBuilder.FloatArrayList legacyUvList,
-        ChunkMeshBuilder.FloatArrayList legacyNormList,
-        ChunkMeshBuilder.FloatArrayList legacyColList
+        ChunkMeshBuilder.IntArrayList indexList
     ) {
-        meshSolid(neighborhood, null, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+        meshSolid(neighborhood, null, vertexList, indexList);
     }
 
     /**
@@ -184,11 +180,7 @@ public class GreedySliceMesher {
         ChunkNeighborhood neighborhood,
         SkyVisibilityCalculator.SkyVolume skyVol,
         ChunkMeshBuilder.FloatArrayList vertexList,
-        ChunkMeshBuilder.IntArrayList indexList,
-        ChunkMeshBuilder.FloatArrayList legacyPosList,
-        ChunkMeshBuilder.FloatArrayList legacyUvList,
-        ChunkMeshBuilder.FloatArrayList legacyNormList,
-        ChunkMeshBuilder.FloatArrayList legacyColList
+        ChunkMeshBuilder.IntArrayList indexList
     ) {
         int cx = neighborhood.getCenterCx();
         int cz = neighborhood.getCenterCz();
@@ -201,20 +193,20 @@ public class GreedySliceMesher {
 
         // 1. TOP (+Y, Face 2) & BOTTOM (-Y, Face 3) SLICES
         for (int y = 0; y < Chunk.HEIGHT; y++) {
-            meshYSlice(neighborhood, skyVol, y, 2, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
-            meshYSlice(neighborhood, skyVol, y, 3, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+            meshYSlice(neighborhood, skyVol, y, 2, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList);
+            meshYSlice(neighborhood, skyVol, y, 3, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList);
         }
 
         // 2. RIGHT (+X, Face 0) & LEFT (-X, Face 1) SLICES
         for (int x = 0; x < maxLx; x++) {
-            meshXSlice(neighborhood, skyVol, x, 0, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
-            meshXSlice(neighborhood, skyVol, x, 1, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+            meshXSlice(neighborhood, skyVol, x, 0, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList);
+            meshXSlice(neighborhood, skyVol, x, 1, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList);
         }
 
         // 3. FRONT (+Z, Face 4) & BACK (-Z, Face 5) SLICES
         for (int z = 0; z < maxLz; z++) {
-            meshZSlice(neighborhood, skyVol, z, 4, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
-            meshZSlice(neighborhood, skyVol, z, 5, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList, legacyPosList, legacyUvList, legacyNormList, legacyColList);
+            meshZSlice(neighborhood, skyVol, z, 4, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList);
+            meshZSlice(neighborhood, skyVol, z, 5, worldOriginX, worldOriginZ, cx, cz, maxLx, maxLz, vertexList, indexList);
         }
     }
 
@@ -223,11 +215,7 @@ public class GreedySliceMesher {
         int worldOriginX, int worldOriginZ, int cx, int cz,
         int maxLx, int maxLz,
         ChunkMeshBuilder.FloatArrayList vertexList,
-        ChunkMeshBuilder.IntArrayList indexList,
-        ChunkMeshBuilder.FloatArrayList legacyPosList,
-        ChunkMeshBuilder.FloatArrayList legacyUvList,
-        ChunkMeshBuilder.FloatArrayList legacyNormList,
-        ChunkMeshBuilder.FloatArrayList legacyColList
+        ChunkMeshBuilder.IntArrayList indexList
     ) {
         FaceDef face = FACES[faceIdx];
         int dy = face.dir[1];
@@ -295,8 +283,7 @@ public class GreedySliceMesher {
                 emitQuad(
                     worldOriginX + x, y, worldOriginZ + z,
                     w, h, faceIdx, key,
-                    vertexList, indexList,
-                    legacyPosList, legacyUvList, legacyNormList, legacyColList
+                    vertexList, indexList
                 );
 
                 for (int dz = 0; dz < h; dz++) {
@@ -313,11 +300,7 @@ public class GreedySliceMesher {
         int worldOriginX, int worldOriginZ, int cx, int cz,
         int maxLx, int maxLz,
         ChunkMeshBuilder.FloatArrayList vertexList,
-        ChunkMeshBuilder.IntArrayList indexList,
-        ChunkMeshBuilder.FloatArrayList legacyPosList,
-        ChunkMeshBuilder.FloatArrayList legacyUvList,
-        ChunkMeshBuilder.FloatArrayList legacyNormList,
-        ChunkMeshBuilder.FloatArrayList legacyColList
+        ChunkMeshBuilder.IntArrayList indexList
     ) {
         FaceDef face = FACES[faceIdx];
         int dx = face.dir[0];
@@ -383,8 +366,7 @@ public class GreedySliceMesher {
                 emitQuad(
                     worldOriginX + x, y, worldOriginZ + z,
                     w, h, faceIdx, key,
-                    vertexList, indexList,
-                    legacyPosList, legacyUvList, legacyNormList, legacyColList
+                    vertexList, indexList
                 );
 
                 for (int dy = 0; dy < h; dy++) {
@@ -401,11 +383,7 @@ public class GreedySliceMesher {
         int worldOriginX, int worldOriginZ, int cx, int cz,
         int maxLx, int maxLz,
         ChunkMeshBuilder.FloatArrayList vertexList,
-        ChunkMeshBuilder.IntArrayList indexList,
-        ChunkMeshBuilder.FloatArrayList legacyPosList,
-        ChunkMeshBuilder.FloatArrayList legacyUvList,
-        ChunkMeshBuilder.FloatArrayList legacyNormList,
-        ChunkMeshBuilder.FloatArrayList legacyColList
+        ChunkMeshBuilder.IntArrayList indexList
     ) {
         FaceDef face = FACES[faceIdx];
         int dz = face.dir[2];
@@ -471,8 +449,7 @@ public class GreedySliceMesher {
                 emitQuad(
                     worldOriginX + x, y, worldOriginZ + z,
                     w, h, faceIdx, key,
-                    vertexList, indexList,
-                    legacyPosList, legacyUvList, legacyNormList, legacyColList
+                    vertexList, indexList
                 );
 
                 for (int dy = 0; dy < h; dy++) {
@@ -488,11 +465,7 @@ public class GreedySliceMesher {
         float wx, float y, float wz,
         int w, int h, int faceIdx, long key,
         ChunkMeshBuilder.FloatArrayList vertexList,
-        ChunkMeshBuilder.IntArrayList indexList,
-        ChunkMeshBuilder.FloatArrayList legacyPosList,
-        ChunkMeshBuilder.FloatArrayList legacyUvList,
-        ChunkMeshBuilder.FloatArrayList legacyNormList,
-        ChunkMeshBuilder.FloatArrayList legacyColList
+        ChunkMeshBuilder.IntArrayList indexList
     ) {
         int stateId = unpackStateId(key);
         float s0 = AO_CURVE[unpackAO(key, 0)];
@@ -584,31 +557,6 @@ public class GreedySliceMesher {
             indexList.add6(baseIndex, baseIndex + 1, baseIndex + 2, baseIndex, baseIndex + 2, baseIndex + 3);
         } else {
             indexList.add6(baseIndex + 1, baseIndex + 2, baseIndex + 3, baseIndex + 1, baseIndex + 3, baseIndex);
-        }
-
-        // 3. Optional backward compatibility for unindexed legacy arrays
-        if (legacyPosList != null) {
-            if (flipDiag) {
-                legacyPosList.add9(x0, y0, z0, x1, y1, z1, x2, y2, z2);
-                legacyNormList.add9(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-                legacyUvList.add12(u0, v0, uTileMin, vTileMin, u1, v1, uTileMin, vTileMin, u2, v2, uTileMin, vTileMin);
-                legacyColList.add9(s0, sv0, s0, s1, sv1, s1, s2, sv2, s2);
-
-                legacyPosList.add9(x0, y0, z0, x2, y2, z2, x3, y3, z3);
-                legacyNormList.add9(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-                legacyUvList.add12(u0, v0, uTileMin, vTileMin, u2, v2, uTileMin, vTileMin, u3, v3, uTileMin, vTileMin);
-                legacyColList.add9(s0, sv0, s0, s2, sv2, s2, s3, sv3, s3);
-            } else {
-                legacyPosList.add9(x1, y1, z1, x2, y2, z2, x3, y3, z3);
-                legacyNormList.add9(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-                legacyUvList.add12(u1, v1, uTileMin, vTileMin, u2, v2, uTileMin, vTileMin, u3, v3, uTileMin, vTileMin);
-                legacyColList.add9(s1, sv1, s1, s2, sv2, s2, s3, sv3, s3);
-
-                legacyPosList.add9(x1, y1, z1, x3, y3, z3, x0, y0, z0);
-                legacyNormList.add9(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-                legacyUvList.add12(u1, v1, uTileMin, vTileMin, u3, v3, uTileMin, vTileMin, u0, v0, uTileMin, vTileMin);
-                legacyColList.add9(s1, sv1, s1, s3, sv3, s3, s0, sv0, s0);
-            }
         }
     }
 }

@@ -21,7 +21,8 @@ import java.util.concurrent.TimeUnit;
  */
 public class PersistenceMigrationAndAsyncTest {
 
-    private static final File TEST_WORLD_DIR = new File("saves/test_persistence_world");
+    private static final File TEST_SAVES_DIR = new File("build/test_p9_saves");
+    private static final File TEST_ASYNC_DIR = new File("build/test_p9_async_world");
 
     public static void main(String[] args) throws Exception {
         System.out.println("=================================================");
@@ -40,8 +41,8 @@ public class PersistenceMigrationAndAsyncTest {
     }
 
     private static void cleanTestDirectory() {
-        WorldSaveManager.deleteWorld();
-        deleteDir(TEST_WORLD_DIR);
+        deleteDir(TEST_SAVES_DIR);
+        deleteDir(TEST_ASYNC_DIR);
     }
 
     private static void deleteDir(File dir) {
@@ -57,9 +58,12 @@ public class PersistenceMigrationAndAsyncTest {
     }
 
     private static void testP9_1_and_P9_2_BinarySaveFormat() {
-        System.out.print("[P9.1 & P9.2] Binary .jmc world save & paletted chunk persistence... ");
+        System.out.print("[P9.1 & P9.2] Per-world binary .jmc save & paletted chunk persistence... ");
 
-        ChunkManager manager = new ChunkManager(4, 99999L, TEST_WORLD_DIR);
+        String worldId = WorldSaveManager.createNewWorldId();
+        File worldDir = WorldSaveManager.resolveWorldDirectory(TEST_SAVES_DIR, worldId).getRootDir();
+
+        ChunkManager manager = new ChunkManager(4, 99999L, worldDir);
         Chunk chunk = new Chunk(0, 0);
         chunk.setBlockState(5, 10, 5, Blocks.ANDESITE.getDefaultState());
         chunk.setBlockState(5, 11, 5, Blocks.COBBLESTONE.getDefaultState());
@@ -73,20 +77,21 @@ public class PersistenceMigrationAndAsyncTest {
         player.hotbarBlocks[0] = Blocks.STONE.getLegacyId();
         player.hotbarCounts[0] = 64;
 
-        // Perform save
-        WorldSaveManager.saveWorld("Test World", "Desert", 99999L, player, 12000.0, manager);
+        // Perform UUID-scoped per-world save
+        WorldSaveManager.saveWorld(TEST_SAVES_DIR, worldId, "Test World", "Desert", 99999L, player, 12000.0, manager);
 
-        // Verify saves/world.jmc exists
-        File jmcFile = new File("saves/world.jmc");
-        assert jmcFile.exists() && jmcFile.length() > 0 : "world.jmc binary file must exist";
+        // Verify per-world binary world.jmc exists inside saves/<worldId>/ and NOT globally
+        File jmcFile = new File(worldDir, "world.jmc");
+        assert jmcFile.exists() && jmcFile.length() > 0 : "Per-world world.jmc binary file must exist";
+        assert !new File(TEST_SAVES_DIR, "world.jmc").exists() : "Global world.jmc must NOT be written";
 
-        // Verify saves/hardcore_world.json is NOT created (no legacy block string maps!)
-        File jsonFile = new File("saves/hardcore_world.json");
-        assert !jsonFile.exists() : "Legacy JSON save must not be written during modern binary save";
+        // Verify hardcore_world.json is NOT created
+        assert !new File(worldDir, "hardcore_world.json").exists() : "Legacy JSON save must not be written during modern binary save";
 
-        // Load world back
-        WorldSaveManager.SavedWorld loaded = WorldSaveManager.loadWorld();
-        assert loaded != null : "WorldSaveManager.loadWorld() must successfully load binary world.jmc";
+        // Load world back by UUID
+        WorldSaveManager.SavedWorld loaded = WorldSaveManager.loadWorldById(TEST_SAVES_DIR, worldId);
+        assert loaded != null : "WorldSaveManager.loadWorldById() must successfully load per-world world.jmc";
+        assert worldId.equals(loaded.worldId) : "Loaded worldId must match authoritative UUID";
         assert loaded.formatVersion == WorldSaveManager.FORMAT_VERSION : "Format version must be " + WorldSaveManager.FORMAT_VERSION;
         assert "Test World".equals(loaded.name) : "World name mismatch";
         assert "Desert".equals(loaded.biome) : "Biome mismatch";
@@ -101,22 +106,22 @@ public class PersistenceMigrationAndAsyncTest {
         // Verify chunk was persisted to .jmc region file and can be read back
         Chunk reloadedChunk = manager.getPersistence().loadFromDisk(0, 0);
         assert reloadedChunk != null : "Chunk (0, 0) must be persisted in .jmc region file";
-        assert reloadedChunk.getBlockState(5, 10, 5).is(Blocks.ANDESITE) : "Diamond ore must persist in .jmc chunk";
+        assert reloadedChunk.getBlockState(5, 10, 5).is(Blocks.ANDESITE) : "Andesite must persist in .jmc chunk";
         assert reloadedChunk.getBlockState(5, 11, 5).is(Blocks.COBBLESTONE) : "Cobblestone must persist in .jmc chunk";
 
+        manager.shutdown();
         System.out.println("PASSED");
     }
 
     private static void testP9_3_VersionedSaveAndMigration() throws Exception {
-        System.out.print("[P9.3] Versioned save file & legacy JSON migration... ");
+        System.out.print("[P9.3] Versioned save file & legacy global JSON migration to UUID dir... ");
 
-        // Clean current binary save
-        File jmcFile = new File("saves/world.jmc");
-        if (jmcFile.exists()) jmcFile.delete();
+        File migrationSavesDir = new File(TEST_SAVES_DIR, "migration_case");
+        deleteDir(migrationSavesDir);
+        migrationSavesDir.mkdirs();
 
-        // Write simulated legacy JSON save
-        File legacyFile = new File("saves/hardcore_world.json");
-        legacyFile.getParentFile().mkdirs();
+        // Write simulated legacy global JSON save
+        File legacyFile = new File(migrationSavesDir, "hardcore_world.json");
 
         String legacyJson = """
             {
@@ -145,23 +150,26 @@ public class PersistenceMigrationAndAsyncTest {
 
         assert legacyFile.exists() : "Legacy JSON save must exist before migration";
 
-        // Load world: this should trigger automatic migration from JSON to binary v3 world.jmc
-        WorldSaveManager.SavedWorld migrated = WorldSaveManager.loadWorld();
-        assert migrated != null : "loadWorld() must successfully read and migrate legacy save";
+        // Explicit migration into isolated UUID world directory
+        WorldSaveManager.SavedWorld migrated = WorldSaveManager.migrateLegacyGlobalSave(migrationSavesDir);
+        assert migrated != null : "migrateLegacyGlobalSave must successfully read and migrate legacy save";
         assert "Migrated Hardcore".equals(migrated.name);
         assert migrated.seed == 44444L;
         assert migrated.formatVersion == 3 : "Migrated save must have formatVersion = 3";
+        assert migrated.worldId != null && !migrated.worldId.isBlank() : "Migrated save must have stable worldId";
+        assert migrated.worldDir != null && migrated.worldDir.exists() : "Migrated world must live in its own UUID directory";
 
-        // Verify binary world.jmc was generated
-        assert jmcFile.exists() && jmcFile.length() > 0 : "world.jmc must be created during migration";
+        // Verify per-world binary world.jmc was generated inside UUID directory
+        File jmcFile = new File(migrated.worldDir, "world.jmc");
+        assert jmcFile.exists() && jmcFile.length() > 0 : "world.jmc must be created inside migrated world dir";
 
         // Verify legacy JSON was archived
-        File migratedArchive = new File("saves/hardcore_world.json.migrated");
+        File migratedArchive = new File(migrationSavesDir, "hardcore_world.json.migrated");
         assert migratedArchive.exists() : "hardcore_world.json.migrated archive must exist";
         assert !legacyFile.exists() : "Original hardcore_world.json must be renamed after migration";
 
-        // Subsequent loadWorld() should read directly from binary world.jmc
-        WorldSaveManager.SavedWorld reloaded = WorldSaveManager.loadWorld();
+        // Subsequent loadWorldById() should read directly from isolated UUID directory
+        WorldSaveManager.SavedWorld reloaded = WorldSaveManager.loadWorldById(migrationSavesDir, migrated.worldId);
         assert reloaded != null && reloaded.formatVersion == 3;
         assert "Migrated Hardcore".equals(reloaded.name);
 
@@ -171,7 +179,7 @@ public class PersistenceMigrationAndAsyncTest {
     private static void testP9_4_AsynchronousSaving() throws Exception {
         System.out.print("[P9.4] Asynchronous dirty chunk & metadata saving... ");
 
-        ChunkPersistence persistence = new ChunkPersistence(TEST_WORLD_DIR);
+        ChunkPersistence persistence = new ChunkPersistence(TEST_ASYNC_DIR);
 
         // Create 5 dirty chunks
         java.util.List<Chunk> chunks = new java.util.ArrayList<>();

@@ -52,8 +52,17 @@ public class WorldMetadata {
     }
 
     public static WorldMetadata createNew(String worldName, long seed, WorldConfiguration config) {
+        return createWithId(UUID.randomUUID().toString(), worldName, seed, config);
+    }
+
+    /**
+     * Creates a metadata instance bound to an explicit, stable world UUID.
+     * Used when initializing a new world whose storage directory is already keyed by UUID,
+     * or when saving a binary world record whose authoritative UUID must be preserved.
+     */
+    public static WorldMetadata createWithId(String worldId, String worldName, long seed, WorldConfiguration config) {
         WorldMetadata meta = new WorldMetadata();
-        meta.worldId = UUID.randomUUID().toString();
+        meta.worldId = (worldId != null && !worldId.isBlank()) ? worldId.trim() : UUID.randomUUID().toString();
         meta.worldName = (worldName != null && !worldName.isBlank()) ? worldName.trim() : "Journal World";
         meta.seed = seed;
         meta.createdAt = Instant.now().toString();

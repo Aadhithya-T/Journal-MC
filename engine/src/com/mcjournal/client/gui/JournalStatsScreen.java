@@ -122,8 +122,9 @@ public class JournalStatsScreen extends Screen {
                     playerZ = player.getZ();
                 }
             } else {
-                // Fallback to saved world data
-                WorldSaveManager.SavedWorld saved = WorldSaveManager.loadWorld();
+                // Fallback to most recently saved world
+                java.util.List<WorldSaveManager.SavedWorld> worlds = WorldSaveManager.listWorlds();
+                WorldSaveManager.SavedWorld saved = worlds.isEmpty() ? null : worlds.get(0);
                 if (saved != null) {
                     worldName = saved.name;
                     biome = saved.biome;

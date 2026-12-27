@@ -143,7 +143,10 @@ public class WorldEditScreen extends Screen {
     public void saveAndExit() {
         String enteredName = (nameField != null) ? nameField.getText().trim() : "";
         String finalName = enteredName.isEmpty() ? "New Adventure" : enteredName;
-        WorldSaveManager.renameWorld(finalName);
+        if (world != null && world.worldId != null && !world.worldId.isBlank()) {
+            WorldSaveManager.renameWorld(world.worldId, finalName);
+            world.name = finalName;
+        }
         if (app != null) {
             app.setScreen(new WorldSelectScreen(app));
         }
@@ -151,11 +154,14 @@ public class WorldEditScreen extends Screen {
 
     public void promptDeleteWorld() {
         String targetName = (world != null && world.name != null) ? world.name : "this world";
+        String targetId = (world != null) ? world.worldId : null;
         String msg = "Are you sure you want to delete\n'" + targetName + "'?\nThis action cannot be undone!";
 
         ConfirmScreen confirm = new ConfirmScreen(app, "Delete World?", msg, "Delete", "Cancel", true,
                 () -> {
-                    WorldSaveManager.deleteWorld();
+                    if (targetId != null && !targetId.isBlank()) {
+                        WorldSaveManager.deleteWorld(targetId);
+                    }
                     if (app != null) {
                         app.setScreen(new WorldSelectScreen(app));
                     }

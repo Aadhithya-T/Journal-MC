@@ -86,9 +86,8 @@ public class ChunkMeshingTest {
         ChunkNeighborhood neighborhood = ChunkNeighborhood.of(chunk, mockManager);
         ChunkMeshBuilder.MeshData mesh = ChunkMeshBuilder.buildMesh(neighborhood);
 
-        int solidVertexCount = mesh.solidPositions.length / 3;
-        int solidTriangleCount = solidVertexCount / 3;
-        int solidQuadCount = solidTriangleCount / 2;
+        int solidVertexCount = mesh.solidVertices.length / 13;
+        int solidQuadCount = mesh.solidIndices.length / 6;
 
         // In naive meshing, a 16x16 layer generates:
         // Top: 256 quads, Bottom: 256 quads, 4 Sides: 16 quads each = 64 quads.
@@ -125,8 +124,8 @@ public class ChunkMeshingTest {
         boolean hasDarkenedAO = false;
         boolean hasBrightAO = false;
 
-        for (int i = 0; i < mesh.solidColors.length; i += 3) {
-            float r = mesh.solidColors[i];
+        for (int i = 0; i < mesh.solidVertices.length; i += 13) {
+            float r = mesh.solidVertices[i + 7]; // aColor.r (AO) at offset 7 in stride-13 vertex
             if (r < 0.9f) {
                 hasDarkenedAO = true;
             } else if (r >= 0.99f) {
@@ -162,27 +161,26 @@ public class ChunkMeshingTest {
         ChunkNeighborhood neighborhood = ChunkNeighborhood.of(chunk, mockManager);
         ChunkMeshBuilder.MeshData mesh = ChunkMeshBuilder.buildMesh(neighborhood);
 
-        // Assert Solid channel has stone vertices
-        assert mesh.solidPositions.length > 0 : "Solid channel must contain stone vertices";
+        // Assert Solid channel has stone indexed vertices
+        assert mesh.solidVertices.length > 0 && mesh.solidIndices.length > 0 : "Solid channel must contain stone vertices";
 
-        // Assert Cutout channel has tall grass and leaves vertices
-        assert mesh.cutoutPositions.length > 0 : "Cutout channel must contain foliage/leaves vertices";
+        // Assert Cutout channel has tall grass and leaves indexed vertices
+        assert mesh.cutoutVertices.length > 0 && mesh.cutoutIndices.length > 0 : "Cutout channel must contain foliage/leaves vertices";
 
-        // Assert Water channel has water vertices
-        assert mesh.waterPositions.length > 0 : "Water channel must contain fluid vertices";
+        // Assert Water channel has water indexed vertices
+        assert mesh.waterVertices.length > 0 && mesh.waterIndices.length > 0 : "Water channel must contain fluid vertices";
 
-        // Verify vertex count math: 3 coordinates per position, 4 per UV, 3 per color, 3 per normal
-        assert mesh.solidPositions.length % 3 == 0 : "Solid positions must be multiples of 3";
-        assert mesh.solidUvs.length % 4 == 0 : "Solid UVs must be multiples of 4 (vec4)";
-        assert (mesh.solidPositions.length / 3) == (mesh.solidUvs.length / 4) : "Position vertex count must equal UV vertex count";
+        // Verify interleaved vertex stride (13 floats/vertex) and triangle index counts (6 indices/quad)
+        assert mesh.solidVertices.length % 13 == 0 : "Solid vertices must be multiples of 13";
+        assert mesh.solidIndices.length % 6 == 0 : "Solid indices must be multiples of 6 (quads)";
+        assert mesh.cutoutVertices.length % 13 == 0 : "Cutout vertices must be multiples of 13";
+        assert mesh.cutoutIndices.length % 6 == 0 : "Cutout indices must be multiples of 6 (quads)";
+        assert mesh.waterVertices.length % 13 == 0 : "Water vertices must be multiples of 13";
+        assert mesh.waterIndices.length % 6 == 0 : "Water indices must be multiples of 6 (quads)";
 
-        assert mesh.cutoutPositions.length % 3 == 0 : "Cutout positions must be multiples of 3";
-        assert mesh.cutoutUvs.length % 4 == 0 : "Cutout UVs must be multiples of 4 (vec4)";
-        assert (mesh.cutoutPositions.length / 3) == (mesh.cutoutUvs.length / 4) : "Cutout position count must equal UV count";
-
-        assert mesh.waterPositions.length % 3 == 0 : "Water positions must be multiples of 3";
-        assert mesh.waterUvs.length % 4 == 0 : "Water UVs must be multiples of 4 (vec4)";
-        assert (mesh.waterPositions.length / 3) == (mesh.waterUvs.length / 4) : "Water position count must equal UV count";
+        int expectedBytes = (mesh.solidVertices.length + mesh.cutoutVertices.length + mesh.waterVertices.length) * Float.BYTES
+                + (mesh.solidIndices.length + mesh.cutoutIndices.length + mesh.waterIndices.length) * Integer.BYTES;
+        assert mesh.getTotalBytes() == expectedBytes : "getTotalBytes() must exactly match retained mesh arrays";
 
         System.out.println("PASSED!");
     }

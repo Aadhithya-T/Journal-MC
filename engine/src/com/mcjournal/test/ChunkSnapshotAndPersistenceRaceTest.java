@@ -201,7 +201,13 @@ public class ChunkSnapshotAndPersistenceRaceTest {
             c.setBlockState(3, 40, 3, Blocks.SAND.getDefaultState());
             long v1 = c.getDataVersion();
 
-            failingPersistence.saveAllDirtyAsync(List.of(c)).get(5, TimeUnit.SECONDS);
+            boolean failedExceptionally = false;
+            try {
+                failingPersistence.saveAllDirtyAsync(List.of(c)).get(5, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException expected) {
+                failedExceptionally = expected.getCause() instanceof ChunkPersistence.BatchPersistenceException;
+            }
+            assert failedExceptionally : "Failed async save batch must complete exceptionally with BatchPersistenceException";
 
             assert c.getPersistedVersion() == 0 : "Failed save must not advance persistedVersion";
             assert c.isDirty() : "Chunk must stay dirty after failed save";

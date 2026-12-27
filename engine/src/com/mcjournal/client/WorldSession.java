@@ -2,6 +2,7 @@ package com.mcjournal.client;
 
 import com.mcjournal.ChunkManager;
 import com.mcjournal.ChunkMeshBuilder;
+import com.mcjournal.ChunkPersistence;
 import com.mcjournal.ChunkPos;
 import com.mcjournal.FluidPhysicsManager;
 import com.mcjournal.Item;
@@ -15,7 +16,9 @@ import com.mcjournal.world.landmark.LandmarkRegistry;
 import com.mcjournal.world.landmark.WorldLandmark;
 import com.mcjournal.world.time.WorldClock;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 
 import static org.lwjgl.glfw.GLFW.*;
@@ -39,12 +42,41 @@ public class WorldSession implements WorldContextProvider {
     private long currentSeed = 4242;
     private boolean inWorld = false;
 
+    /**
+     * Structured result for a single world save operation.
+     */
+    public record WorldSaveResult(boolean success, List<String> errors) {
+        public WorldSaveResult {
+            errors = (errors != null) ? List.copyOf(errors) : List.of();
+        }
+    }
+
+    /**
+     * Structured result for shutting down a world session cleanly or reporting failures.
+     */
+    public record WorldShutdownReport(boolean clean, WorldSaveResult saveResult,
+                                      ChunkPersistence.ShutdownReport chunkShutdownReport) {
+        public String summary() {
+            if (clean) return "World shut down cleanly.";
+            StringBuilder sb = new StringBuilder("World did NOT shut down cleanly:");
+            if (saveResult != null && !saveResult.success()) {
+                sb.append(" saveErrors=").append(saveResult.errors());
+            }
+            if (chunkShutdownReport != null && !chunkShutdownReport.clean()) {
+                sb.append(" ").append(chunkShutdownReport.summary());
+            }
+            return sb.toString();
+        }
+    }
+
     // Readiness Subsystems: Metadata, Storage, Clock & Landmarks
     private WorldMetadata metadata;
     private WorldStorageDirectory storageDirectory;
     private LandmarkRegistry landmarkRegistry;
     private WorldClock worldClock = new WorldClock(6000.0);
     private Player currentPlayer;
+    private WorldShutdownReport lastShutdownReport;
+    private String worldCreatedAt = "";
     private int prevBlockX = Integer.MIN_VALUE;
     private int prevBlockY = Integer.MIN_VALUE;
     private int prevBlockZ = Integer.MIN_VALUE;
@@ -103,7 +135,11 @@ public class WorldSession implements WorldContextProvider {
     }
 
     public String getWorldId() {
-        return (metadata != null) ? metadata.getWorldId() : "default-world-id";
+        return (metadata != null) ? metadata.getWorldId() : null;
+    }
+
+    public WorldShutdownReport getLastShutdownReport() {
+        return lastShutdownReport;
     }
 
     @Override
@@ -168,9 +204,17 @@ public class WorldSession implements WorldContextProvider {
     public void enterWorld(long seed, String worldName, String biome, WorldSaveManager.SavedWorld existingSave,
                            Player player, Camera camera, ChunkRenderer chunkRenderer,
                            GameSettings settings, AtmosphericTimeSystem atmosphericSystem) {
+        enterWorld(WorldSaveManager.DEFAULT_SAVES_DIR, seed, worldName, biome, existingSave,
+                player, camera, chunkRenderer, settings, atmosphericSystem);
+    }
+
+    public void enterWorld(File savesDir, long seed, String worldName, String biome, WorldSaveManager.SavedWorld existingSave,
+                           Player player, Camera camera, ChunkRenderer chunkRenderer,
+                           GameSettings settings, AtmosphericTimeSystem atmosphericSystem) {
         this.currentBiome = biome;
         this.currentWorldName = worldName;
         this.currentSeed = seed;
+        this.worldCreatedAt = (existingSave != null && existingSave.createdAt != null) ? existingSave.createdAt : "";
 
         com.mcjournal.world.WorldConfiguration worldConfig;
         if (existingSave != null && !existingSave.isLegacy()) {
@@ -181,17 +225,36 @@ public class WorldSession implements WorldContextProvider {
         com.mcjournal.world.WorldBounds worldBounds = new com.mcjournal.world.WorldBounds(worldConfig);
 
         this.currentPlayer = player;
-        System.out.println("[WorldSession] Initializing finite world: '" + worldName + "' (" + worldConfig.width() + "x" + worldConfig.depth() + "x" + worldConfig.height() + ", Seed: " + seed + ")...");
-        File worldDir = new File("saves/" + worldName.toLowerCase().replaceAll("[^a-z0-9_-]", "_"));
-        this.storageDirectory = new WorldStorageDirectory(worldDir);
 
-        // Initialize or resolve decoupled WorldMetadata
+        // Authoritative stable UUID identity: never derive storage path from display name!
+        String resolvedWorldId = (existingSave != null && existingSave.worldId != null && !existingSave.worldId.isBlank())
+                ? existingSave.worldId.trim()
+                : WorldSaveManager.createNewWorldId();
+
+        if (existingSave != null && existingSave.worldDir != null) {
+            this.storageDirectory = new WorldStorageDirectory(existingSave.worldDir);
+        } else {
+            this.storageDirectory = WorldSaveManager.resolveWorldDirectory(savesDir, resolvedWorldId);
+        }
+        File worldDir = storageDirectory.getRootDir();
+
+        System.out.println("[WorldSession] Initializing finite world: '" + worldName + "' [id=" + resolvedWorldId
+                + "] (" + worldConfig.width() + "x" + worldConfig.depth() + "x" + worldConfig.height() + ", Seed: " + seed + ")...");
+
+        // Initialize or resolve decoupled WorldMetadata using the authoritative worldId
         if (storageDirectory.getMetadataFile().exists()) {
             this.metadata = WorldMetadata.fromJson(WorldStorageDirectory.readStringSafe(storageDirectory.getMetadataFile()));
+            if (this.metadata == null) {
+                this.metadata = WorldMetadata.createWithId(resolvedWorldId, worldName, seed, worldConfig);
+            }
         } else if (existingSave != null) {
-            this.metadata = WorldMetadata.fromLegacySave(worldName, seed, worldConfig, existingSave.worldTime);
+            this.metadata = WorldMetadata.createWithId(resolvedWorldId, worldName, seed, worldConfig);
+            this.metadata.updateTime((long) Math.floor(Math.max(0.0, existingSave.worldTime) / 24000.0) + 1, existingSave.worldTime);
         } else {
-            this.metadata = WorldMetadata.createNew(worldName, seed, worldConfig);
+            this.metadata = WorldMetadata.createWithId(resolvedWorldId, worldName, seed, worldConfig);
+        }
+        if (this.metadata.getWorldName() != null && !this.metadata.getWorldName().isBlank() && existingSave != null) {
+            this.metadata.setWorldName(worldName);
         }
 
         // Initialize decoupled WorldClock & sync with atmospheric system
@@ -435,62 +498,105 @@ public class WorldSession implements WorldContextProvider {
         chunkManager.processGpuUploads(chunkRenderer);
     }
 
-    public void save(Player player, double worldTimeTicks) {
-        if (inWorld && chunkManager != null) {
-            if (metadata != null && worldClock != null) {
-                metadata.updateTime(worldClock.getDay(), worldClock.getTotalTicks());
-                try {
-                    WorldStorageDirectory.writeStringAtomic(storageDirectory.getMetadataFile(), metadata.toJson());
-                } catch (Exception e) {
-                    System.err.println("[WorldSession] Warning: Failed to write metadata: " + e.getMessage());
-                }
-            }
-            if (landmarkRegistry != null) {
-                try {
-                    WorldStorageDirectory.writeStringAtomic(storageDirectory.getLandmarksFile(), landmarkRegistry.toJson());
-                } catch (Exception e) {
-                    System.err.println("[WorldSession] Warning: Failed to write landmarks: " + e.getMessage());
-                }
-            }
+    public WorldSaveResult save(Player player, double worldTimeTicks) {
+        return saveInternal(player, worldTimeTicks, true);
+    }
 
-            WorldSaveManager.saveWorld(
+    private WorldSaveResult saveInternal(Player player, double worldTimeTicks, boolean saveChunksNow) {
+        List<String> errors = new ArrayList<>();
+        if (!inWorld || chunkManager == null || storageDirectory == null) {
+            return new WorldSaveResult(true, errors);
+        }
+
+        String wid = getWorldId();
+        if (metadata != null && worldClock != null) {
+            metadata.updateTime(worldClock.getDay(), worldTimeTicks);
+            try {
+                WorldStorageDirectory.writeStringAtomic(storageDirectory.getMetadataFile(), metadata.toJson());
+            } catch (Exception e) {
+                String msg = "Failed to write world_metadata.json: " + e.getMessage();
+                errors.add(msg);
+                System.err.println("[WorldSession] ERROR: " + msg);
+            }
+        }
+        if (landmarkRegistry != null) {
+            try {
+                WorldStorageDirectory.writeStringAtomic(storageDirectory.getLandmarksFile(), landmarkRegistry.toJson());
+            } catch (Exception e) {
+                String msg = "Failed to write landmarks.json: " + e.getMessage();
+                errors.add(msg);
+                System.err.println("[WorldSession] ERROR: " + msg);
+            }
+        }
+
+        WorldSaveManager.SavedWorld snapshot = WorldSaveManager.createSnapshot(
+                wid,
                 currentWorldName,
                 currentBiome,
                 currentSeed,
                 player,
                 worldTimeTicks,
-                chunkManager
-            );
+                chunkManager,
+                worldCreatedAt
+        );
 
+        try {
+            if (saveChunksNow) {
+                WorldSaveManager.saveWorld(storageDirectory.getRootDir(), snapshot, chunkManager);
+            } else {
+                WorldSaveManager.saveWorldMetadataOnly(storageDirectory.getRootDir(), snapshot);
+            }
+        } catch (Exception e) {
+            String msg = "Failed to save world state for '" + currentWorldName + "' [" + wid + "]: " + e.getMessage();
+            errors.add(msg);
+            System.err.println("[WorldSession] ERROR: " + msg);
+        }
+
+        if (errors.isEmpty()) {
             EventBus.getInstance().post(new WorldSavedEvent(
-                getWorldId(),
-                currentWorldName,
-                storageDirectory != null ? storageDirectory.getRootDir().getAbsolutePath() : "saves"
+                    wid,
+                    currentWorldName,
+                    storageDirectory.getRootDir().getAbsolutePath()
             ));
         }
+
+        return new WorldSaveResult(errors.isEmpty(), errors);
     }
 
-    public void saveAndQuit(Player player, double worldTimeTicks) {
+    public WorldShutdownReport saveAndQuit(Player player, double worldTimeTicks) {
+        WorldSaveResult saveResult = new WorldSaveResult(true, List.of());
+        ChunkPersistence.ShutdownReport chunkReport = null;
+
         if (inWorld) {
-            save(player, worldTimeTicks);
+            // Save metadata/landmarks/world.jmc first, then run controlled chunk shutdown
+            // which stops accepting new saves, captures remaining dirty chunks, drains, verifies, syncs, and closes.
+            saveResult = saveInternal(player, worldTimeTicks, false);
             String wid = getWorldId();
             inWorld = false;
             particleManager.clear();
             EventBus.getInstance().post(new WorldUnloadedEvent(wid));
         }
         if (chunkManager != null) {
-            chunkManager.shutdown();
+            chunkReport = chunkManager.shutdown();
             chunkManager = null;
         }
         currentPlayer = null;
         prevBlockX = Integer.MIN_VALUE;
         prevBlockY = Integer.MIN_VALUE;
         prevBlockZ = Integer.MIN_VALUE;
+
+        boolean clean = saveResult.success() && (chunkReport == null || chunkReport.clean());
+        lastShutdownReport = new WorldShutdownReport(clean, saveResult, chunkReport);
+        if (!clean) {
+            System.err.println("[WorldSession] ERROR: " + lastShutdownReport.summary());
+        }
+        return lastShutdownReport;
     }
 
-    public void shutdown(Player player, double worldTimeTicks) {
-        saveAndQuit(player, worldTimeTicks);
+    public WorldShutdownReport shutdown(Player player, double worldTimeTicks) {
+        WorldShutdownReport report = saveAndQuit(player, worldTimeTicks);
         itemEntityManager.cleanup();
         particleManager.cleanup();
+        return report;
     }
 }

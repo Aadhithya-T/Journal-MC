@@ -323,7 +323,13 @@ public class RegionFileRobustnessTest {
             Chunk c = new Chunk(0, 0);
             c.setBlockState(1, 2, 3, Blocks.STONE.getDefaultState());
             assert c.isDirty();
-            persistence.saveAllDirtyAsync(List.of(c)).get(5, TimeUnit.SECONDS);
+            boolean failedExceptionally = false;
+            try {
+                persistence.saveAllDirtyAsync(List.of(c)).get(5, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException expected) {
+                failedExceptionally = expected.getCause() instanceof ChunkPersistence.BatchPersistenceException;
+            }
+            assert failedExceptionally : "Failed background save must complete exceptionally";
             assert c.isDirty() : "Chunk dirty flag must be restored when background save fails";
         } finally {
             persistence.close();

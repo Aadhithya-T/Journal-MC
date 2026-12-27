@@ -199,9 +199,12 @@ public class SaveMigrationManager {
                 warnings.add("Source player AABB at (" + sourceSave.playerX + ", " + sourceSave.playerY + ", " + sourceSave.playerZ + ") extends outside target bounds; relocated to spawn (" + px + ", " + py + ", " + pz + ")");
             }
 
-            // 5. Construct and write destination V4 metadata
+            // 5. Construct and write destination V4 metadata with stable worldId
             WorldSaveManager.SavedWorld destSave = new WorldSaveManager.SavedWorld();
             destSave.formatVersion = WorldSaveManager.FORMAT_VERSION;
+            destSave.worldId = (sourceSave.worldId != null && !sourceSave.worldId.isBlank())
+                    ? sourceSave.worldId
+                    : WorldSaveManager.createNewWorldId();
             destSave.name = sourceSave.name != null ? sourceSave.name : "Migrated World";
             destSave.biome = sourceSave.biome != null ? sourceSave.biome : "Plains";
             destSave.seed = sourceSave.seed;

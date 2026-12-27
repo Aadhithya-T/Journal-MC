@@ -394,7 +394,13 @@ public class ChunkManager {
         if (removedChunk[0] != null && removedChunk[0].isDirty()) {
             // Serialize unload saves through ChunkPersistence's single-threaded saveExecutor
             // so a previously queued older snapshot can never overwrite this newer unload save.
-            persistence.saveToDiskAsync(removedChunk[0]);
+            Chunk chunkToSave = removedChunk[0];
+            persistence.saveToDiskAsync(chunkToSave).whenComplete((v, ex) -> {
+                if (ex != null) {
+                    System.err.println("[ChunkManager] ERROR: Failed to persist unloaded chunk ("
+                            + chunkToSave.getCx() + ", " + chunkToSave.getCz() + "): " + ex.getMessage());
+                }
+            });
         }
     }
 
@@ -422,8 +428,19 @@ public class ChunkManager {
         }
     }
 
+    /**
+     * Returns an immutable snapshot of currently loaded chunks.
+     * Mutating the returned collection is rejected and cannot affect ChunkManager ownership.
+     */
     public Collection<Chunk> getAllChunks() {
-        return chunks.values();
+        return List.copyOf(chunks.values());
+    }
+
+    /**
+     * Returns an immutable snapshot of currently loaded chunk coordinates.
+     */
+    public Set<ChunkPos> getLoadedChunkPositions() {
+        return Set.copyOf(chunks.keySet());
     }
 
     public ChunkMeshBuilder.MeshData getChunkMesh(int cx, int cz) {
@@ -437,12 +454,29 @@ public class ChunkManager {
         return meshes.get(pos);
     }
 
-    public Map<ChunkPos, ChunkMeshBuilder.MeshData> getAllMeshes() {
-        return meshes;
+    public int getMeshCount() {
+        return meshes.size();
     }
 
+    public boolean hasMeshes() {
+        return !meshes.isEmpty();
+    }
+
+    /**
+     * Returns an immutable snapshot of published chunk meshes.
+     * Callers cannot mutate or clear ChunkManager's internal mesh map.
+     */
+    public Map<ChunkPos, ChunkMeshBuilder.MeshData> getAllMeshes() {
+        return Map.copyOf(meshes);
+    }
+
+    /**
+     * Returns an immutable snapshot of tracked block modifications.
+     * Callers must use {@link #setBlockStateAt} / {@link #applyModifiedWorldBlockStates}
+     * so dirty tracking, delta registration, and persistence stay consistent.
+     */
     public Map<WorldBlockPos, BlockState> getModifiedBlockStates() {
-        return modifiedBlockStates;
+        return Map.copyOf(modifiedBlockStates);
     }
 
     public Map<String, BlockState> getModifiedBlockStatesAsStringMap() {
@@ -450,7 +484,7 @@ public class ChunkManager {
         for (Map.Entry<WorldBlockPos, BlockState> entry : modifiedBlockStates.entrySet()) {
             result.put(entry.getKey().toStringKey(), entry.getValue());
         }
-        return result;
+        return Collections.unmodifiableMap(result);
     }
 
     public void applyModifiedBlocks(Map<String, Byte> deltas) {
@@ -682,20 +716,15 @@ public class ChunkManager {
     }
 
     /**
-     * Synchronously flushes all dirty chunks, rebuilding their meshes immediately.
+     * Synchronously flushes all dirty chunks by routing each through {@link ChunkMesher#rebuildSingleMesh}
+     * so synchronous flushes obey the exact same atomic MESHING claim, chunk-identity check, and
+     * revision-checked publication contract as asynchronous rebuilds.
      */
     public void flushDirtyChunks() {
         Set<ChunkPos> dirty = dirtyChunks.drainDirtyChunks();
         for (ChunkPos pos : dirty) {
             if (!bounds.isValidChunk(pos)) continue;
-            Chunk chunk = chunks.get(pos);
-            if (chunk != null) {
-                chunkStatuses.put(pos, ChunkStatus.MESHING);
-                ChunkMeshBuilder.MeshData mesh = ChunkMeshBuilder.buildMesh(ChunkNeighborhood.of(chunk, this));
-                meshes.put(pos, mesh);
-                uploadQueue.queueUpload(pos, mesh.getTotalBytes());
-                chunkStatuses.put(pos, ChunkStatus.MESHED);
-            }
+            mesher.rebuildSingleMesh(pos, this);
         }
     }
 
@@ -803,7 +832,7 @@ public class ChunkManager {
         return persistence.saveAllDirtyAsync(chunks.values());
     }
 
-    public void shutdown() {
+    public ChunkPersistence.ShutdownReport shutdown() {
         chunkWorkers.shutdown();
         try {
             if (!chunkWorkers.awaitTermination(3, TimeUnit.SECONDS)) {
@@ -821,7 +850,10 @@ public class ChunkManager {
             } catch (InterruptedException ignored) {}
             Thread.currentThread().interrupt();
         }
-        saveAllModifiedChunks();
-        persistence.close();
+        ChunkPersistence.ShutdownReport report = persistence.shutdownAndFlush(chunks.values());
+        if (!report.clean()) {
+            System.err.println("[ChunkManager] ERROR: World chunk storage did not shut down cleanly! " + report.summary());
+        }
+        return report;
     }
 }

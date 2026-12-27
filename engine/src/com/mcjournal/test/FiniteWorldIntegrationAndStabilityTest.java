@@ -287,7 +287,9 @@ public class FiniteWorldIntegrationAndStabilityTest {
         Camera camera1 = new Camera();
         GameSettings settings = new GameSettings();
 
-        session1.enterWorld(seed, worldName, "Plains", null, player1, camera1, null, settings, null);
+        session1.enterWorld(saveDir, seed, worldName, "Plains", null, player1, camera1, null, settings, null);
+        String worldId = session1.getWorldId();
+        assert worldId != null && !worldId.isBlank() : "World must have a stable UUID identity";
 
         // Verify world dimensions and configuration
         WorldBounds bounds = session1.getChunkManager().getWorldBounds();
@@ -311,11 +313,13 @@ public class FiniteWorldIntegrationAndStabilityTest {
         assert !session1.getChunkManager().setBlockStateAt(2500, 70, 2500, Blocks.SAND.getDefaultState());
 
         // Step 4: Save and shut down world
-        session1.shutdown(player1, 7500.0);
+        WorldSession.WorldShutdownReport report1 = session1.shutdown(player1, 7500.0);
+        assert report1.clean() : "Session 1 must shut down cleanly: " + report1.summary();
 
-        // Step 5: Verify metadata V4 exists on disk
-        WorldSaveManager.SavedWorld loadedSave = WorldSaveManager.loadWorld();
-        assert loadedSave != null : "World save metadata must load successfully";
+        // Step 5: Verify metadata V4 exists inside isolated UUID directory
+        WorldSaveManager.SavedWorld loadedSave = WorldSaveManager.loadWorldById(saveDir, worldId);
+        assert loadedSave != null : "World save metadata must load successfully by UUID";
+        assert worldId.equals(loadedSave.worldId) : "Loaded worldId must match";
         assert loadedSave.formatVersion == 4;
         assert loadedSave.worldWidth == 2500;
         assert loadedSave.worldDepth == 2500;
@@ -326,7 +330,8 @@ public class FiniteWorldIntegrationAndStabilityTest {
         Player player2 = new Player();
         Camera camera2 = new Camera();
 
-        session2.enterWorld(seed, worldName, "Plains", loadedSave, player2, camera2, null, settings, null);
+        session2.enterWorld(saveDir, seed, worldName, "Plains", loadedSave, player2, camera2, null, settings, null);
+        assert worldId.equals(session2.getWorldId()) : "Reopened session must keep the same worldId";
 
         // Step 7: Verify player position and stats restored
         assert Math.abs(player2.pos.x - spawnX) < 1e-3;
@@ -344,11 +349,13 @@ public class FiniteWorldIntegrationAndStabilityTest {
 
         // Step 9: Continue playing and save again
         session2.getChunkManager().setBlockStateAt(modX, modY, modZ, Blocks.OAK_LOG.getDefaultState());
-        session2.shutdown(player2, 8000.0);
+        WorldSession.WorldShutdownReport report2 = session2.shutdown(player2, 8000.0);
+        assert report2.clean() : "Session 2 must shut down cleanly: " + report2.summary();
 
-        WorldSaveManager.SavedWorld reloadedSave = WorldSaveManager.loadWorld();
+        WorldSaveManager.SavedWorld reloadedSave = WorldSaveManager.loadWorldById(saveDir, worldId);
         assert reloadedSave != null;
         assert reloadedSave.formatVersion == 4;
+        assert worldId.equals(reloadedSave.worldId);
 
         cleanupDir(saveDir);
         System.out.println("PASSED");

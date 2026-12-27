@@ -352,14 +352,6 @@ public class EnginePerformanceBaseline {
         ChunkMeshBuilder.MeshData mesh = ChunkMeshBuilder.buildMesh(nb);
 
         long interleavedBytes = mesh.getTotalBytes();
-        long solidLegacyBytes = arrayBytes(mesh.solidPositions) + arrayBytes(mesh.solidNormals)
-                + arrayBytes(mesh.solidUvs) + arrayBytes(mesh.solidColors);
-        long cutoutLegacyBytes = arrayBytes(mesh.cutoutPositions) + arrayBytes(mesh.cutoutNormals)
-                + arrayBytes(mesh.cutoutUvs) + arrayBytes(mesh.cutoutColors);
-        long waterLegacyBytes = arrayBytes(mesh.waterPositions) + arrayBytes(mesh.waterNormals)
-                + arrayBytes(mesh.waterUvs) + arrayBytes(mesh.waterColors);
-        long totalLegacyBytes = solidLegacyBytes + cutoutLegacyBytes + waterLegacyBytes;
-        long totalMeshPayloadBytes = interleavedBytes + totalLegacyBytes;
 
         System.out.printf("  [EXACT] Chunk.stateIds (short[%d]):          %,d bytes (%.2f KiB)%n",
                 Chunk.TOTAL_VOXELS, chunkArrayBytes, chunkArrayBytes / 1024.0);
@@ -373,13 +365,9 @@ public class EnginePerformanceBaseline {
                 arrayBytes(mesh.solidVertices) + arrayBytes(mesh.solidIndices),
                 arrayBytes(mesh.cutoutVertices) + arrayBytes(mesh.cutoutIndices),
                 arrayBytes(mesh.waterVertices) + arrayBytes(mesh.waterIndices));
-        System.out.printf("  [EXACT] MeshData legacy arrays (12 retained):    %,d bytes (%.2f KiB) [NOT in getTotalBytes()]%n",
-                totalLegacyBytes, totalLegacyBytes / 1024.0);
-        System.out.printf("  [EXACT]   solid=%d B, cutout=%d B, water=%d B%n",
-                solidLegacyBytes, cutoutLegacyBytes, waterLegacyBytes);
-        System.out.printf("  [EXACT] Total MeshData array payload:            %,d bytes (%.2f KiB) (legacy = %.1f%% of total)%n",
-                totalMeshPayloadBytes, totalMeshPayloadBytes / 1024.0,
-                totalMeshPayloadBytes > 0 ? (100.0 * totalLegacyBytes / totalMeshPayloadBytes) : 0.0);
+        System.out.printf("  [EXACT] MeshData legacy arrays (removed):        0 bytes (0.00 KiB)%n");
+        System.out.printf("  [EXACT] Total MeshData array payload:            %,d bytes (%.2f KiB) (100.0%% accounted by getTotalBytes())%n",
+                interleavedBytes, interleavedBytes / 1024.0);
         System.out.println("  [ESTIMATE] Typical HotSpot array/object header overhead: ~16 B per array/object + 8 B alignment (JVM-dependent, excluded from exact totals above).");
     }
 

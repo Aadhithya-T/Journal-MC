@@ -617,7 +617,7 @@ public class FiniteTerrainGenerationTest {
         Player player = new Player();
         Camera camera = new Camera();
 
-        session.enterWorld(424242L, initialSave.name, "Plains", initialSave, player, camera, null, settings, null);
+        session.enterWorld(worldDir, 424242L, initialSave.name, "Plains", initialSave, player, camera, null, settings, null);
 
         // Player position must be preserved exactly
         assert Math.abs(player.pos.x - 800.5f) < 0.001f : "Player X must be preserved";

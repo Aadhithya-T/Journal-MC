@@ -89,8 +89,19 @@ public class ChunkStreamingTest {
 
             reloadManager.close();
             System.out.println(" PASSED!");
+        } catch (java.io.IOException e) {
+            throw new RuntimeException("Region persistence test failed to close region manager", e);
         } finally {
             deleteRecursive(tempDir);
+        }
+    }
+
+    private static void assertThrowsUnsupported(Runnable action, String message) {
+        try {
+            action.run();
+            throw new AssertionError(message);
+        } catch (UnsupportedOperationException expected) {
+            // Expected immutable snapshot rejection
         }
     }
 
@@ -216,6 +227,17 @@ public class ChunkStreamingTest {
             manager.applyModifiedBlockStates(deltas);
             assert manager.getModifiedBlockStates().containsKey(new com.mcjournal.WorldBlockPos(wx, wy, wz)) : "WorldBlockPos key missing";
             assert manager.getModifiedBlockStatesAsStringMap().containsKey(wx + "," + wy + "," + wz) : "String key missing from bridge";
+
+            // Verify ChunkManager public collections are immutable snapshots (cannot mutate internal state)
+            assertThrowsUnsupported(() -> manager.getAllChunks().clear(), "getAllChunks() must be immutable");
+            assertThrowsUnsupported(() -> manager.getLoadedChunkPositions().clear(), "getLoadedChunkPositions() must be immutable");
+            assertThrowsUnsupported(() -> manager.getAllMeshes().clear(), "getAllMeshes() must be immutable");
+            assertThrowsUnsupported(() -> manager.getModifiedBlockStates().clear(), "getModifiedBlockStates() must be immutable");
+            assertThrowsUnsupported(() -> manager.getModifiedBlockStatesAsStringMap().clear(), "getModifiedBlockStatesAsStringMap() must be immutable");
+            assertThrowsUnsupported(() -> manager.getChunkGenerator().getChunkDeltas().clear(), "getChunkDeltas() outer map must be immutable");
+            Map<Integer, BlockState> innerDelta = manager.getChunkGenerator().getChunkDeltas().get(new ChunkPos(50, 50));
+            assert innerDelta != null : "Delta entry for chunk (50,50) must exist";
+            assertThrowsUnsupported(innerDelta::clear, "getChunkDeltas() inner map must be immutable");
 
             // Verify chunk (50, 50) is not loaded yet
             assert !manager.isChunkLoaded(50, 50) : "Chunk (50,50) should not be loaded yet";

@@ -182,10 +182,12 @@ public class NonMiningExplorationTest {
     private static void testInventoryAndWorldPersistenceWorking() {
         System.out.print("[NME.10] Inventory and world persistence continue working... ");
         String testWorldName = "PersistenceVerificationWorld";
-        File worldDir = new File("saves/" + testWorldName);
-        if (worldDir.exists()) deleteRecursively(worldDir);
+        File testSavesDir = new File("build/test_nme_saves");
+        if (testSavesDir.exists()) deleteRecursively(testSavesDir);
+        String worldId = WorldSaveManager.createNewWorldId();
+        File worldDir = WorldSaveManager.resolveWorldDirectory(testSavesDir, worldId).getRootDir();
 
-        ChunkManager cm = new ChunkManager(4, 777L, null, WorldBounds.DEFAULT);
+        ChunkManager cm = new ChunkManager(4, 777L, worldDir, WorldBounds.DEFAULT);
         Player player = new Player();
         player.pos.set(100.0f, 65.0f, 100.0f);
         player.hotbarBlocks[0] = (byte) Blocks.DIRT.getLegacyId();
@@ -193,16 +195,16 @@ public class NonMiningExplorationTest {
         player.hotbarBlocks[1] = (byte) Blocks.STONE.getLegacyId();
         player.hotbarCounts[1] = 64;
 
-        WorldSaveManager.saveWorld(testWorldName, "Forest", 777L, player, 12000.0, cm);
+        WorldSaveManager.saveWorld(testSavesDir, worldId, testWorldName, "Forest", 777L, player, 12000.0, cm);
 
-        WorldSaveManager.SavedWorld loaded = WorldSaveManager.loadWorld();
+        WorldSaveManager.SavedWorld loaded = WorldSaveManager.loadWorldById(testSavesDir, worldId);
         assert loaded != null : "World save must load";
         assert loaded.hotbarBlocks[0] == (byte) Blocks.DIRT.getLegacyId() && loaded.hotbarCounts[0] == 32;
         assert loaded.hotbarBlocks[1] == (byte) Blocks.STONE.getLegacyId() && loaded.hotbarCounts[1] == 64;
 
         cm.shutdown();
-        deleteRecursively(worldDir);
-        WorldSaveManager.deleteWorld();
+        WorldSaveManager.deleteWorld(testSavesDir, worldId);
+        deleteRecursively(testSavesDir);
         System.out.println("PASSED");
     }
 

@@ -82,12 +82,24 @@ public class MutationAndGpuPipelineTest {
         // Verify dirty set accumulated chunk (0, 0) without immediately meshing
         assert manager.getDirtyChunks().size() == 1 : "Dirty chunk count must be 1";
 
-        // Synchronously flush dirty chunks
+        // Synchronously flush dirty chunks (must route through ChunkMesher)
         manager.flushDirtyChunks();
 
         assert manager.getDirtyChunks().isEmpty() : "Dirty chunks must be empty after flush";
         assert manager.getChunkMesh(new ChunkPos(0, 0)) != null : "Mesh must exist after dirty flush";
+        assert manager.getChunkStatus(new ChunkPos(0, 0)) == ChunkStatus.MESHED : "Status must be MESHED after flush";
         assert manager.pollPendingMeshUpload() != null : "Upload queue must contain pending mesh for GPU";
+
+        // Verify flushDirtyChunks respects unloading state (via ChunkMesher.rebuildSingleMesh)
+        ChunkPos unloadingPos = new ChunkPos(1, 0);
+        Chunk unloadingChunk = new Chunk(1, 0);
+        manager.setChunk(unloadingPos, unloadingChunk);
+        manager.getUploadQueue().queueUnload(unloadingPos);
+        manager.updatePlayerPosition(100, 100); // Triggers UNLOAD_QUEUED status on distant chunk
+        manager.getDirtyChunks().markDirty(unloadingPos);
+        manager.flushDirtyChunks();
+        assert manager.getChunkStatus(unloadingPos).isUnloading() : "flushDirtyChunks must not overwrite unloading chunk status";
+        assert manager.getChunkMesh(unloadingPos) == null : "flushDirtyChunks must not publish mesh for unloading chunk";
 
         System.out.println("PASSED!");
     }
