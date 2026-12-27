@@ -1,28 +1,35 @@
 package com.mcjournal.world.biome;
 
-import com.mcjournal.SimplexNoise;
+import com.mcjournal.noise.NoiseConfig;
+import com.mcjournal.noise.NoiseGenerator;
 
 /**
  * Thread-safe, deterministic climate sampler.
  * Computes temperature, moisture, and continentalness at world coordinates (wx, wz)
- * using octave-based Simplex noise derived from the world seed.
+ * using octave-based noise derived from the world seed.
+ * Defaults to {@link NoiseConfig#DEFAULT} (SimplexNoise) for exact v1 compatibility.
  */
 public class ClimateSampler {
 
-    private final SimplexNoise tempBaseNoise;
-    private final SimplexNoise tempDetailNoise;
-    private final SimplexNoise moistBaseNoise;
-    private final SimplexNoise moistDetailNoise;
-    private final SimplexNoise contBaseNoise;
-    private final SimplexNoise contDetailNoise;
+    private final NoiseGenerator tempBaseNoise;
+    private final NoiseGenerator tempDetailNoise;
+    private final NoiseGenerator moistBaseNoise;
+    private final NoiseGenerator moistDetailNoise;
+    private final NoiseGenerator contBaseNoise;
+    private final NoiseGenerator contDetailNoise;
 
     public ClimateSampler(long seed) {
-        this.tempBaseNoise = new SimplexNoise(seed + 101L);
-        this.tempDetailNoise = new SimplexNoise(seed + 102L);
-        this.moistBaseNoise = new SimplexNoise(seed + 201L);
-        this.moistDetailNoise = new SimplexNoise(seed + 202L);
-        this.contBaseNoise = new SimplexNoise(seed + 301L);
-        this.contDetailNoise = new SimplexNoise(seed + 302L);
+        this(seed, NoiseConfig.DEFAULT);
+    }
+
+    public ClimateSampler(long seed, NoiseConfig noiseConfig) {
+        NoiseConfig cfg = (noiseConfig != null) ? noiseConfig : NoiseConfig.DEFAULT;
+        this.tempBaseNoise = cfg.createGenerator(seed + 101L);
+        this.tempDetailNoise = cfg.createGenerator(seed + 102L);
+        this.moistBaseNoise = cfg.createGenerator(seed + 201L);
+        this.moistDetailNoise = cfg.createGenerator(seed + 202L);
+        this.contBaseNoise = cfg.createGenerator(seed + 301L);
+        this.contDetailNoise = cfg.createGenerator(seed + 302L);
     }
 
     /**

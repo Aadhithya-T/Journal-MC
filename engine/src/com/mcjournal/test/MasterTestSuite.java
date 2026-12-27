@@ -64,6 +64,9 @@ public class MasterTestSuite {
         // Phase 5: Terrain & Biome Architecture
         runSuite("Phase 5: Terrain & Biome Architecture", () -> FiniteTerrainGenerationTest.main(new String[0]));
 
+        // Phase 1 (Open-Source Integration): FastNoise Lite & NoiseGenerator Abstraction
+        runSuite("Integration Phase 1: FastNoise Lite & Noise Abstraction", () -> FastNoiseLiteIntegrationTest.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 

@@ -3,6 +3,8 @@ package com.mcjournal;
 import java.util.*;
 import com.mcjournal.block.Blocks;
 import com.mcjournal.block.BlockState;
+import com.mcjournal.noise.NoiseConfig;
+import com.mcjournal.noise.NoiseGenerator;
 import com.mcjournal.world.WorldBounds;
 import com.mcjournal.world.biome.Biome;
 import com.mcjournal.world.biome.BiomeRegistry;
@@ -27,6 +29,7 @@ public class TerrainGenerator {
     public static final int BASE_GROUND_LEVEL = 64; // Minecraft 1.17 Plains Ground Level
 
     private final long seed;
+    private final NoiseConfig noiseConfig;
     private final WorldBounds bounds;
     private final BiomeRegistry biomeRegistry;
     private final ClimateSampler climateSampler;
@@ -35,12 +38,12 @@ public class TerrainGenerator {
     private final StructurePlacementManager structureManager;
 
     // Multi-octave terrain and feature noise generators
-    private final SimplexNoise baseNoise;
-    private final SimplexNoise detailNoise;
-    private final SimplexNoise mountainNoise;
-    private final SimplexNoise boundaryNoise;
-    private final SimplexNoise caveNoise1;
-    private final SimplexNoise caveNoise2;
+    private final NoiseGenerator baseNoise;
+    private final NoiseGenerator detailNoise;
+    private final NoiseGenerator mountainNoise;
+    private final NoiseGenerator boundaryNoise;
+    private final NoiseGenerator caveNoise1;
+    private final NoiseGenerator caveNoise2;
 
     private static final int ID_AIR = Blocks.AIR.getDefaultState().getStateId();
     private static final int ID_BEDROCK = Blocks.BEDROCK.getDefaultState().getStateId();
@@ -86,25 +89,36 @@ public class TerrainGenerator {
 
     public TerrainGenerator(long seed, WorldBounds bounds, BiomeRegistry biomeRegistry,
                             TerrainModifierPipeline pipeline, StructureRegistry structureRegistry) {
+        this(seed, bounds, biomeRegistry, pipeline, structureRegistry, NoiseConfig.DEFAULT);
+    }
+
+    public TerrainGenerator(long seed, WorldBounds bounds, BiomeRegistry biomeRegistry,
+                            TerrainModifierPipeline pipeline, StructureRegistry structureRegistry,
+                            NoiseConfig noiseConfig) {
         this.seed = seed;
+        this.noiseConfig = (noiseConfig != null) ? noiseConfig : NoiseConfig.DEFAULT;
         this.bounds = (bounds != null) ? bounds : WorldBounds.DEFAULT;
         this.biomeRegistry = (biomeRegistry != null) ? biomeRegistry : BiomeRegistry.createDefaultRegistry();
-        this.climateSampler = new ClimateSampler(seed);
+        this.climateSampler = new ClimateSampler(seed, this.noiseConfig);
         this.biomeSampler = new BiomeSampler(this.biomeRegistry, this.climateSampler);
         this.modifierPipeline = (pipeline != null) ? pipeline : TerrainModifierPipeline.empty();
         StructureRegistry structReg = (structureRegistry != null) ? structureRegistry : new StructureRegistry();
         this.structureManager = new StructurePlacementManager(seed, this.bounds, this, structReg);
 
-        this.baseNoise = new SimplexNoise(seed);
-        this.detailNoise = new SimplexNoise(seed + 1337L);
-        this.mountainNoise = new SimplexNoise(seed + 9999L);
-        this.boundaryNoise = new SimplexNoise(seed + 5555L);
-        this.caveNoise1 = new SimplexNoise(seed + 4242L);
-        this.caveNoise2 = new SimplexNoise(seed + 8484L);
+        this.baseNoise = this.noiseConfig.createGenerator(seed);
+        this.detailNoise = this.noiseConfig.createGenerator(seed + 1337L);
+        this.mountainNoise = this.noiseConfig.createGenerator(seed + 9999L);
+        this.boundaryNoise = this.noiseConfig.createGenerator(seed + 5555L);
+        this.caveNoise1 = this.noiseConfig.createGenerator(seed + 4242L);
+        this.caveNoise2 = this.noiseConfig.createGenerator(seed + 8484L);
     }
 
     public long getSeed() {
         return seed;
+    }
+
+    public NoiseConfig getNoiseConfig() {
+        return noiseConfig;
     }
 
     public WorldBounds getWorldBounds() {
