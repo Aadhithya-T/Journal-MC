@@ -78,13 +78,13 @@ public class ProceduralTextureGenerator {
 
     // 0: Grass Top (Authentic Minecraft-style lush meadow green with clustered micro-blades)
     private static void generateGrassTop(byte[] tile, Random rand) {
-        // Base 5-color calibrated pixel-art palette (sRGB)
+        // Base 5-color calibrated meadow pixel-art palette (sRGB) — softened sage-emerald harmony
         final int[][] PALETTE = {
-            {64, 116, 32},  // 0: Deep blade shadow
-            {76, 134, 38},  // 1: Dark green
-            {88, 150, 46},  // 2: Base meadow green
-            {104, 168, 56}, // 3: Fresh green highlight
-            {118, 184, 66}  // 4: Bright leaf tip highlight
+            {58, 108, 34},  // 0: Deep blade shadow
+            {70, 126, 40},  // 1: Dark green
+            {84, 142, 46},  // 2: Base meadow green
+            {98, 158, 54},  // 3: Fresh green highlight
+            {112, 174, 64}  // 4: Bright leaf tip highlight
         };
 
         for (int y = 0; y < TILE_SIZE; y++) {
@@ -129,15 +129,15 @@ public class ProceduralTextureGenerator {
 
             if (type == 0) {
                 // Light blade tuft
-                setPixel(tile, cx, cy, 104, 168, 56, 255);
-                setPixel(tile, cx + 1, cy, 118, 184, 66, 255);
-                setPixel(tile, cx, cy + 1, 88, 150, 46, 255);
-                setPixel(tile, cx, cy - 1, 64, 116, 32, 255);
+                setPixel(tile, cx, cy, 98, 158, 54, 255);
+                setPixel(tile, cx + 1, cy, 112, 174, 64, 255);
+                setPixel(tile, cx, cy + 1, 84, 142, 46, 255);
+                setPixel(tile, cx, cy - 1, 58, 108, 34, 255);
             } else if (type == 1) {
                 // Dark shadow tuft
-                setPixel(tile, cx, cy, 76, 134, 38, 255);
-                setPixel(tile, cx + 1, cy, 64, 116, 32, 255);
-                setPixel(tile, cx, cy + 1, 64, 116, 32, 255);
+                setPixel(tile, cx, cy, 70, 126, 40, 255);
+                setPixel(tile, cx + 1, cy, 58, 108, 34, 255);
+                setPixel(tile, cx, cy + 1, 58, 108, 34, 255);
             }
         }
     }
@@ -154,7 +154,7 @@ public class ProceduralTextureGenerator {
                 int tone = 2 + ((hash(x, y, 808) % 100) > 65 ? 1 : 0) - ((hash(x, y, 809) % 100) > 75 ? 1 : 0);
                 tone = Math.clamp(tone, 0, 4);
                 final int[][] GRASS_PALETTE = {
-                    {64, 116, 32}, {76, 134, 38}, {88, 150, 46}, {104, 168, 56}, {118, 184, 66}
+                    {58, 108, 34}, {70, 126, 40}, {84, 142, 46}, {98, 158, 54}, {112, 174, 64}
                 };
                 int[] rgb = GRASS_PALETTE[tone];
                 setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
@@ -179,14 +179,14 @@ public class ProceduralTextureGenerator {
                 if (py < 0) continue;
 
                 // Color grading down the blade: brighter top, darker tip/shadow
-                int r = 88, g = 150, b = 46;
+                int r = 84, g = 142, b = 46;
                 if (d == hangDepth) {
                     // Blade root tip / shadow
-                    r = 58; g = 104; b = 28;
+                    r = 52; g = 96; b = 30;
                 } else if (d == hangDepth - 1) {
-                    r = 76; g = 134; b = 38;
+                    r = 70; g = 126; b = 40;
                 } else if (d < 8 && (x % 2 == 0)) {
-                    r = 104; g = 168; b = 56;
+                    r = 98; g = 158; b = 54;
                 }
 
                 setPixel(tile, x, py, r, g, b, 255);
@@ -206,11 +206,11 @@ public class ProceduralTextureGenerator {
     // 2: Dirt (Rich warm earthen soil with clustered loam patches and embedded pebbles)
     private static void generateDirt(byte[] tile, Random rand) {
         final int[][] PALETTE = {
-            {92, 64, 42},   // 0: Deep loam shadow
-            {114, 82, 54},  // 1: Dark brown
-            {134, 98, 66},  // 2: Base warm soil
-            {154, 116, 80}, // 3: Light soil grain
-            {172, 134, 98}  // 4: Embedded pebble highlight
+            {82, 56, 36},   // 0: Deep loam shadow
+            {104, 72, 46},  // 1: Dark brown
+            {126, 90, 58},  // 2: Base warm cocoa soil
+            {146, 108, 72}, // 3: Light ochre soil grain
+            {164, 126, 88}  // 4: Embedded pebble highlight
         };
 
         for (int y = 0; y < TILE_SIZE; y++) {
@@ -243,23 +243,23 @@ public class ProceduralTextureGenerator {
 
             if (pType == 0) {
                 // 2x2 rounded pebble
-                setPixel(tile, px, py + 1, 172, 134, 98, 255);     // Top-left highlight
-                setPixel(tile, px + 1, py + 1, 154, 116, 80, 255); // Top-right
-                setPixel(tile, px, py, 134, 98, 66, 255);          // Bottom-left
-                setPixel(tile, px + 1, py, 92, 64, 42, 255);       // Bottom-right shadow
+                setPixel(tile, px, py + 1, 164, 126, 88, 255);     // Top-left highlight
+                setPixel(tile, px + 1, py + 1, 146, 108, 72, 255); // Top-right
+                setPixel(tile, px, py, 126, 90, 58, 255);          // Bottom-left
+                setPixel(tile, px + 1, py, 82, 56, 36, 255);       // Bottom-right shadow
             } else if (pType == 1) {
                 // 3x2 small flat stone
-                setPixel(tile, px, py + 1, 154, 116, 80, 255);
-                setPixel(tile, px + 1, py + 1, 172, 134, 98, 255);
-                setPixel(tile, px + 2, py + 1, 154, 116, 80, 255);
-                setPixel(tile, px, py, 114, 82, 54, 255);
-                setPixel(tile, px + 1, py, 92, 64, 42, 255);
-                setPixel(tile, px + 2, py, 92, 64, 42, 255);
+                setPixel(tile, px, py + 1, 146, 108, 72, 255);
+                setPixel(tile, px + 1, py + 1, 164, 126, 88, 255);
+                setPixel(tile, px + 2, py + 1, 146, 108, 72, 255);
+                setPixel(tile, px, py, 104, 72, 46, 255);
+                setPixel(tile, px + 1, py, 82, 56, 36, 255);
+                setPixel(tile, px + 2, py, 82, 56, 36, 255);
             } else {
                 // Dark humus pit
-                setPixel(tile, px, py, 92, 64, 42, 255);
-                setPixel(tile, px + 1, py, 92, 64, 42, 255);
-                setPixel(tile, px, py + 1, 114, 82, 54, 255);
+                setPixel(tile, px, py, 82, 56, 36, 255);
+                setPixel(tile, px + 1, py, 82, 56, 36, 255);
+                setPixel(tile, px, py + 1, 104, 72, 46, 255);
             }
         }
     }
@@ -375,11 +375,11 @@ public class ProceduralTextureGenerator {
     // 5: Sand (Pale warm beige sand with interlocking grains and sandstone specks)
     private static void generateSand(byte[] tile, Random rand) {
         final int[][] PALETTE = {
-            {196, 184, 136}, // 0: Dark sandstone grain / dune shadow
-            {210, 198, 150}, // 1: Tan sand
-            {224, 214, 166}, // 2: Base warm beige sand
-            {236, 228, 182}, // 3: Light cream sand
-            {246, 240, 198}  // 4: Sunlit silica highlight
+            {198, 176, 126}, // 0: Warm sandstone grain / dune shadow
+            {214, 192, 140}, // 1: Golden tan sand
+            {228, 208, 154}, // 2: Base warm coastal buff sand
+            {240, 222, 170}, // 3: Light sunlit cream sand
+            {249, 235, 188}  // 4: Silica highlight
         };
 
         for (int y = 0; y < TILE_SIZE; y++) {
@@ -419,12 +419,12 @@ public class ProceduralTextureGenerator {
 
             if (sType == 0) {
                 // Bright silica fleck
-                setPixel(tile, sx, sy, 246, 240, 198, 255);
-                setPixel(tile, sx + 1, sy, 236, 228, 182, 255);
+                setPixel(tile, sx, sy, 249, 235, 188, 255);
+                setPixel(tile, sx + 1, sy, 240, 222, 170, 255);
             } else {
                 // Dark sandstone grain
-                setPixel(tile, sx, sy, 196, 184, 136, 255);
-                setPixel(tile, sx, sy + 1, 210, 198, 150, 255);
+                setPixel(tile, sx, sy, 198, 176, 126, 255);
+                setPixel(tile, sx, sy + 1, 214, 192, 140, 255);
             }
         }
     }
@@ -472,38 +472,40 @@ public class ProceduralTextureGenerator {
     // 7: Oak Log Side (Vertical fibrous tree bark with crevice lines and natural ridges)
     private static void generateOakLogSide(byte[] tile, Random rand) {
         final int[][] PALETTE = {
-            {54, 38, 20},   // 0: Deep bark fissure
-            {74, 54, 28},   // 1: Dark bark shadow
-            {96, 72, 40},   // 2: Base oak bark
-            {118, 90, 52},  // 3: Light bark ridge
-            {138, 108, 64}  // 4: Sunlit bark highlight
+            {52, 36, 20},   // 0: Deep bark fissure
+            {68, 49, 28},   // 1: Dark bark shadow
+            {88, 65, 38},   // 2: Base warm oak bark
+            {108, 82, 48},  // 3: Light bark ridge
+            {124, 96, 58}   // 4: Soft sunlit bark highlight
         };
 
         for (int y = 0; y < TILE_SIZE; y++) {
             for (int x = 0; x < TILE_SIZE; x++) {
-                // Vertical bark striping with organic wander
-                int wander = (hash(y / 6, 7, 3737) % 3) - 1;
+                // Organic vertical bark plates with subtle staggered wander (reduces rigid stripe cadence)
+                int wander = (hash(y / 5, x / 16, 3737) % 3) - 1;
                 int barkCol = (x + wander + TILE_SIZE) % 16;
 
                 int tone = 2; // Base bark
 
-                if (barkCol == 0 || barkCol == 8) {
-                    tone = 0; // Deep vertical fissure groove
+                if (barkCol == 0 || (barkCol == 8 && (hash(x / 8, y / 12, 3741) % 10 < 8))) {
+                    tone = 0; // Bark fissure groove
                 } else if (barkCol == 1 || barkCol == 9) {
-                    tone = 4; // Highlighted ridge next to fissure
+                    tone = (hash(x, y / 4, 3742) % 10 < 7) ? 3 : 4; // Softer illuminated ridge
                 } else if (barkCol == 2 || barkCol == 10) {
                     tone = 3; // Light bark
                 } else if (barkCol == 7 || barkCol == 15) {
                     tone = 1; // Shaded side of bark strip
                 } else {
                     int grain = hash(x, y, 3838) % 100;
-                    if (grain < 25) tone = 1;
-                    else if (grain > 75) tone = 3;
+                    if (grain < 24) tone = 1;
+                    else if (grain > 76) tone = 3;
                 }
 
-                // Horizontal bark knot whorls
-                if ((y % 28 >= 12 && y % 28 <= 16) && (x % 32 >= 14 && x % 32 <= 18)) {
-                    tone = (x % 32 == 16 && y % 28 == 14) ? 0 : 4;
+                // Subtle organic bark knot dimple (avoids repeating bright dot artifacts)
+                if ((y >= 20 && y <= 23 && x >= 22 && x <= 25) || (y >= 46 && y <= 49 && x >= 44 && x <= 47)) {
+                    boolean core = (y == 21 || y == 22) && (x == 23 || x == 24)
+                                || (y == 47 || y == 48) && (x == 45 || x == 46);
+                    tone = core ? 0 : 1;
                 }
 
                 int[] rgb = PALETTE[tone];
@@ -572,11 +574,11 @@ public class ProceduralTextureGenerator {
     // 9: Oak Leaves (Volumetric clustered foliage with organic leaf cutouts - STRICT alpha 0 or 255)
     private static void generateOakLeaves(byte[] tile, Random rand) {
         final int[][] PALETTE = {
-            {36, 84, 18},   // 0: Deep foliage shadow
-            {48, 110, 24},  // 1: Dark leaf
-            {64, 136, 32},  // 2: Base lush green
-            {82, 162, 44},  // 3: Light leaf highlight
-            {104, 188, 58}  // 4: Sunlit leaf tip
+            {36, 78, 24},   // 0: Deep foliage shadow
+            {48, 100, 30},  // 1: Dark leaf
+            {62, 124, 38},  // 2: Base woodland green
+            {80, 148, 48},  // 3: Light leaf highlight
+            {100, 170, 60}  // 4: Sunlit leaf tip
         };
 
         // 1. Base solid lush leaf clusters (NO 4x4 rectangular grid banding)
@@ -652,13 +654,13 @@ public class ProceduralTextureGenerator {
 
             for (int y = 0; y < h; y++) {
                 int cx = bx + (int)(Math.sin(y * 0.08) * curve * 4.0);
-                int r = 82, g = 156, b = 44;
+                int r = 78, g = 144, b = 46;
                 if (y > h - 4) {
                     // Bright tip
-                    r = 114; g = 186; b = 64;
+                    r = 108; g = 176; b = 62;
                 } else if (y < 8) {
                     // Dark base
-                    r = 58; g = 118; b = 30;
+                    r = 54; g = 108; b = 32;
                 }
 
                 setPixel(tile, cx, y, r, g, b, 255);
@@ -745,11 +747,11 @@ public class ProceduralTextureGenerator {
         for (int y = 0; y < TILE_SIZE; y++) {
             for (int x = 0; x < TILE_SIZE; x++) {
                 int grain = hash(x, y, 5050) % 100;
-                int r = 228, g = 226, b = 218;
+                int r = 226, g = 222, b = 212;
                 if (grain < 20) {
-                    r = 212; g = 210; b = 202; // Shadow streak
+                    r = 210; g = 206; b = 194; // Warm shadow streak
                 } else if (grain > 80) {
-                    r = 240; g = 238; b = 232; // Pure white highlight
+                    r = 238; g = 234; b = 224; // Soft cream highlight
                 }
                 setPixel(tile, x, y, r, g, b, 255);
             }
@@ -776,11 +778,11 @@ public class ProceduralTextureGenerator {
 
                     int r, g, b;
                     if (dy == 0 || dy == mh - 1 || dx == 0 || dx == mw - 1) {
-                        // Gray rim
-                        r = 68; g = 68; b = 72;
+                        // Soft warm gray rim
+                        r = 86; g = 82; b = 78;
                     } else {
-                        // Deep charcoal core
-                        r = 28; g = 28; b = 30;
+                        // Soft charcoal-brown core
+                        r = 40; g = 37; b = 35;
                     }
                     setPixel(tile, px, py, r, g, b, 255);
                 }
@@ -922,11 +924,11 @@ public class ProceduralTextureGenerator {
     // 21: Diorite (High-contrast coarse intrusive rock with stark white/pale feldspar and dark hornblende chunks)
     private static void generateDiorite(byte[] tile, Random rand) {
         final int[][] PALETTE = {
-            {55, 55, 58},    // 0: Dark hornblende / pyroxene spot
-            {92, 92, 96},    // 1: Medium gray shadow ring
-            {152, 152, 156}, // 2: Light gray transition
-            {190, 190, 195}, // 3: Stark white/off-white plagioclase feldspar
-            {228, 228, 232}  // 4: Brilliant white quartz highlight
+            {70, 69, 70},    // 0: Hornblende / pyroxene spot (softened contrast)
+            {106, 105, 106}, // 1: Medium gray shadow ring
+            {154, 152, 152}, // 2: Warm light gray transition
+            {186, 184, 182}, // 3: Soft alabaster feldspar
+            {214, 212, 208}  // 4: Muted quartz highlight
         };
 
         for (int y = 0; y < TILE_SIZE; y++) {
@@ -973,11 +975,11 @@ public class ProceduralTextureGenerator {
     // 22: Birch Leaves (Luminous, delicate, light yellowish-green fluttering broadleaf foliage)
     private static void generateBirchLeaves(byte[] tile, Random rand) {
         final int[][] PALETTE = {
-            {52, 92, 28},    // 0: Deep olive shadow
-            {74, 128, 42},   // 1: Dark leaf body
-            {102, 168, 56},  // 2: Base luminous birch green
-            {132, 198, 72},  // 3: Sunlit yellow-green fleck
-            {160, 224, 94}   // 4: Bright golden-green highlight
+            {56, 88, 30},    // 0: Deep olive shadow
+            {76, 122, 42},   // 1: Dark leaf body
+            {102, 160, 56},  // 2: Base warm birch green
+            {128, 188, 72},  // 3: Sunlit yellow-green fleck
+            {154, 212, 92}   // 4: Warm golden-green highlight
         };
 
         for (int y = 0; y < TILE_SIZE; y++) {
@@ -1112,11 +1114,11 @@ public class ProceduralTextureGenerator {
     // 25: Spruce Leaves (Coniferous evergreen pine needles with cool blue-green hue & needle hatching)
     private static void generateSpruceLeaves(byte[] tile, Random rand) {
         final int[][] PALETTE = {
-            {24, 48, 30},   // 0: Deep boreal pine shadow
-            {34, 68, 44},   // 1: Dark needle body
-            {48, 92, 60},   // 2: Base cool evergreen spruce green
-            {68, 120, 80},  // 3: Blue-green needle highlight
-            {92, 148, 102}  // 4: Frosty needle tip
+            {28, 54, 38},   // 0: Deep boreal pine shadow (lifted slightly for readability)
+            {38, 74, 52},   // 1: Dark needle body
+            {52, 96, 68},   // 2: Base cool evergreen spruce green
+            {72, 122, 88},  // 3: Blue-green needle highlight
+            {94, 148, 110}  // 4: Soft frosty needle tip
         };
 
         for (int y = 0; y < TILE_SIZE; y++) {
@@ -1249,11 +1251,11 @@ public class ProceduralTextureGenerator {
     // 28: Dark Oak Leaves (Deep, shadowy emerald-forest green canopy with high density & thick shade)
     private static void generateDarkOakLeaves(byte[] tile, Random rand) {
         final int[][] PALETTE = {
-            {18, 38, 14},   // 0: Deep shadowy forest floor shadow
-            {28, 58, 22},   // 1: Heavy dark foliage
-            {40, 80, 32},   // 2: Rich dark emerald base
-            {56, 104, 44},  // 3: Dense canopy midtone
-            {74, 126, 56}   // 4: Canopy sunlit rim
+            {22, 44, 18},   // 0: Deep forest canopy shadow (lifted slightly)
+            {32, 62, 26},   // 1: Heavy dark foliage
+            {44, 84, 36},   // 2: Rich dark emerald base
+            {60, 108, 46},  // 3: Dense canopy midtone
+            {76, 128, 58}   // 4: Canopy sunlit rim
         };
 
         for (int y = 0; y < TILE_SIZE; y++) {

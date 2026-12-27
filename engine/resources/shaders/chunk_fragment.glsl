@@ -37,6 +37,7 @@ uniform float uWaterSpecularPower;
 uniform float uWaterSpecularStrength;
 uniform float uWaterAbsorptionMu;
 uniform float uAoMinClamp;
+uniform int uM3SurfaceVariation; // 0 = off, 1 = M3 analytical world-space tonal/strata variation
 
 out vec4 fragColor;
 
@@ -82,6 +83,34 @@ void main() {
     vec3 finalLight = totalIllum * clampedAO;
 
     vec3 linearAlbedo = texColor.rgb;
+
+    // M3 analytical world-space tonal & geological strata variation (fast trig, zero atlas/vertex cost)
+    // Replaces 16-tap 3D value noise (which cost ~0.70ms/frame) with cheap continuous sine harmonics.
+    if (uM3SurfaceVariation == 1 && uIsWater == 0) {
+        float nMacro = clamp(0.5 + 0.28 * sin(vWorldPos.x * 0.075 + vWorldPos.z * 0.048)
+                                 + 0.22 * cos(vWorldPos.z * 0.105 - vWorldPos.x * 0.058 + vWorldPos.y * 0.07), 0.0, 1.0);
+        float nMid = clamp(0.5 + 0.26 * sin(vWorldPos.x * 0.24 - vWorldPos.z * 0.19 + 1.4)
+                               + 0.24 * cos(vWorldPos.z * 0.28 + vWorldPos.y * 0.21 - 0.8), 0.0, 1.0);
+        float combined = nMacro * 0.65 + nMid * 0.35;
+
+        // Restrained painterly value drift (~ +-9.5%)
+        float valueMod = 0.905 + combined * 0.190;
+
+        // Subtle horizontal geological strata on steep/vertical cliff faces
+        float cliffMask = 1.0 - smoothstep(0.25, 0.65, abs(norm.y));
+        float strataWave = sin(vWorldPos.y * 0.46 + nMacro * 3.2);
+        float strataMod = 1.0 + strataWave * 0.090 * cliffMask;
+
+        // Gentle warm/cool mineral tint drift (~ +-4.5%)
+        vec3 tintDrift = mix(vec3(0.950, 0.985, 1.045), vec3(1.050, 1.005, 0.940), nMacro);
+
+        // Subtle sunlit/lush variation on greenish meadow & canopy foliage
+        float greenMask = smoothstep(0.01, 0.055, linearAlbedo.g - linearAlbedo.r * 1.15);
+        vec3 grassShift = mix(vec3(0.92, 0.98, 1.08), vec3(1.12, 1.03, 0.84), nMid);
+        tintDrift = mix(tintDrift, grassShift, greenMask * 0.55);
+
+        linearAlbedo *= valueMod * strataMod * tintDrift;
+    }
     vec3 linearRadiance;
     float waterAlpha = 1.0;
     float waterDepth = 0.0;

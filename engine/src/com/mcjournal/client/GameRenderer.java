@@ -185,6 +185,7 @@ public class GameRenderer {
             chunkShader.setUniform("uWaterSpecularStrength", RenderingConfig.WATER_SPECULAR_STRENGTH);
             chunkShader.setUniform("uWaterAbsorptionMu", RenderingConfig.WATER_ABSORPTION_MU);
             chunkShader.setUniform("uAoMinClamp", RenderingConfig.aoMinClamp);
+            chunkShader.setUniform("uM3SurfaceVariation", RenderingConfig.m3SurfaceVariationEnabled ? 1 : 0);
 
             // 1. Render Solid Geometry
             chunkShader.setUniform("uIsWater", 0);

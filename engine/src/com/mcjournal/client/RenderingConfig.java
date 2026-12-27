@@ -31,6 +31,8 @@ public class RenderingConfig {
     public static boolean m2CloudsEnabled = true;
     /** Enables M2.3 atmospheric distance fog (aerial perspective, sun in-scattering, valley mist). */
     public static boolean m2AtmosphericFogEnabled = true;
+    /** Enables M3 subtle world-space low-frequency tonal & strata variation on solid/cutout terrain. */
+    public static boolean m3SurfaceVariationEnabled = true;
 
     // ==========================================
     // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)

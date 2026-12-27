@@ -108,6 +108,7 @@ public class VisualCaptureHarness {
         Boolean m2SkyOverride = null;
         Boolean m2CloudsOverride = null;
         Boolean m2FogOverride = null;
+        Boolean m3VariationOverride = null;
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if ("--verify-repro".equalsIgnoreCase(arg)) {
@@ -126,6 +127,8 @@ public class VisualCaptureHarness {
                 m2CloudsOverride = parseToggle(args[++i], "--m2-clouds");
             } else if ("--m2-fog".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 m2FogOverride = parseToggle(args[++i], "--m2-fog");
+            } else if ("--m3-variation".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                m3VariationOverride = parseToggle(args[++i], "--m3-variation");
             }
         }
         float prevAo = RenderingConfig.aoMinClamp;
@@ -133,6 +136,7 @@ public class VisualCaptureHarness {
         boolean prevM2Sky = RenderingConfig.m2StylizedSkyEnabled;
         boolean prevM2Clouds = RenderingConfig.m2CloudsEnabled;
         boolean prevM2Fog = RenderingConfig.m2AtmosphericFogEnabled;
+        boolean prevM3Var = RenderingConfig.m3SurfaceVariationEnabled;
         if (aoOverride != null) {
             RenderingConfig.aoMinClamp = aoOverride;
         }
@@ -145,6 +149,9 @@ public class VisualCaptureHarness {
         if (m2FogOverride != null) {
             RenderingConfig.m2AtmosphericFogEnabled = m2FogOverride;
         }
+        if (m3VariationOverride != null) {
+            RenderingConfig.m3SurfaceVariationEnabled = m3VariationOverride;
+        }
         RenderingConfig.fixedAnimationTime = 0.0f; // Freeze animation clock for pixel-identical captures
 
         Path outDir = OUT_ROOT.resolve(label);
@@ -156,7 +163,8 @@ public class VisualCaptureHarness {
             + " | FOV=" + FOV + " | aoMinClamp=" + RenderingConfig.aoMinClamp + " | fixedTime=0.0");
         System.out.println("  M2 toggles: sky=" + RenderingConfig.m2StylizedSkyEnabled
             + " | clouds=" + RenderingConfig.m2CloudsEnabled
-            + " | fog=" + RenderingConfig.m2AtmosphericFogEnabled);
+            + " | fog=" + RenderingConfig.m2AtmosphericFogEnabled
+            + " | M3 variation=" + RenderingConfig.m3SurfaceVariationEnabled);
         System.out.println("=========================================================================");
 
         // Discover canonical viewpoints deterministically using TerrainGenerator
@@ -309,6 +317,7 @@ public class VisualCaptureHarness {
             RenderingConfig.m2StylizedSkyEnabled = prevM2Sky;
             RenderingConfig.m2CloudsEnabled = prevM2Clouds;
             RenderingConfig.m2AtmosphericFogEnabled = prevM2Fog;
+            RenderingConfig.m3SurfaceVariationEnabled = prevM3Var;
             deleteDirectory(new File("saves/" + TEMP_WORLD_NAME));
         }
     }
@@ -692,9 +701,10 @@ public class VisualCaptureHarness {
         sb.append("- **Load Radius:** `").append(CHUNK_LOAD_RADIUS).append("` chunks synchronously meshed/uploaded before each shot\n");
         sb.append("- **Timing:** `").append(WARMUP_FRAMES).append("` warmup + `").append(TIMED_FRAMES).append("` timed frames (`glFinish()`)\n");
         sb.append("- **AO Min Clamp:** `").append(RenderingConfig.aoMinClamp).append("` | **Fixed Animation Time:** `").append(RenderingConfig.fixedAnimationTime).append("`\n");
-        sb.append("- **M2 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
+        sb.append("- **M2/M3 Feature Toggles:** `sky=").append(RenderingConfig.m2StylizedSkyEnabled)
           .append("` | `clouds=").append(RenderingConfig.m2CloudsEnabled)
-          .append("` | `fog=").append(RenderingConfig.m2AtmosphericFogEnabled).append("`\n");
+          .append("` | `fog=").append(RenderingConfig.m2AtmosphericFogEnabled)
+          .append("` | `m3Var=").append(RenderingConfig.m3SurfaceVariationEnabled).append("`\n");
         sb.append("- **GL Renderer:** `").append(glGetString(GL_RENDERER)).append("` (`").append(glGetString(GL_VERSION)).append("`)\n\n");
 
         sb.append("## Canonical Viewpoints & Frame Times\n\n");
