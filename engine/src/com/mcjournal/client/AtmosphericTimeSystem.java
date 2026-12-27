@@ -4,12 +4,18 @@ import org.joml.Vector3f;
 
 /**
  * AtmosphericTimeSystem manages the continuous 24,000 tick Minecraft Day/Night Cycle,
- * astronomical solar orbital kinematics, and dynamic atmospheric lighting interpolation.
+ * astronomical solar orbital kinematics aligned with {@link com.mcjournal.world.time.WorldClock},
+ * and dynamic atmospheric lighting interpolation.
+ *
+ * Tick semantics (matching WorldClock):
+ * - 0      (dayFraction 0.00) = 06:00 Dawn / Sunrise
+ * - 6,000  (dayFraction 0.25) = 12:00 Midday / High Noon
+ * - 12,000 (dayFraction 0.50) = 18:00 Dusk / Sunset
+ * - 18,000 (dayFraction 0.75) = 00:00 Midnight
  */
 public class AtmosphericTimeSystem {
-    // Continuous Solar Orbital Cycle (0.0 = Noon, 0.25 = Sunset, 0.5 = Midnight, 0.75 = Sunrise)
     private final com.mcjournal.world.time.WorldClock clock = new com.mcjournal.world.time.WorldClock(6000.0);
-    private double worldTimeTicks = 6000.0; // Day 1 Mid-Morning baseline
+    private double worldTimeTicks = 6000.0; // Day 1 High Noon baseline
 
     private final Vector3f sunDir = new Vector3f();
     private final Vector3f directLightColor = new Vector3f();
@@ -20,8 +26,13 @@ public class AtmosphericTimeSystem {
     private final Vector3f sunColor = new Vector3f();
     private final Vector3f underwaterFogColor = new Vector3f();
 
+    // Reusable scratch vectors (avoids per-frame allocations)
+    private final Vector3f tmpDay = new Vector3f();
+    private final Vector3f tmpSunset = new Vector3f();
+    private final Vector3f tmpNight = new Vector3f();
+
     public AtmosphericTimeSystem() {
-        update(0.0, true, true); // Initialize lighting vectors for baseline time
+        update(0.0, true, true);
     }
 
     public void update(double deltaTime, boolean inWorld, boolean isPaused) {
@@ -32,8 +43,8 @@ public class AtmosphericTimeSystem {
 
         float dayFraction = (float) ((worldTimeTicks % 24000.0) / 24000.0);
 
-        // Astronomical solar orbital angle
-        float sunAngle = (dayFraction * 2.0f * (float) Math.PI) - ((float) Math.PI / 2.0f);
+        // Solar orbital angle aligned with WorldClock (0 = dawn 06:00, 6000 = noon 12:00, 12000 = dusk 18:00, 18000 = midnight 00:00)
+        float sunAngle = dayFraction * 2.0f * (float) Math.PI;
         float sinElev = (float) Math.sin(sunAngle);
         float cosElev = (float) Math.cos(sunAngle);
 
@@ -41,48 +52,45 @@ public class AtmosphericTimeSystem {
         float sunElevation = sunDir.y;
 
         // Smooth continuous interpolation between Day, Sunset, and Night states
-        // Day factor: 1.0 at high noon, 0.0 below elevation 0.05
         float dayWeight = smoothstep(0.05f, 0.35f, sunElevation);
 
-        // Twilight / Sunset factor: Peaks around elevation 0.0, zero at noon & midnight
         float twilightWeight = (1.0f - Math.abs(sunElevation - 0.05f) / 0.30f);
         twilightWeight = Math.clamp(twilightWeight, 0.0f, 1.0f);
         twilightWeight = smoothstep(0.0f, 1.0f, twilightWeight) * (1.0f - dayWeight);
 
-        // Night weight: Remaining weight when sun is below horizon
         float nightWeight = Math.clamp(1.0f - dayWeight - twilightWeight, 0.0f, 1.0f);
 
         // 1. Direct Sun / Moon Illuminance
-        Vector3f dayDirect = new Vector3f(RenderingConfig.DAY_SUN_COLOR).mul(RenderingConfig.DAY_SUN_INTENSITY);
-        Vector3f sunsetDirect = new Vector3f(RenderingConfig.SUNSET_SUN_COLOR).mul(RenderingConfig.SUNSET_SUN_INTENSITY);
-        Vector3f nightDirect = new Vector3f(RenderingConfig.NIGHT_MOON_COLOR).mul(RenderingConfig.NIGHT_MOON_INTENSITY);
+        tmpDay.set(RenderingConfig.DAY_SUN_COLOR).mul(RenderingConfig.DAY_SUN_INTENSITY);
+        tmpSunset.set(RenderingConfig.SUNSET_SUN_COLOR).mul(RenderingConfig.SUNSET_SUN_INTENSITY);
+        tmpNight.set(RenderingConfig.NIGHT_MOON_COLOR).mul(RenderingConfig.NIGHT_MOON_INTENSITY);
 
         directLightColor.set(
-            dayDirect.x * dayWeight + sunsetDirect.x * twilightWeight + nightDirect.x * nightWeight,
-            dayDirect.y * dayWeight + sunsetDirect.y * twilightWeight + nightDirect.y * nightWeight,
-            dayDirect.z * dayWeight + sunsetDirect.z * twilightWeight + nightDirect.z * nightWeight
+            tmpDay.x * dayWeight + tmpSunset.x * twilightWeight + tmpNight.x * nightWeight,
+            tmpDay.y * dayWeight + tmpSunset.y * twilightWeight + tmpNight.y * nightWeight,
+            tmpDay.z * dayWeight + tmpSunset.z * twilightWeight + tmpNight.z * nightWeight
         );
 
         // 2. Hemisphere Sky Ambient
-        Vector3f daySky = new Vector3f(RenderingConfig.DAY_SKY_AMBIENT_COLOR).mul(RenderingConfig.DAY_SKY_AMBIENT_STRENGTH);
-        Vector3f sunsetSky = new Vector3f(RenderingConfig.SUNSET_SKY_AMBIENT_COLOR).mul(RenderingConfig.SUNSET_SKY_AMBIENT_STRENGTH);
-        Vector3f nightSky = new Vector3f(RenderingConfig.NIGHT_SKY_AMBIENT_COLOR).mul(RenderingConfig.NIGHT_SKY_AMBIENT_STRENGTH);
+        tmpDay.set(RenderingConfig.DAY_SKY_AMBIENT_COLOR).mul(RenderingConfig.DAY_SKY_AMBIENT_STRENGTH);
+        tmpSunset.set(RenderingConfig.SUNSET_SKY_AMBIENT_COLOR).mul(RenderingConfig.SUNSET_SKY_AMBIENT_STRENGTH);
+        tmpNight.set(RenderingConfig.NIGHT_SKY_AMBIENT_COLOR).mul(RenderingConfig.NIGHT_SKY_AMBIENT_STRENGTH);
 
         skyAmbientColor.set(
-            daySky.x * dayWeight + sunsetSky.x * twilightWeight + nightSky.x * nightWeight,
-            daySky.y * dayWeight + sunsetSky.y * twilightWeight + nightSky.y * nightWeight,
-            daySky.z * dayWeight + sunsetSky.z * twilightWeight + nightSky.z * nightWeight
+            tmpDay.x * dayWeight + tmpSunset.x * twilightWeight + tmpNight.x * nightWeight,
+            tmpDay.y * dayWeight + tmpSunset.y * twilightWeight + tmpNight.y * nightWeight,
+            tmpDay.z * dayWeight + tmpSunset.z * twilightWeight + tmpNight.z * nightWeight
         );
 
         // 3. Hemisphere Ground Ambient
-        Vector3f dayGround = new Vector3f(RenderingConfig.DAY_GROUND_AMBIENT_COLOR).mul(RenderingConfig.DAY_GROUND_AMBIENT_STRENGTH);
-        Vector3f sunsetGround = new Vector3f(RenderingConfig.SUNSET_GROUND_AMBIENT_COLOR).mul(RenderingConfig.SUNSET_GROUND_AMBIENT_STRENGTH);
-        Vector3f nightGround = new Vector3f(RenderingConfig.NIGHT_GROUND_AMBIENT_COLOR).mul(RenderingConfig.NIGHT_GROUND_AMBIENT_STRENGTH);
+        tmpDay.set(RenderingConfig.DAY_GROUND_AMBIENT_COLOR).mul(RenderingConfig.DAY_GROUND_AMBIENT_STRENGTH);
+        tmpSunset.set(RenderingConfig.SUNSET_GROUND_AMBIENT_COLOR).mul(RenderingConfig.SUNSET_GROUND_AMBIENT_STRENGTH);
+        tmpNight.set(RenderingConfig.NIGHT_GROUND_AMBIENT_COLOR).mul(RenderingConfig.NIGHT_GROUND_AMBIENT_STRENGTH);
 
         groundAmbientColor.set(
-            dayGround.x * dayWeight + sunsetGround.x * twilightWeight + nightGround.x * nightWeight,
-            dayGround.y * dayWeight + sunsetGround.y * twilightWeight + nightGround.y * nightWeight,
-            dayGround.z * dayWeight + sunsetGround.z * twilightWeight + nightGround.z * nightWeight
+            tmpDay.x * dayWeight + tmpSunset.x * twilightWeight + tmpNight.x * nightWeight,
+            tmpDay.y * dayWeight + tmpSunset.y * twilightWeight + tmpNight.y * nightWeight,
+            tmpDay.z * dayWeight + tmpSunset.z * twilightWeight + tmpNight.z * nightWeight
         );
 
         // 4. Sky Dome Zenith & Horizon Colors
@@ -106,7 +114,7 @@ public class AtmosphericTimeSystem {
 
         underwaterFogColor.set(
             RenderingConfig.UNDERWATER_DAY_FOG_COLOR.x * dayWeight + RenderingConfig.UNDERWATER_SUNSET_FOG_COLOR.x * twilightWeight + RenderingConfig.UNDERWATER_NIGHT_FOG_COLOR.x * nightWeight,
-            RenderingConfig.UNDERWATER_DAY_FOG_COLOR.y * dayWeight + RenderingConfig.UNDERWATER_SUNSET_FOG_COLOR.y * twilightWeight + RenderingConfig.UNDERWATER_NIGHT_FOG_COLOR.z * nightWeight,
+            RenderingConfig.UNDERWATER_DAY_FOG_COLOR.y * dayWeight + RenderingConfig.UNDERWATER_SUNSET_FOG_COLOR.y * twilightWeight + RenderingConfig.UNDERWATER_NIGHT_FOG_COLOR.y * nightWeight,
             RenderingConfig.UNDERWATER_DAY_FOG_COLOR.z * dayWeight + RenderingConfig.UNDERWATER_SUNSET_FOG_COLOR.z * twilightWeight + RenderingConfig.UNDERWATER_NIGHT_FOG_COLOR.z * nightWeight
         );
 
@@ -119,7 +127,10 @@ public class AtmosphericTimeSystem {
         return t * t * (3.0f - 2.0f * t);
     }
 
-    public boolean isDay() { double cycle = worldTimeTicks % 24000.0; return cycle >= 0.0 && cycle < 12500.0; }
+    public boolean isDay() {
+        double cycle = worldTimeTicks % 24000.0;
+        return cycle >= 0.0 && cycle < 12000.0;
+    }
 
     public double getWorldTimeTicks() {
         return worldTimeTicks;

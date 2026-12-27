@@ -6,7 +6,8 @@ uniform vec3 uSunDir;
 uniform vec3 uZenithColor;
 uniform vec3 uHorizonColor;
 uniform vec3 uSunColor;
-uniform float uTimeOfDay; // 0.0 = Noon, 0.25 = Sunset, 0.5 = Midnight, 0.75 = Sunrise
+uniform float uTimeOfDay; // 0.0 = Dawn (06:00), 0.25 = Noon (12:00), 0.5 = Sunset (18:00), 0.75 = Midnight (00:00)
+uniform float uExposure;
 
 out vec4 fragColor;
 
@@ -31,10 +32,10 @@ void main() {
         skyColor = mix(uHorizonColor, uHorizonColor * 0.65, clamp(-height * 2.5, 0.0, 1.0));
     }
 
-    // 2. Night Sky Stars (Visible when sun is below horizon)
+    // 2. Night Sky Stars (fade in only after sun dips below horizon — no sunset stars)
     float sunElevation = uSunDir.y;
-    if (sunElevation < 0.15 && height > 0.08) {
-        float nightFactor = clamp((0.15 - sunElevation) / 0.30, 0.0, 1.0);
+    if (sunElevation < 0.0 && height > 0.08) {
+        float nightFactor = clamp((0.0 - sunElevation) / 0.25, 0.0, 1.0);
         vec3 starGrid = floor(dir * 220.0);
         float starVal = hash(starGrid);
         if (starVal > 0.988) {
@@ -87,7 +88,11 @@ void main() {
         }
     }
 
-    // Convert linear sky radiance to sRGB for display
-    vec3 displaySky = pow(clamp(skyColor, 0.0, 1.5), vec3(1.0 / 2.2));
+    // Match chunk_fragment.glsl exposure + extended Reinhard tone mapping (W = 1.8) + gamma
+    // so horizon fog blends seamlessly into the sky directly behind it.
+    vec3 exposedSky = skyColor * uExposure;
+    const float W = 1.8;
+    vec3 toneMappedSky = (exposedSky * (vec3(1.0) + exposedSky / (W * W))) / (exposedSky + vec3(1.0));
+    vec3 displaySky = pow(max(toneMappedSky, vec3(0.0)), vec3(1.0 / 2.2));
     fragColor = vec4(displaySky, 1.0);
 }

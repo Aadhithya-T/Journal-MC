@@ -16,6 +16,12 @@ public class RenderingConfig {
     public static final float TONE_MAP_WHITE_POINT = 1.8f;
     public static float exposure = 1.0f;
 
+    /**
+     * Optional animation time override for deterministic visual capture harnesses.
+     * Negative values (default) use real-time GLFW elapsed time during normal gameplay.
+     */
+    public static float fixedAnimationTime = -1.0f;
+
     // ==========================================
     // 2. DAYLIGHT BASELINE ILLUMINATION (UNTOUCHED)
     // ==========================================
@@ -28,8 +34,8 @@ public class RenderingConfig {
     public static final Vector3f DAY_GROUND_AMBIENT_COLOR = new Vector3f(0.38f, 0.36f, 0.32f);
     public static final float DAY_GROUND_AMBIENT_STRENGTH = 0.42f;
 
-    public static final Vector3f DAY_ZENITH_COLOR = new Vector3f(0.20f, 0.44f, 0.86f);
-    public static final Vector3f DAY_HORIZON_COLOR = new Vector3f(0.72f, 0.84f, 0.98f);
+    public static final Vector3f DAY_ZENITH_COLOR = new Vector3f(0.24f, 0.62f, 1.45f);
+    public static final Vector3f DAY_HORIZON_COLOR = new Vector3f(0.90f, 1.12f, 1.42f);
 
     // ==========================================
     // 3. SUNSET / SUNRISE (UNTOUCHED)
@@ -87,7 +93,10 @@ public class RenderingConfig {
     // ==========================================
     // 7. AMBIENT OCCLUSION & FOLIAGE
     // ==========================================
-    public static final float AO_MIN_CLAMP = 0.60f;
+    // Calibrated in Phase 2.5 M1: 0.0 removes artificial double-clamp so GreedySliceMesher's
+    // AO_CURVE [1.0, 0.78, 0.58, 0.42] provides crisp contact depth without crushing blacks.
+    public static float aoMinClamp = 0.0f;
+    public static final float AO_MIN_CLAMP = 0.0f;
     public static final float LEAF_ALPHA_CUTOFF = 0.50f;
 
     // ==========================================

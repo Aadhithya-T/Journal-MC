@@ -236,6 +236,7 @@ public class ChunkRenderer {
     }
 
     public void renderSolid() {
+        glDisable(GL_BLEND);
         glEnable(GL_CULL_FACE);
         glCullFace(GL_BACK);
 
@@ -304,6 +305,9 @@ public class ChunkRenderer {
         }
         glBindVertexArray(0);
         glDepthMask(true);
+        glDisable(GL_BLEND);
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_BACK);
     }
 
     public void renderWater(FrustumCuller culler, boolean isUnderwater) {

@@ -59,8 +59,10 @@ void main() {
     vec3 lightDir = normalize(uSunDir);
 
     // 2. Physical Linear Lighting Calculations
-    // Directional Half-Lambert / Diffuse component
-    float NdotL = clamp(dot(norm, lightDir), 0.0, 1.0);
+    // Soft Half-Lambert wrap for gentle stylized lighting without crushing shadowed faces
+    float rawNdotL = clamp(dot(norm, lightDir), 0.0, 1.0);
+    float halfNdotL = dot(norm, lightDir) * 0.5 + 0.5;
+    float NdotL = mix(rawNdotL, halfNdotL * halfNdotL, 0.50);
     vec3 directIllum = uDirectLightColor * NdotL;
 
     // Environmental Hemisphere Sky Light (Normals pointing up get sky color, down get ground bounce)

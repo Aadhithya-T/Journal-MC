@@ -79,9 +79,14 @@ public class SkyRenderer {
     }
 
     public void render(Camera camera, Vector3f sunDir, Vector3f zenithColor, Vector3f horizonColor, Vector3f sunColor, float timeOfDay) {
+        render(camera, sunDir, zenithColor, horizonColor, sunColor, timeOfDay, RenderingConfig.exposure);
+    }
+
+    public void render(Camera camera, Vector3f sunDir, Vector3f zenithColor, Vector3f horizonColor, Vector3f sunColor, float timeOfDay, float exposure) {
         if (skyVao == 0 || skyShader == null) return;
 
-        // Render behind everything with depth func LEQUAL
+        // Render behind everything with depth func LEQUAL and blending disabled
+        glDisable(GL_BLEND);
         glDepthFunc(GL_LEQUAL);
         glDepthMask(false);
 
@@ -93,6 +98,7 @@ public class SkyRenderer {
         skyShader.setUniform("uHorizonColor", horizonColor);
         skyShader.setUniform("uSunColor", sunColor);
         skyShader.setUniform("uTimeOfDay", timeOfDay);
+        skyShader.setUniform("uExposure", exposure);
 
         glBindVertexArray(skyVao);
         glDrawArrays(GL_TRIANGLES, 0, 36);
@@ -101,7 +107,7 @@ public class SkyRenderer {
         skyShader.unbind();
 
         glDepthMask(true);
-        glDepthFunc(GL_LESS);
+        glDepthFunc(GL_LEQUAL);
     }
 
     public void cleanup() {

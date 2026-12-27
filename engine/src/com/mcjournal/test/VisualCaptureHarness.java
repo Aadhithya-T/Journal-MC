@@ -103,16 +103,29 @@ public class VisualCaptureHarness {
         String label = (args.length > 0 && !args[0].startsWith("--")) ? args[0] : "m0_baseline";
         String compareLabel = (args.length > 1 && !args[1].startsWith("--")) ? args[1] : null;
         boolean verifyRepro = false;
-        for (String arg : args) {
-            if ("--verify-repro".equalsIgnoreCase(arg)) verifyRepro = true;
+        Float aoOverride = null;
+        for (int i = 0; i < args.length; i++) {
+            String arg = args[i];
+            if ("--verify-repro".equalsIgnoreCase(arg)) {
+                verifyRepro = true;
+            } else if ("--ao".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                aoOverride = Float.parseFloat(args[++i]);
+            }
         }
+        float prevAo = RenderingConfig.aoMinClamp;
+        float prevFixedTime = RenderingConfig.fixedAnimationTime;
+        if (aoOverride != null) {
+            RenderingConfig.aoMinClamp = aoOverride;
+        }
+        RenderingConfig.fixedAnimationTime = 0.0f; // Freeze animation clock for pixel-identical captures
 
         Path outDir = OUT_ROOT.resolve(label);
         Files.createDirectories(outDir);
 
         System.out.println("=========================================================================");
         System.out.println("  JOURNAL-MC PHASE 2.5 VISUAL CAPTURE HARNESS (label=" + label + ")");
-        System.out.println("  Seed=" + SEED + " | " + WIDTH + "x" + HEIGHT + " | RD=" + RENDER_DISTANCE + " | FOV=" + FOV);
+        System.out.println("  Seed=" + SEED + " | " + WIDTH + "x" + HEIGHT + " | RD=" + RENDER_DISTANCE
+            + " | FOV=" + FOV + " | aoMinClamp=" + RenderingConfig.aoMinClamp + " | fixedTime=0.0");
         System.out.println("=========================================================================");
 
         // Discover canonical viewpoints deterministically using TerrainGenerator
@@ -237,6 +250,8 @@ public class VisualCaptureHarness {
                 GLFWErrorCallback cb = glfwSetErrorCallback(null);
                 if (cb != null) cb.free();
             }
+            RenderingConfig.aoMinClamp = prevAo;
+            RenderingConfig.fixedAnimationTime = prevFixedTime;
             deleteDirectory(new File("saves/" + TEMP_WORLD_NAME));
         }
     }
@@ -303,34 +318,36 @@ public class VisualCaptureHarness {
         int mtnStandY = Math.max(TerrainGenerator.SEA_LEVEL + 12, gen.computeHeight(mtn[0], mtn[1]) + 10);
         float mtnYaw = yawToward(mtnLookX - mtn[0], mtnLookZ - mtn[1]);
 
-        // Golden hour sun direction at tick 17700: find open plains/water spot with unobstructed sightline toward sun
+        // Align ticks to authoritative WorldClock semantics (0=06:00 dawn, 6000=12:00 noon, 12000=18:00 dusk, 18000=00:00 midnight)
+        // Matching exact sunDir.y values of M0 baseline (old tick - 6000 mod 24000):
+        //   12000 -> 6000 (sunY=0.944), 17700 -> 11700 (sunY=0.095), 4200 -> 22200 (sunY=-0.516),
+        //   10000 -> 4000 (sunY=0.860), 13000 -> 7000 (sunY=0.924)
         AtmosphericTimeSystem tmpTime = new AtmosphericTimeSystem();
-        tmpTime.setWorldTimeTicks(17700.0);
+        tmpTime.setWorldTimeTicks(11700.0);
         tmpTime.update(0.0, true, true);
         Vector3f sunsetDir = new Vector3f(tmpTime.getSunDir());
         float sunsetYaw = yawToward(sunsetDir.x, sunsetDir.z);
         int[] sunsetSpot = findOpenLookSpot(gen, cx0, cz0, 500, sunsetDir.x, sunsetDir.z);
         int sunsetY = Math.max(TerrainGenerator.SEA_LEVEL + 8, gen.computeHeight(sunsetSpot[0], sunsetSpot[1]) + 7);
 
-        // Night moon direction at tick 4200 (moon ~35 deg above horizon so moon disc & stars are framed together)
-        tmpTime.setWorldTimeTicks(4200.0);
+        tmpTime.setWorldTimeTicks(22200.0);
         tmpTime.update(0.0, true, true);
         Vector3f moonDir = new Vector3f(tmpTime.getSunDir()).negate();
         float nightYaw = yawToward(moonDir.x, moonDir.z);
 
         return List.of(
             new Viewpoint("01_plains_day", "Open meadow, river, trees, sky horizon & fog (noon)",
-                plains[0] + 0.5f, plainsY + 6.0f, plains[1] + 0.5f, 35.0f, 8.0f, 12000.0),
+                plains[0] + 0.5f, plainsY + 6.0f, plains[1] + 0.5f, 35.0f, 8.0f, 6000.0),
             new Viewpoint("02_golden_hour", "Open sunset horizon, sun disc, water & terrain silhouette",
-                sunsetSpot[0] + 0.5f, sunsetY, sunsetSpot[1] + 0.5f, sunsetYaw, -3.0f, 17700.0),
+                sunsetSpot[0] + 0.5f, sunsetY, sunsetSpot[1] + 0.5f, sunsetYaw, -3.0f, 11700.0),
             new Viewpoint("03_night_atmosphere", "Stars, moon disc, night fog & held viewmodel",
-                plains[0] + 0.5f, plainsY + 4.0f, plains[1] + 0.5f, nightYaw, -18.0f, 4200.0),
+                plains[0] + 0.5f, plainsY + 4.0f, plains[1] + 0.5f, nightYaw, -18.0f, 22200.0),
             new Viewpoint("04_forest_foliage", "Forest canopy, leaf cutout, tall grass & AO",
-                forest[0] + 0.5f, forestY + 4.0f, forest[1] + 0.5f, 120.0f, 6.0f, 10000.0),
+                forest[0] + 0.5f, forestY + 4.0f, forest[1] + 0.5f, 120.0f, 6.0f, 4000.0),
             new Viewpoint("05_shoreline_water", "Open sandy shoreline, shallow riverbed & deep water",
-                shore[0] + 0.5f, shoreGroundY + 5.0f, shore[1] + 0.5f, shoreYaw, 20.0f, 12000.0),
+                shore[0] + 0.5f, shoreGroundY + 5.0f, shore[1] + 0.5f, shoreYaw, 20.0f, 6000.0),
             new Viewpoint("06_mountain_cave_edge", "Craggy mountain peaks, ridge silhouette & valley depth",
-                mtn[0] + 0.5f, mtnStandY, mtn[1] + 0.5f, mtnYaw, -2.0f, 13000.0)
+                mtn[0] + 0.5f, mtnStandY, mtn[1] + 0.5f, mtnYaw, -2.0f, 7000.0)
         );
     }
 
@@ -493,9 +510,9 @@ public class VisualCaptureHarness {
         timeSystem.update(0.0, true, true);
         Vector3f sunDir = new Vector3f(timeSystem.getSunDir());
 
-        // Warmup frames (chunks already pre-loaded before Pass 1)
+        // Warmup frames (deltaTime=0.0 freezes hand idle breathing bob for pixel-identical captures)
         for (int i = 0; i < WARMUP_FRAMES; i++) {
-            renderer.render(0.016, 1.0f, session, timeSystem, player, camera, screenManager, window, input, 60, settings);
+            renderer.render(0.0, 1.0f, session, timeSystem, player, camera, screenManager, window, input, 60, settings);
         }
         glFinish();
 
@@ -503,7 +520,7 @@ public class VisualCaptureHarness {
         long[] samples = new long[TIMED_FRAMES];
         for (int i = 0; i < TIMED_FRAMES; i++) {
             long t0 = System.nanoTime();
-            renderer.render(0.016, 1.0f, session, timeSystem, player, camera, screenManager, window, input, 60, settings);
+            renderer.render(0.0, 1.0f, session, timeSystem, player, camera, screenManager, window, input, 60, settings);
             glFinish();
             samples[i] = System.nanoTime() - t0;
         }
@@ -611,6 +628,7 @@ public class VisualCaptureHarness {
           .append("` | **FOV:** `").append(FOV).append("°` | **Fog Mode:** `Fancy`\n");
         sb.append("- **Load Radius:** `").append(CHUNK_LOAD_RADIUS).append("` chunks synchronously meshed/uploaded before each shot\n");
         sb.append("- **Timing:** `").append(WARMUP_FRAMES).append("` warmup + `").append(TIMED_FRAMES).append("` timed frames (`glFinish()`)\n");
+        sb.append("- **AO Min Clamp:** `").append(RenderingConfig.aoMinClamp).append("` | **Fixed Animation Time:** `").append(RenderingConfig.fixedAnimationTime).append("`\n");
         sb.append("- **GL Renderer:** `").append(glGetString(GL_RENDERER)).append("` (`").append(glGetString(GL_VERSION)).append("`)\n\n");
 
         sb.append("## Canonical Viewpoints & Frame Times\n\n");

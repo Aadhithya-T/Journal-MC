@@ -27,6 +27,7 @@ public class GameRenderer {
 
     private ShaderProgram chunkShader;
     private final FrustumCuller frustumCuller = new FrustumCuller();
+    private final Vector3f effectiveSunDir = new Vector3f();
 
     public void init() {
         guiRenderer = new GuiRenderer();
@@ -82,14 +83,23 @@ public class GameRenderer {
         if (worldSession != null && worldSession.isInWorld() && worldSession.getChunkManager() != null) {
             worldSession.prepareRender(chunkRenderer);
 
+            int renderDist = worldSession.getChunkManager().getRenderDistance();
+            float requiredFar = Math.max(350.0f, renderDist * 16.0f + 96.0f);
+            if (Math.abs(camera.getFar() - requiredFar) > 0.5f) {
+                camera.setFar(requiredFar);
+                camera.updateProjection(window.getAspectRatio());
+            }
+
             Vector3f eyePos = player.getEyePosition(partialTick);
             camera.setPosition(eyePos.x, eyePos.y, eyePos.z);
             camera.setRoll(0.0f);
             camera.updateView();
             frustumCuller.update(camera.getProjectionMatrix(), camera.getViewMatrix());
-            chunkRenderer.updateVisibility(frustumCuller, eyePos.x, eyePos.z, worldSession.getChunkManager().getRenderDistance());
+            chunkRenderer.updateVisibility(frustumCuller, eyePos.x, eyePos.z, renderDist);
 
-            float curTime = (float) glfwGetTime();
+            float curTime = (RenderingConfig.fixedAnimationTime >= 0.0f)
+                ? RenderingConfig.fixedAnimationTime
+                : (float) glfwGetTime();
             float timeOfDayFraction = (float) (timeSystem.getWorldTimeTicks() / 24000.0);
 
             // Check if player's camera eye position is submerged in water
@@ -98,16 +108,32 @@ public class GameRenderer {
             int eyeBlockZ = (int) Math.floor(eyePos.z);
             boolean isUnderwater = worldSession.getChunkManager().getBlockStateAt(eyeBlockX, eyeBlockY, eyeBlockZ).isWater();
 
-            // Calibrate atmospheric horizon fog
-            float curFogStart = isUnderwater ? RenderingConfig.UNDERWATER_FOG_START : Math.max(32.0f, (worldSession.getChunkManager().getRenderDistance() - 2.5f) * 16.0f);
-            float curFogEnd = isUnderwater ? RenderingConfig.UNDERWATER_FOG_END : (worldSession.getChunkManager().getRenderDistance() - 0.5f) * 16.0f;
+            // Calibrate atmospheric horizon fog (respects GameSettings.fogMode)
+            float curFogStart;
+            float curFogEnd;
+            if (isUnderwater) {
+                curFogStart = RenderingConfig.UNDERWATER_FOG_START;
+                curFogEnd = RenderingConfig.UNDERWATER_FOG_END;
+            } else if (settings != null && settings.fogMode == 2) {
+                // Fog OFF: push beyond camera far plane
+                curFogStart = requiredFar + 100.0f;
+                curFogEnd = requiredFar + 200.0f;
+            } else if (settings != null && settings.fogMode == 1) {
+                // Fast fog: slightly closer start/end
+                curFogStart = Math.max(24.0f, (renderDist - 3.5f) * 16.0f);
+                curFogEnd = Math.max(curFogStart + 16.0f, (renderDist - 1.0f) * 16.0f);
+            } else {
+                // Fancy fog (default)
+                curFogStart = Math.max(32.0f, (renderDist - 2.5f) * 16.0f);
+                curFogEnd = Math.max(curFogStart + 16.0f, (renderDist - 0.5f) * 16.0f);
+            }
             Vector3f curFogColor = isUnderwater ? timeSystem.getUnderwaterFogColor() : timeSystem.getHorizonColor();
 
-            // 1. Render Sky Gradient, Sun, Moon & Stars
+            // 1. Render Sky Gradient, Sun, Moon & Stars (shares exposure + tone mapping with chunk fog)
             if (isUnderwater) {
-                skyRenderer.render(camera, timeSystem.getSunDir(), timeSystem.getUnderwaterFogColor(), timeSystem.getUnderwaterFogColor(), timeSystem.getSunColor(), timeOfDayFraction);
+                skyRenderer.render(camera, timeSystem.getSunDir(), timeSystem.getUnderwaterFogColor(), timeSystem.getUnderwaterFogColor(), timeSystem.getSunColor(), timeOfDayFraction, RenderingConfig.exposure);
             } else {
-                skyRenderer.render(camera, timeSystem.getSunDir(), timeSystem.getZenithColor(), timeSystem.getHorizonColor(), timeSystem.getSunColor(), timeOfDayFraction);
+                skyRenderer.render(camera, timeSystem.getSunDir(), timeSystem.getZenithColor(), timeSystem.getHorizonColor(), timeSystem.getSunColor(), timeOfDayFraction, RenderingConfig.exposure);
             }
 
             // 2. Render 3D Voxel World With Unified Lighting & Fresnel Water
@@ -117,7 +143,12 @@ public class GameRenderer {
             chunkShader.setUniform("uProjection", camera.getProjectionMatrix());
             chunkShader.setUniform("uView", camera.getViewMatrix());
             Vector3f sunDir = timeSystem.getSunDir();
-            chunkShader.setUniform("uSunDir", (sunDir.y >= -0.05f) ? sunDir : new Vector3f(sunDir).negate());
+            if (sunDir.y >= -0.05f) {
+                effectiveSunDir.set(sunDir);
+            } else {
+                effectiveSunDir.set(sunDir).negate();
+            }
+            chunkShader.setUniform("uSunDir", effectiveSunDir);
             chunkShader.setUniform("uDirectLightColor", timeSystem.getDirectLightColor());
             chunkShader.setUniform("uSkyAmbientColor", timeSystem.getSkyAmbientColor());
             chunkShader.setUniform("uGroundAmbientColor", timeSystem.getGroundAmbientColor());
@@ -130,7 +161,7 @@ public class GameRenderer {
             chunkShader.setUniform("uDebugMode", RenderingConfig.currentDebugMode);
             chunkShader.setUniform("uIsUnderwater", isUnderwater ? 1 : 0);
 
-            // Water uniforms from RenderingConfig
+            // Water parameters from RenderingConfig
             chunkShader.setUniform("uWaterShallowColor", RenderingConfig.WATER_SHALLOW_COLOR);
             chunkShader.setUniform("uWaterMidColor", RenderingConfig.WATER_MID_COLOR);
             chunkShader.setUniform("uWaterDeepColor", RenderingConfig.WATER_DEEP_COLOR);
@@ -138,7 +169,7 @@ public class GameRenderer {
             chunkShader.setUniform("uWaterSpecularPower", RenderingConfig.WATER_SPECULAR_POWER);
             chunkShader.setUniform("uWaterSpecularStrength", RenderingConfig.WATER_SPECULAR_STRENGTH);
             chunkShader.setUniform("uWaterAbsorptionMu", RenderingConfig.WATER_ABSORPTION_MU);
-            chunkShader.setUniform("uAoMinClamp", RenderingConfig.AO_MIN_CLAMP);
+            chunkShader.setUniform("uAoMinClamp", RenderingConfig.aoMinClamp);
 
             // 1. Render Solid Geometry
             chunkShader.setUniform("uIsWater", 0);
@@ -149,8 +180,8 @@ public class GameRenderer {
             chunkShader.setUniform("uIsCutout", 1);
             chunkRenderer.renderCutout();
 
-            // 3. Render Dropped 3D Item Entities
-            chunkShader.setUniform("uIsCutout", 0);
+            // 3. Render Dropped 3D Item Entities (keep cutout alpha discard active for dropped plants)
+            chunkShader.setUniform("uIsCutout", 1);
             worldSession.getItemEntityManager().render(chunkShader, camera, partialTick);
 
             // 4. Render Water Geometry
@@ -177,7 +208,7 @@ public class GameRenderer {
                 handRenderer.update((float) deltaTime, player);
                 handRenderer.render(camera, player, atlas, timeSystem.getSunDir(),
                         timeSystem.getDirectLightColor(), timeSystem.getSkyAmbientColor(),
-                        timeSystem.getGroundAmbientColor(), window.getAspectRatio());
+                        timeSystem.getGroundAmbientColor(), window.getAspectRatio(), RenderingConfig.exposure);
             }
 
             // 5. In-Game HUD (Rendered in logical GUI coordinates)
