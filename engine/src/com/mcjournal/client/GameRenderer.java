@@ -38,6 +38,14 @@ public class GameRenderer {
     private final Vector3f biomeAntiSolar = new Vector3f();
     private final Vector3f biomeFog = new Vector3f();
     private final org.joml.Vector2f biomeMapOriginVec = new org.joml.Vector2f();
+    private final Vector3f handDirectLight = new Vector3f();
+    private final Vector3f handSkyAmbient = new Vector3f();
+    private final Vector3f handGroundAmbient = new Vector3f();
+    private int lastEyeSkyX = Integer.MIN_VALUE;
+    private int lastEyeSkyY = Integer.MIN_VALUE;
+    private int lastEyeSkyZ = Integer.MIN_VALUE;
+    private com.mcjournal.ChunkManager lastEyeSkyCm = null;
+    private float currentEyeSkyVis = 1.0f;
 
     public void init() {
         guiRenderer = new GuiRenderer();
@@ -326,12 +334,33 @@ public class GameRenderer {
             // 4. Render Disintegration Particles
             worldSession.getParticleManager().render(camera);
 
-            // 4.5 Render First-Person Hand & Viewmodel
+            // 4.5 Render First-Person Hand & Viewmodel (attenuated by M7 camera sky visibility in caves)
             if (!screenManager.hasScreen()) {
+                float handSkyVis = 1.0f;
+                if (RenderingConfig.m7SkyVisibilityEnabled) {
+                    com.mcjournal.ChunkManager cm = worldSession.getChunkManager();
+                    if (cm != lastEyeSkyCm || eyeBlockX != lastEyeSkyX || eyeBlockY != lastEyeSkyY || eyeBlockZ != lastEyeSkyZ) {
+                        currentEyeSkyVis = com.mcjournal.SkyVisibilityCalculator.samplePointSkyVisibility(cm, eyeBlockX, eyeBlockY, eyeBlockZ);
+                        lastEyeSkyCm = cm;
+                        lastEyeSkyX = eyeBlockX;
+                        lastEyeSkyY = eyeBlockY;
+                        lastEyeSkyZ = eyeBlockZ;
+                    }
+                    handSkyVis = currentEyeSkyVis;
+                }
+                float handCurve = (float) Math.pow(handSkyVis, RenderingConfig.m7SkyVisCurvePower);
+                float handSkyScale = RenderingConfig.m7CaveSkyAmbientFloor + (1.0f - RenderingConfig.m7CaveSkyAmbientFloor) * handCurve;
+                float handGroundScale = RenderingConfig.m7CaveGroundAmbientFloor + (1.0f - RenderingConfig.m7CaveGroundAmbientFloor) * handCurve;
+                float td = Math.clamp(handSkyVis / 0.28f, 0.0f, 1.0f);
+                float handDirectMask = td * td * (3.0f - 2.0f * td);
+                handDirectLight.set(timeSystem.getDirectLightColor()).mul(handDirectMask);
+                handSkyAmbient.set(timeSystem.getSkyAmbientColor()).mul(handSkyScale);
+                handGroundAmbient.set(timeSystem.getGroundAmbientColor()).mul(handGroundScale);
+
                 handRenderer.update((float) deltaTime, player);
                 handRenderer.render(camera, player, atlas, timeSystem.getSunDir(),
-                        timeSystem.getDirectLightColor(), timeSystem.getSkyAmbientColor(),
-                        timeSystem.getGroundAmbientColor(), window.getAspectRatio(), RenderingConfig.exposure);
+                        handDirectLight, handSkyAmbient,
+                        handGroundAmbient, window.getAspectRatio(), RenderingConfig.exposure);
             }
 
             // 5. In-Game HUD (Rendered in logical GUI coordinates)

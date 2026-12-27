@@ -139,11 +139,105 @@ public final class SkyVisibilityCalculator {
         return vol;
     }
 
+    /**
+     * Fast single-point sky-visibility query in [0.0..1.0] for dynamic render elements
+     * (first-person held hand, ambient environmental particles).
+     * Performs an upward column check first (O(1) fast exit outdoors) and only runs a
+     * bounded radius-7 horizontal search when sheltered beneath an opaque ceiling.
+     */
+    public static float samplePointSkyVisibility(ChunkManager cm, int wx, int wy, int wz) {
+        if (cm == null) return 1.0f;
+        int clampedY = Math.clamp(wy, 0, Chunk.HEIGHT - 1);
+        byte[] tbl = getOpacityTable();
+
+        int overhead = columnSkyLight(cm, wx, clampedY, wz, tbl);
+        if (overhead >= MAX_SKY_LIGHT) {
+            return 1.0f;
+        }
+        if (classifyOpacity(cm.getStateIdAt(wx, clampedY, wz), tbl) == OPACITY_OPAQUE) {
+            return overhead / (float) MAX_SKY_LIGHT;
+        }
+
+        // Bounded Manhattan check (max reach 7 matching STEP_DROP=2)
+        int best = overhead;
+        for (int r = 1; r <= 7; r++) {
+            int maxPossible = MAX_SKY_LIGHT - r * STEP_DROP;
+            if (maxPossible <= best) break;
+            for (int dx = -r; dx <= r; dx++) {
+                int rem = r - Math.abs(dx);
+                if (rem == 0) {
+                    int c = columnSkyLight(cm, wx + dx, clampedY, wz, tbl) - r * STEP_DROP;
+                    if (c > best && hasUnblockedHorizontalStep(cm, wx, clampedY, wz, wx + dx, wz, tbl)) {
+                        best = c;
+                    }
+                } else {
+                    int c1 = columnSkyLight(cm, wx + dx, clampedY, wz + rem, tbl) - r * STEP_DROP;
+                    if (c1 > best && hasUnblockedHorizontalStep(cm, wx, clampedY, wz, wx + dx, wz + rem, tbl)) {
+                        best = c1;
+                    }
+                    int c2 = columnSkyLight(cm, wx + dx, clampedY, wz - rem, tbl) - r * STEP_DROP;
+                    if (c2 > best && hasUnblockedHorizontalStep(cm, wx, clampedY, wz, wx + dx, wz - rem, tbl)) {
+                        best = c2;
+                    }
+                }
+            }
+        }
+        return Math.clamp(best / (float) MAX_SKY_LIGHT, 0.0f, 1.0f);
+    }
+
+    private static int columnSkyLight(ChunkManager cm, int wx, int targetY, int wz, byte[] tbl) {
+        int col = MAX_SKY_LIGHT;
+        for (int y = Chunk.HEIGHT - 1; y >= targetY; y--) {
+            int sid = cm.getStateIdAt(wx, y, wz);
+            if (sid == 0) continue;
+            byte op = classifyOpacity(sid, tbl);
+            if (op == OPACITY_OPAQUE) return 0;
+            if (op == OPACITY_LEAVES) {
+                col -= LEAF_VERTICAL_DROP;
+            } else if (op == OPACITY_WATER) {
+                col -= WATER_VERTICAL_DROP;
+            }
+            if (col <= 0) return 0;
+        }
+        return col;
+    }
+
+    private static boolean hasUnblockedHorizontalStep(ChunkManager cm, int x0, int y, int z0, int x1, int z1, byte[] tbl) {
+        // Check straight L-path transparency so thin solid walls block outside sky light
+        int sx = Integer.compare(x1, x0);
+        int sz = Integer.compare(z1, z0);
+        boolean xFirst = true;
+        int cx = x0, cz = z0;
+        while (cx != x1) {
+            cx += sx;
+            if (classifyOpacity(cm.getStateIdAt(cx, y, cz), tbl) == OPACITY_OPAQUE) { xFirst = false; break; }
+        }
+        if (xFirst) {
+            while (cz != z1) {
+                cz += sz;
+                if (classifyOpacity(cm.getStateIdAt(cx, y, cz), tbl) == OPACITY_OPAQUE) { xFirst = false; break; }
+            }
+        }
+        if (xFirst) return true;
+
+        cx = x0; cz = z0;
+        while (cz != z1) {
+            cz += sz;
+            if (classifyOpacity(cm.getStateIdAt(cx, y, cz), tbl) == OPACITY_OPAQUE) return false;
+        }
+        while (cx != x1) {
+            cx += sx;
+            if (classifyOpacity(cm.getStateIdAt(cx, y, cz), tbl) == OPACITY_OPAQUE) return false;
+        }
+        return true;
+    }
+
     public static final class SkyVolume {
         private final byte[] opacity = new byte[GRID_XZ * Chunk.HEIGHT * GRID_XZ];
         private final byte[] light = new byte[GRID_XZ * Chunk.HEIGHT * GRID_XZ];
+        private final short[] colTopY = new short[GRID_XZ * GRID_XZ];
         private int[] queue = new int[8192];
-        private int topY = 0; // Highest Y where any non-transparent voxel exists (+0), above topY is always MAX_SKY_LIGHT
+        private int topY = 0; // Highest Y where any non-transparent voxel exists (+1), above topY is always MAX_SKY_LIGHT
 
         private static int idx(int gx, int y, int gz) {
             return (y * GRID_XZ + gz) * GRID_XZ + gx;
@@ -157,22 +251,95 @@ public final class SkyVisibilityCalculator {
         }
 
         void compute(ChunkNeighborhood neighborhood, byte[] opacityLut) {
-            // 1. Sample opacity across padded 32x32 XZ footprint and find highest occluding Y
+            boolean fastTile = neighborhood.isFullTileNeighborhood();
             int highestNonAir = -1;
+
+            // 1. Single-pass downward scan per column using direct snapshot arrays when possible
+            //    Eliminates duplicate full-height getStateId() calls across the 32x32 footprint.
             for (int gz = 0; gz < GRID_XZ; gz++) {
                 int lz = gz - PAD;
+                int czIdx = (lz < 0) ? -1 : (lz >= Chunk.SIZE ? 1 : 0);
+                int subZ = (czIdx == -1) ? lz + Chunk.SIZE : (czIdx == 1 ? lz - Chunk.SIZE : lz);
+                int subZBase = subZ * Chunk.SIZE;
+
                 for (int gx = 0; gx < GRID_XZ; gx++) {
                     int lx = gx - PAD;
-                    for (int y = Chunk.HEIGHT - 1; y >= 0; y--) {
-                        int sid = neighborhood.getStateId(lx, y, lz);
-                        if (sid != 0) {
+                    int colIdx = gz * GRID_XZ + gx;
+                    int colTop = -1;
+
+                    if (fastTile) {
+                        int cxIdx = (lx < 0) ? -1 : (lx >= Chunk.SIZE ? 1 : 0);
+                        int subX = (cxIdx == -1) ? lx + Chunk.SIZE : (cxIdx == 1 ? lx - Chunk.SIZE : lx);
+                        short[] raw = neighborhood.getRawStateIds(cxIdx, czIdx);
+                        if (raw != null) {
+                            int colOff = subZBase + subX;
+                            // Skip empty sky quickly until first non-zero voxel
+                            int y = Chunk.HEIGHT - 1;
+                            int rIdx = y * 256 + colOff;
+                            for (; y >= 0; y--, rIdx -= 256) {
+                                int sid = raw[rIdx] & 0xFFFF;
+                                if (sid == 0) continue;
+                                byte op = classifyOpacity(sid, opacityLut);
+                                if (op != OPACITY_TRANSPARENT) {
+                                    colTop = y;
+                                    break;
+                                }
+                            }
+                            if (colTop >= 0) {
+                                if (colTop > highestNonAir) highestNonAir = colTop;
+                                int colLight = MAX_SKY_LIGHT;
+                                for (int ry = colTop; ry >= 0; ry--, rIdx -= 256) {
+                                    int i = idx(gx, ry, gz);
+                                    int sid = raw[rIdx] & 0xFFFF;
+                                    byte op = (sid == 0) ? OPACITY_TRANSPARENT : classifyOpacity(sid, opacityLut);
+                                    opacity[i] = op;
+                                    if (op == OPACITY_OPAQUE) {
+                                        colLight = 0;
+                                        light[i] = 0;
+                                    } else {
+                                        if (op == OPACITY_LEAVES) {
+                                            colLight = Math.max(0, colLight - LEAF_VERTICAL_DROP);
+                                        } else if (op == OPACITY_WATER) {
+                                            colLight = Math.max(0, colLight - WATER_VERTICAL_DROP);
+                                        }
+                                        light[i] = (byte) colLight;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for (int y = Chunk.HEIGHT - 1; y >= 0; y--) {
+                            int sid = neighborhood.getStateId(lx, y, lz);
+                            if (sid == 0) continue;
                             byte op = classifyOpacity(sid, opacityLut);
                             if (op != OPACITY_TRANSPARENT) {
-                                highestNonAir = Math.max(highestNonAir, y);
+                                colTop = y;
                                 break;
                             }
                         }
+                        if (colTop >= 0) {
+                            if (colTop > highestNonAir) highestNonAir = colTop;
+                            int colLight = MAX_SKY_LIGHT;
+                            for (int y = colTop; y >= 0; y--) {
+                                int i = idx(gx, y, gz);
+                                int sid = neighborhood.getStateId(lx, y, lz);
+                                byte op = (sid == 0) ? OPACITY_TRANSPARENT : classifyOpacity(sid, opacityLut);
+                                opacity[i] = op;
+                                if (op == OPACITY_OPAQUE) {
+                                    colLight = 0;
+                                    light[i] = 0;
+                                } else {
+                                    if (op == OPACITY_LEAVES) {
+                                        colLight = Math.max(0, colLight - LEAF_VERTICAL_DROP);
+                                    } else if (op == OPACITY_WATER) {
+                                        colLight = Math.max(0, colLight - WATER_VERTICAL_DROP);
+                                    }
+                                    light[i] = (byte) colLight;
+                                }
+                            }
+                        }
                     }
+                    colTopY[colIdx] = (short) colTop;
                 }
             }
 
@@ -182,27 +349,16 @@ public final class SkyVisibilityCalculator {
             }
             this.topY = Math.min(Chunk.HEIGHT - 1, highestNonAir + 1);
 
-            // 2. Fill opacity + vertical downward column skylight pass (only up to topY)
+            // 2. Fill open-air slices between each column's colTop and global topY
+            final int yStride = GRID_XZ * GRID_XZ;
             for (int gz = 0; gz < GRID_XZ; gz++) {
-                int lz = gz - PAD;
+                int rowBase = gz * GRID_XZ;
                 for (int gx = 0; gx < GRID_XZ; gx++) {
-                    int lx = gx - PAD;
-                    int colLight = MAX_SKY_LIGHT;
-                    for (int y = topY; y >= 0; y--) {
-                        int i = idx(gx, y, gz);
-                        byte op = classifyOpacity(neighborhood.getStateId(lx, y, lz), opacityLut);
-                        opacity[i] = op;
-                        if (op == OPACITY_OPAQUE) {
-                            colLight = 0;
-                            light[i] = 0;
-                        } else {
-                            if (op == OPACITY_LEAVES) {
-                                colLight = Math.max(0, colLight - LEAF_VERTICAL_DROP);
-                            } else if (op == OPACITY_WATER) {
-                                colLight = Math.max(0, colLight - WATER_VERTICAL_DROP);
-                            }
-                            light[i] = (byte) colLight;
-                        }
+                    int startY = colTopY[rowBase + gx] + 1;
+                    int i = startY * yStride + rowBase + gx;
+                    for (int y = startY; y <= topY; y++, i += yStride) {
+                        opacity[i] = OPACITY_TRANSPARENT;
+                        light[i] = MAX_SKY_LIGHT;
                     }
                 }
             }
@@ -210,8 +366,8 @@ public final class SkyVisibilityCalculator {
             // 3. Seed BFS strictly with frontier voxels bordering darker non-opaque space
             int head = 0;
             int tail = 0;
-            for (int y = 0; y <= topY; y++) {
-                int yOffset = y * GRID_XZ * GRID_XZ;
+            for (int y = 0; y < topY; y++) {
+                int yOffset = y * yStride;
                 for (int gz = 0; gz < GRID_XZ; gz++) {
                     int rowOffset = yOffset + gz * GRID_XZ;
                     for (int gx = 0; gx < GRID_XZ; gx++) {
@@ -220,15 +376,12 @@ public final class SkyVisibilityCalculator {
                         if (lv <= STEP_DROP) continue;
                         int target = lv - STEP_DROP;
 
-                        boolean hasDarkerNeighbor = false;
-                        if (gx + 1 < GRID_XZ && opacity[i + 1] != OPACITY_OPAQUE && light[i + 1] < target) hasDarkerNeighbor = true;
-                        else if (gx > 0 && opacity[i - 1] != OPACITY_OPAQUE && light[i - 1] < target) hasDarkerNeighbor = true;
-                        else if (gz + 1 < GRID_XZ && opacity[i + GRID_XZ] != OPACITY_OPAQUE && light[i + GRID_XZ] < target) hasDarkerNeighbor = true;
-                        else if (gz > 0 && opacity[i - GRID_XZ] != OPACITY_OPAQUE && light[i - GRID_XZ] < target) hasDarkerNeighbor = true;
-                        else if (y + 1 <= topY && opacity[i + GRID_XZ * GRID_XZ] != OPACITY_OPAQUE && light[i + GRID_XZ * GRID_XZ] < target) hasDarkerNeighbor = true;
-                        else if (y > 0 && opacity[i - GRID_XZ * GRID_XZ] != OPACITY_OPAQUE && light[i - GRID_XZ * GRID_XZ] < target) hasDarkerNeighbor = true;
-
-                        if (hasDarkerNeighbor) {
+                        if ((gx + 1 < GRID_XZ && opacity[i + 1] != OPACITY_OPAQUE && light[i + 1] < target)
+                                || (gx > 0 && opacity[i - 1] != OPACITY_OPAQUE && light[i - 1] < target)
+                                || (gz + 1 < GRID_XZ && opacity[i + GRID_XZ] != OPACITY_OPAQUE && light[i + GRID_XZ] < target)
+                                || (gz > 0 && opacity[i - GRID_XZ] != OPACITY_OPAQUE && light[i - GRID_XZ] < target)
+                                || (opacity[i + yStride] != OPACITY_OPAQUE && light[i + yStride] < target)
+                                || (y > 0 && opacity[i - yStride] != OPACITY_OPAQUE && light[i - yStride] < target)) {
                             push(gx, y, gz, tail);
                             tail++;
                         }

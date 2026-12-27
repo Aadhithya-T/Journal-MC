@@ -90,6 +90,35 @@ public class ChunkNeighborhood {
     }
 
     /**
+     * Package-private direct access to a snapshot's raw voxel array for high-throughput
+     * internal consumers (SkyVisibilityCalculator). Callers must not mutate the array.
+     */
+    short[] getRawStateIds(int dx, int dz) {
+        if (dx < -1 || dx > 1 || dz < -1 || dz > 1) return null;
+        return stateArrays[dx + 1][dz + 1];
+    }
+
+    /**
+     * Returns true if the 3x3 chunk neighborhood touches no partial edge chunks
+     * (all loaded chunks inside the neighborhood have full 16x16 valid footprints).
+     */
+    boolean isFullTileNeighborhood() {
+        if (maxLx < Chunk.SIZE || maxLz < Chunk.SIZE) return false;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                int cx = centerCx + dx;
+                int cz = centerCz + dz;
+                if (bounds.isValidChunk(cx, cz)
+                        && (bounds.getValidLocalBlockCountX(cx) < Chunk.SIZE
+                            || bounds.getValidLocalBlockCountZ(cz) < Chunk.SIZE)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
      * Checks if a neighbor chunk in cardinal direction (dirX, dirZ) is outside world bounds.
      * e.g. for center (0, 0), dirX = -1 returns true.
      */

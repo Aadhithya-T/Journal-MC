@@ -225,8 +225,13 @@ public class BiomeAndSkyVisibilityTest {
         assertTrue(edge >= 11 && edge <= 14, "Overhang mouth should be softly shaded: " + edge);
         assertTrue(deep <= 3, "Deep overhang (7 blocks inside) must be strongly shaded: " + deep);
 
-        // 3. Sealed deep cave receives 0 sky visibility
+        // 3. Sealed deep cave receives 0 sky visibility (both volume and point sampler)
         assertTrue(vol.getSkyLight(8, 11, 8) == 0, "Sealed deep cave must have 0 sky visibility, got " + vol.getSkyLight(8, 11, 8));
+        assertNear(SkyVisibilityCalculator.samplePointSkyVisibility(mgr, 12, 51, 8), 1.0f, 1e-5f, "Point sampler exposed surface");
+        assertNear(SkyVisibilityCalculator.samplePointSkyVisibility(mgr, 8, 11, 8), 0.0f, 1e-5f, "Point sampler sealed deep cave");
+        float ptEdge = SkyVisibilityCalculator.samplePointSkyVisibility(mgr, 7, 51, 8);
+        float ptMid = SkyVisibilityCalculator.samplePointSkyVisibility(mgr, 4, 51, 8);
+        assertTrue(ptEdge > ptMid && ptMid > 0.0f, "Point sampler overhang gradient: edge=" + ptEdge + " mid=" + ptMid);
 
         // 4. Verify GreedySliceMesher emits skyVis in aColor.g while preserving AO in aColor.r
         boolean prevM7Sky = RenderingConfig.m7SkyVisibilityEnabled;

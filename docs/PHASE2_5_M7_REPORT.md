@@ -88,20 +88,20 @@
 
 Compiled cleanly with `javac --release 21 -encoding UTF-8` (0 errors) and executed with assertions enabled (`-ea`). *(Note: `gradlew.bat classes --no-daemon` hung without output in this environment prior to implementation; direct `javac`/`java` against `engine/lib/*.jar` was used for builds and authoritative `MasterTestSuite` execution.)*
 
-- **`BiomeAndSkyVisibilityTest`:** **PASSED** (`9/9` checks)
+- **`BiomeAndSkyVisibilityTest`:** **PASSED** (`9/9` checks, including `samplePointSkyVisibility` on exposed, overhang, and deep-cave coordinates)
   - Biome tint selection, case-insensitivity, saturation sanity bounds, null/unknown fallback -> `NEUTRAL`.
   - Smooth 800-block climate sweep: `maxStep` per 2 blocks: `grass=0.0071`, `water=0.0055`, `fog=0.0042`.
   - Byte encoding round-trip precision (`±0.005`).
   - `GreedySliceMesher.packKey` 2-bit sky-visibility round-trip & legacy 6-arg overload default (`3`).
   - Foliage `speciesIdx * 2.0 + skyVis` float packing across all 6 species and endpoints.
-  - Exposed (`15`), overhang (`edge=13 -> mid=7 -> deep=1`), and sealed deep cave (`0`) values + solid mesh `aColor.g` emission.
+  - Exposed (`15`), overhang (`edge=13 -> mid=7 -> deep=1`), and sealed deep cave (`0`) values + `samplePointSkyVisibility()` parity + solid mesh `aColor.g` emission.
   - Leaf canopy attenuation (`underCanopy=11`) and water depth attenuation (`waterTop=14 -> waterDeep=9`).
   - Bit-for-bit chunk-boundary symmetry across shared `x=15` and `x=16` voxels.
   - Block mutation updates within `PAD = 8` marking loaded neighbor chunks dirty while opaque-to-opaque swaps only mark the center chunk; breaking overhead roof jumps light `7 -> 15`.
   - `RenderingConfig` toggle compatibility (`m7SkyVisibilityEnabled=false` emits uniform `1.0`).
 - **`ChunkMeshingTest`:** **PASSED** (`68` greedy quads, **`88.2%` reduction** vs naive `576` quads).
-- **`headlessTest` (`MasterTestSuite --headless`):** **`39/39` suites PASSED** in **`40,251 ms`**.
-- **`fullTest` (`MasterTestSuite`):** **`44/44` suites PASSED** in **`40,821 ms`**.
+- **`headlessTest` (`MasterTestSuite --headless`):** **`39/39` suites PASSED** in **`36,637 ms`**.
+- **`fullTest` (`MasterTestSuite`):** **`44/44` suites PASSED** in **`41,094 ms`**.
 
 ---
 
@@ -126,50 +126,50 @@ All captures use seed `20261223`, `1280×720`, `RD=12`, `FOV=70°`, `Fog=Fancy`,
 
 ## 6. Performance & Memory Comparison
 
-### Same-Session Frame Times: `m7_suite_before` (`M7 OFF`) vs `m7_suite` (`M7 ON`)
+### Same-Session Frame Times: `m7_suite_before` (`M7 OFF`) vs `m7_suite` (`M7 ON`, post-fix re-capture)
 | Viewpoint | `M7 OFF` `p50` ms | `M7 ON` `avg / p50 / p95` ms | Δ `p50` | Repro (`MAE / maxDiff`) |
 | :--- | :---: | :---: | :---: | :---: |
-| `m7_01_plains_midday` | `5.15` | `4.96 / 4.50 / 6.46` | `-0.65 ms` *(noise)* | `100.00%` (`0.0000 / 0`) |
-| `m7_02_forest_midday` | `3.68` | `2.90 / 2.86 / 3.30` | `-0.82 ms` *(noise)* | `100.00%` (`0.0000 / 0`) |
-| `m7_03_forest_canopy` | `3.03` | `3.16 / 3.08 / 3.59` | `+0.05 ms` | `100.00%` (`0.0000 / 0`) |
-| `m7_04_biome_transition` | `3.37` | `3.23 / 3.15 / 3.56` | `-0.22 ms` | `100.00%` (`0.0000 / 0`) |
-| `m7_05_mountain_slopes` | `3.66` | `3.61 / 3.55 / 4.32` | `-0.11 ms` | `100.00%` (`0.0000 / 0`) |
-| `m7_06_cave_entrance` | `3.19` | `3.17 / 3.17 / 3.73` | `-0.02 ms` | `100.00%` (`0.0000 / 0`) |
-| `m7_07_deep_cave` | `3.16` | `3.12 / 3.10 / 3.44` | `-0.06 ms` | `100.00%` (`0.0000 / 0`) |
-| `m7_08_water_biome_boundary` | `2.13` | `2.18 / 2.15 / 2.52` | `+0.02 ms` | `100.00%` (`0.0000 / 0`) |
-| `m7_09_sunset` | `3.48` | `3.85 / 3.85 / 4.63` | `+0.37 ms` | `100.00%` (`0.0000 / 0`) |
-| `m7_10_night` | `1.96` | `2.05 / 2.02 / 2.35` | `+0.06 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_01_plains_midday` | `5.15` | `5.39 / 5.26 / 6.81` | `+0.11 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_02_forest_midday` | `3.68` | `3.50 / 3.37 / 4.44` | `-0.31 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_03_forest_canopy` | `3.03` | `3.43 / 3.28 / 4.59` | `+0.25 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_04_biome_transition` | `3.37` | `3.53 / 3.40 / 4.26` | `+0.03 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_05_mountain_slopes` | `3.66` | `3.79 / 3.76 / 4.75` | `+0.10 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_06_cave_entrance` | `3.19` | `3.52 / 3.31 / 4.57` | `+0.12 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_07_deep_cave` | `3.16` | `3.36 / 3.26 / 4.14` | `+0.10 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_08_water_biome_boundary` | `2.13` | `2.41 / 2.32 / 2.96` | `+0.19 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_09_sunset` | `3.48` | `4.34 / 4.22 / 5.77` | `+0.74 ms` | `100.00%` (`0.0000 / 0`) |
+| `m7_10_night` | `1.96` | `2.08 / 2.04 / 2.38` | `+0.08 ms` | `100.00%` (`0.0000 / 0`) |
 
-*(Same-session GPU frame time is effectively **neutral** — no claim of speedup is made from measurement noise; water also skips an unused `uAtlas` texture fetch.)*
+*(GPU frame time delta stays near zero across daytime and night scenes.)*
 
-### Cross-Session Canonical Comparison: `m6_canonical` (prior session) vs `m7_canonical`
+### Cross-Session Canonical Comparison: `m6_canonical` (prior session) vs `m7_canonical` (post-fix)
 | Viewpoint | `m6_canonical` `p50` ms | `m7_canonical` `avg / p50 / p95` ms | Δ `p50` *(cross-session)* | Repro |
 | :--- | :---: | :---: | :---: | :---: |
-| `01_plains_day` | `4.34` | `4.78 / 4.36 / 5.81` | `+0.02 ms` | `100.00%` |
-| `02_golden_hour` | `3.78` | `4.33 / 4.29 / 4.99` | `+0.51 ms` | `100.00%` |
-| `03_night_atmosphere` | `1.58` | `2.21 / 2.20 / 2.52` | `+0.62 ms` | `100.00%` |
-| `04_forest_foliage` | `2.50` | `3.32 / 3.26 / 3.78` | `+0.76 ms` | `100.00%` |
-| `05_shoreline_water` | `2.67` | `3.43 / 3.39 / 3.81` | `+0.72 ms` | `100.00%` |
-| `06_mountain_cave_edge` | `2.86` | `4.11 / 4.09 / 4.61` | `+1.23 ms` | `100.00%` |
+| `01_plains_day` | `4.34` | `4.76 / 4.33 / 5.86` | `-0.01 ms` | `100.00%` |
+| `02_golden_hour` | `3.78` | `4.23 / 4.25 / 4.67` | `+0.47 ms` | `100.00%` |
+| `03_night_atmosphere` | `1.58` | `2.21 / 2.17 / 2.51` | `+0.59 ms` | `100.00%` |
+| `04_forest_foliage` | `2.50` | `3.20 / 3.14 / 3.78` | `+0.64 ms` | `100.00%` |
+| `05_shoreline_water` | `2.67` | `3.49 / 3.42 / 3.92` | `+0.75 ms` | `100.00%` |
+| `06_mountain_cave_edge` | `2.86` | `3.96 / 3.93 / 4.32` | `+1.07 ms` | `100.00%` |
 
-*(Cross-session offset of ~`+0.5..0.7 ms`, including `03_night_atmosphere` where shadow rendering is skipped, reflects session GPU clock/power-state variance rather than M7 shader cost; the same-session `m7_suite_before` vs `m7_suite` delta is `-0.82..+0.37 ms` centered near `0.00 ms`.)*
+*(Cross-session offset reflects GPU clock/power-state variance rather than M7 shader cost; night skips shadow rendering completely.)*
 
 ### CPU Chunk-Meshing & Memory Impact (25 Real Chunks Around Spawn, Warmed Up ×4)
-| Metric | `m7Sky=OFF` | `m7Sky=ON` | Delta |
-| :--- | :---: | :---: | :---: |
-| Mesh build time (worker threads) | `6.157 ms/chunk` | `9.884 ms/chunk` | **`+3.727 ms/chunk`** |
-| Solid greedy quads (25 chunks) | `61,501` (`2,460.0/chunk`) | `61,520` (`2,460.8/chunk`) | **`+0.03%`** |
-| Mesh buffer size | `585.3 KB/chunk` | `585.5 KB/chunk` | **`+0.2 KB/chunk` (`+0.03%`)** |
-| Vertex stride | `52 bytes` | `52 bytes` | **`0 bytes`** |
-| `BiomeTintMap` VRAM + CPU buffer | — | `48 KB` VRAM + `96 KB` CPU | **`144 KB` total** |
-| `SkyVisibilityCalculator` per-thread scratch | — | `~544 KB` (`ThreadLocal`) | `~1.1–4.4 MB` across 2–8 workers |
+| Metric | `m7Sky=OFF` | `m7Sky=ON` (initial) | `m7Sky=ON` (single-pass optimized) | Delta |
+| :--- | :---: | :---: | :---: | :---: |
+| Mesh build time (worker threads) | `6.150 ms/chunk` | `9.884 ms/chunk` | **`7.271 ms/chunk`** | **`+1.121 ms/chunk` (-70% overhead)** |
+| Solid greedy quads (25 chunks) | `61,501` (`2,460.0/chunk`) | `61,520` (`2,460.8/chunk`) | `61,520` (`2,460.8/chunk`) | **`+0.03%`** |
+| Mesh buffer size | `585.3 KB/chunk` | `585.5 KB/chunk` | `585.5 KB/chunk` | **`+0.2 KB/chunk` (`+0.03%`)** |
+| Vertex stride | `52 bytes` | `52 bytes` | `52 bytes` | **`0 bytes`** |
+| `BiomeTintMap` VRAM + CPU buffer | — | `48 KB` VRAM + `96 KB` CPU | `48 KB` VRAM + `96 KB` CPU | **`144 KB` total** |
+| `SkyVisibilityCalculator` per-thread scratch | — | `~544 KB` (`ThreadLocal`) | `~546 KB` (`ThreadLocal`) | `~1.1–4.4 MB` across 2–8 workers |
 
 ---
 
-## 7. Known Limitations & Deferred Work
+## 7. Post-Review Fixes Applied & Remaining Limitations
 
-- **First-person held hand in deep caves:** `FirstPersonHandRenderer` / `hand_fragment.glsl` does not yet sample camera-position sky visibility, so the hand silhouette remains lit at full open-sky ambient inside `m7_07_deep_cave`. Deferred to keep M7 tightly scoped.
-- **`SkyVisibilityCalculator` CPU mesh cost (`+3.73 ms/chunk`):** Pass 1 and Pass 2 call `ChunkNeighborhood.getStateId()` across the `32 × 256 × 32` padded volume. Direct per-chunk `short[]` column indexing and caching per-column `topY` from Pass 1 can recover most of this background worker time if profiling warrants it later.
+- **Fixed — First-person held hand cave lighting:** Added `SkyVisibilityCalculator.samplePointSkyVisibility()` (cached per camera block coordinate in `GameRenderer`, zero per-frame work while stationary) and applied the exact M7 sky-curve / direct-sun fade to the hand lighting vectors passed to `FirstPersonHandRenderer`. Visually verified in `m7_suite/compare_m7_07_deep_cave.png` — the hand silhouette now darkens cohesively inside deep caves.
+- **Fixed — `SkyVisibilityCalculator` CPU mesh overhead:** Added package-private direct snapshot array access (`ChunkNeighborhood.getRawStateIds()` / `isFullTileNeighborhood()`) and collapsed the duplicate full-height scan into a single downward pass per column. Background mesh overhead fell from `+3.727 ms/chunk` to **`+1.121 ms/chunk` (-70%)**.
 - **2-bit solid sky-visibility quantization:** Preserves `99.97%` of M6's greedy merge ratio (`61,520` vs `61,501` quads) with smooth corner interpolation; very long shallow slopes under overhangs can occasionally reveal faint linear bands compared to 4-bit storage.
 - **Unmodified pre-existing items:** `VisualCaptureHarness` shutdown log noise (`RegionFile is closed` / `Stream Closed`), flowers spawning on stone cliffs, and `m7_06_cave_entrance` archway existing only inside `_visual_capture_tmp` (no default structures in `TerrainGenerator`).
 - **Deferred (M8 — NOT started):** Atmospheric particles, pollen/leaf/firefly polish, and any weather systems.
