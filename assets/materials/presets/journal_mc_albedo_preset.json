@@ -1,7 +1,7 @@
 {
-  "schema": "journal-mc-material-preset-v1",
+  "schema": "journal-mc-material-preset-v2",
   "status": "export-specification-only",
-  "note": "Material Maker is not installed in the build environment. Author .ptex graphs in Material Maker GUI and export 64x64 RGBA8 sRGB PNG albedo maps matching these exact slot names.",
+  "note": "Material Maker is not installed in the build environment. Author .ptex graphs in Material Maker GUI and export 64x64 RGBA8 sRGB PNG albedo maps matching these exact slot names from BlockTextureSlots.",
   "atlas": {
     "grid": 8,
     "tileSize": 64,
@@ -11,8 +11,8 @@
     "channels": 4,
     "channelLayout": "RGBA8",
     "origin": "top-left (MaterialAtlasLoader flips vertically on load thread to match OpenGL bottom-left atlas layout)",
-    "alphaPolicy": "opaque (alpha=255) for solid blocks",
-    "tiling": "seamless both axes"
+    "alphaPolicy": "opaque (alpha=255) for solid blocks; strict binary alpha (0 or 255) for leaves and plants",
+    "tiling": "seamless both axes for ground/stone/leaves; horizontally seamless for side faces"
   },
   "cliExportTemplate": "material_maker --export-material --target Blender -o assets/materials/exported <material_files.ptex>",
   "runtimeChannels": {
@@ -23,48 +23,35 @@
     "emission": "documented only — not loaded by current OpenGL 3.3 shader"
   },
   "slots": [
-    {
-      "slot": 0,
-      "material": "grass_top",
-      "file": "grass_top.png",
-      "block": "grass (top face +Y)",
-      "recommendedAlpha": 255
-    },
-    {
-      "slot": 1,
-      "material": "grass_side",
-      "file": "grass_side.png",
-      "block": "grass (side faces +/-X, +/-Z)",
-      "recommendedAlpha": 255,
-      "orientationNote": "grass fringe along top edge (y=0 in PNG)"
-    },
-    {
-      "slot": 2,
-      "material": "dirt",
-      "file": "dirt.png",
-      "block": "dirt (all faces) and grass bottom (-Y)",
-      "recommendedAlpha": 255
-    },
-    {
-      "slot": 3,
-      "material": "stone",
-      "file": "stone.png",
-      "block": "stone (all faces)",
-      "recommendedAlpha": 255
-    },
-    {
-      "slot": 7,
-      "material": "oak_log_side",
-      "file": "oak_log_side.png",
-      "block": "oak_log bark sides (axis-aware)",
-      "recommendedAlpha": 255
-    },
-    {
-      "slot": 8,
-      "material": "oak_log_top",
-      "file": "oak_log_top.png",
-      "block": "oak_log rings end caps (axis-aware)",
-      "recommendedAlpha": 255
-    }
+    { "slot": 0,  "material": "grass_top",         "file": "grass_top.png",         "block": "grass_block (top +Y)",                    "recommendedAlpha": 255 },
+    { "slot": 1,  "material": "grass_side",        "file": "grass_side.png",        "block": "grass_block (sides +/-X, +/-Z)",          "recommendedAlpha": 255, "orientationNote": "grass fringe along top edge (y=0 in PNG)" },
+    { "slot": 2,  "material": "dirt",              "file": "dirt.png",              "block": "dirt (all faces), grass_block (-Y)",      "recommendedAlpha": 255 },
+    { "slot": 3,  "material": "stone",             "file": "stone.png",             "block": "stone (all faces)",                       "recommendedAlpha": 255 },
+    { "slot": 4,  "material": "cobblestone",       "file": "cobblestone.png",       "block": "cobblestone (all faces)",                 "recommendedAlpha": 255 },
+    { "slot": 5,  "material": "sand",              "file": "sand.png",              "block": "sand (all faces)",                        "recommendedAlpha": 255 },
+    { "slot": 6,  "material": "bedrock",           "file": "bedrock.png",           "block": "bedrock (all faces)",                     "recommendedAlpha": 255 },
+    { "slot": 7,  "material": "oak_log_side",      "file": "oak_log_side.png",      "block": "oak_log bark sides (axis-aware)",         "recommendedAlpha": 255 },
+    { "slot": 8,  "material": "oak_log_top",       "file": "oak_log_top.png",       "block": "oak_log rings end caps (axis-aware)",     "recommendedAlpha": 255 },
+    { "slot": 9,  "material": "oak_leaves",        "file": "oak_leaves.png",        "block": "oak_leaves (all faces)",                  "recommendedAlpha": "0 or 255" },
+    { "slot": 11, "material": "water",             "file": "water.png",             "block": "water (icon/fallback tile)",              "recommendedAlpha": 212 },
+    { "slot": 12, "material": "tall_grass",        "file": "tall_grass.png",        "block": "tall_grass (cross cutout)",               "recommendedAlpha": "0 or 255" },
+    { "slot": 13, "material": "poppy",             "file": "poppy.png",             "block": "poppy (cross cutout)",                    "recommendedAlpha": "0 or 255" },
+    { "slot": 14, "material": "dandelion",         "file": "dandelion.png",         "block": "dandelion (cross cutout)",                "recommendedAlpha": "0 or 255" },
+    { "slot": 15, "material": "birch_log_side",    "file": "birch_log_side.png",    "block": "birch_log bark sides (axis-aware)",       "recommendedAlpha": 255 },
+    { "slot": 16, "material": "birch_log_top",     "file": "birch_log_top.png",     "block": "birch_log rings end caps (axis-aware)",   "recommendedAlpha": 255 },
+    { "slot": 19, "material": "gravel",            "file": "gravel.png",            "block": "gravel (all faces)",                      "recommendedAlpha": 255 },
+    { "slot": 20, "material": "andesite",          "file": "andesite.png",          "block": "andesite (all faces)",                    "recommendedAlpha": 255 },
+    { "slot": 21, "material": "diorite",           "file": "diorite.png",           "block": "diorite (all faces)",                     "recommendedAlpha": 255 },
+    { "slot": 22, "material": "birch_leaves",      "file": "birch_leaves.png",      "block": "birch_leaves (all faces)",                "recommendedAlpha": "0 or 255" },
+    { "slot": 23, "material": "spruce_log_side",   "file": "spruce_log_side.png",   "block": "spruce_log bark sides (axis-aware)",      "recommendedAlpha": 255 },
+    { "slot": 24, "material": "spruce_log_top",    "file": "spruce_log_top.png",    "block": "spruce_log rings end caps (axis-aware)",  "recommendedAlpha": 255 },
+    { "slot": 25, "material": "spruce_leaves",     "file": "spruce_leaves.png",     "block": "spruce_leaves (all faces)",               "recommendedAlpha": "0 or 255" },
+    { "slot": 26, "material": "dark_oak_log_side", "file": "dark_oak_log_side.png", "block": "dark_oak_log bark sides (axis-aware)",    "recommendedAlpha": 255 },
+    { "slot": 27, "material": "dark_oak_log_top",  "file": "dark_oak_log_top.png",  "block": "dark_oak_log rings end caps (axis-aware)","recommendedAlpha": 255 },
+    { "slot": 28, "material": "dark_oak_leaves",   "file": "dark_oak_leaves.png",   "block": "dark_oak_leaves (all faces)",             "recommendedAlpha": "0 or 255" },
+    { "slot": 29, "material": "fern",              "file": "fern.png",              "block": "fern (cross cutout)",                     "recommendedAlpha": "0 or 255" },
+    { "slot": 30, "material": "cornflower",        "file": "cornflower.png",        "block": "cornflower (cross cutout)",               "recommendedAlpha": "0 or 255" },
+    { "slot": 31, "material": "oxeye_daisy",       "file": "oxeye_daisy.png",       "block": "oxeye_daisy (cross cutout)",              "recommendedAlpha": "0 or 255" },
+    { "slot": 32, "material": "dead_bush",         "file": "dead_bush.png",         "block": "dead_bush (cross cutout)",                "recommendedAlpha": "0 or 255" }
   ]
 }

@@ -1,6 +1,5 @@
 package com.mcjournal.block;
 
-import com.mcjournal.block.property.Axis;
 import com.mcjournal.block.property.Property;
 
 import java.util.*;
@@ -101,88 +100,11 @@ public class BlockType {
      * @return The 0-based TextureAtlas slot index.
      */
     public int getTextureSlot(BlockState state, int faceIndex) {
-        // Dynamic orientation handling for directional logs
-        if (state.contains(BlockProperties.AXIS)) {
-            Axis axis = state.get(BlockProperties.AXIS);
-            int barkSlot;
-            int ringSlot;
-            switch (this.legacyId) {
-                case 11 -> { barkSlot = 15; ringSlot = 8; }  // Birch
-                case 19 -> { barkSlot = 23; ringSlot = 24; } // Spruce
-                case 21 -> { barkSlot = 26; ringSlot = 27; } // Dark Oak
-                default -> { barkSlot = 7; ringSlot = 8; }   // Oak
-            }
-
-            switch (axis) {
-                case Y -> {
-                    return (faceIndex == 2 || faceIndex == 3) ? ringSlot : barkSlot;
-                }
-                case X -> {
-                    return (faceIndex == 0 || faceIndex == 1) ? ringSlot : barkSlot;
-                }
-                case Z -> {
-                    return (faceIndex == 4 || faceIndex == 5) ? ringSlot : barkSlot;
-                }
-            }
-        }
-
-        return switch (legacyId) {
-            case 1 -> (faceIndex == 2) ? 0 : (faceIndex == 3 ? 2 : 1); // Grass Block
-            case 2 -> 2; // Dirt
-            case 3 -> 3; // Stone
-            case 4 -> 4; // Cobblestone
-            case 5 -> 5; // Sand
-            case 6 -> 6; // Bedrock
-            case 8 -> 9; // Oak Leaves
-            case 10 -> 11; // Water
-            case 12 -> 22; // Birch Leaves
-            case 13 -> 12; // Tall Grass
-            case 14 -> 13; // Poppy
-            case 15 -> 14; // Dandelion
-            case 16 -> 19; // Gravel
-            case 17 -> 20; // Andesite
-            case 18 -> 21; // Diorite
-            case 19 -> 23; // Spruce Log
-            case 20 -> 25; // Spruce Leaves
-            case 21 -> 26; // Dark Oak Log
-            case 22 -> 28; // Dark Oak Leaves
-            case 23 -> 29; // Fern
-            case 24 -> 30; // Cornflower
-            case 25 -> 31; // Oxeye Daisy
-            case 26 -> 32; // Dead Bush
-            default -> 2;
-        };
+        return BlockTextureSlots.resolveFaceSlot(this.legacyId, state, faceIndex);
     }
 
     public int getDisplayFaceTile() {
-        return switch (legacyId) {
-            case 1 -> 1; // Grass side
-            case 2 -> 2; // Dirt
-            case 3 -> 3; // Stone
-            case 4 -> 4; // Cobblestone
-            case 5 -> 5; // Sand
-            case 6 -> 6; // Bedrock
-            case 7 -> 7; // Oak Log
-            case 8 -> 9; // Oak Leaves
-            case 10 -> 11; // Water
-            case 11 -> 15; // Birch Log
-            case 12 -> 22; // Birch Leaves
-            case 13 -> 12; // Tall Grass
-            case 14 -> 13; // Poppy
-            case 15 -> 14; // Dandelion
-            case 16 -> 19; // Gravel
-            case 17 -> 20; // Andesite
-            case 18 -> 21; // Diorite
-            case 19 -> 23; // Spruce Log
-            case 20 -> 25; // Spruce Leaves
-            case 21 -> 26; // Dark Oak Log
-            case 22 -> 28; // Dark Oak Leaves
-            case 23 -> 29; // Fern
-            case 24 -> 30; // Cornflower
-            case 25 -> 31; // Oxeye Daisy
-            case 26 -> 32; // Dead Bush
-            default -> 0;
-        };
+        return BlockTextureSlots.getDisplayTile(this.legacyId);
     }
 
     public BlockType getDrop(BlockState state) {

@@ -89,8 +89,10 @@ public class MaterialAtlasLoaderTest {
         ByteBuffer modified = createProceduralAtlas();
         try {
             MaterialAtlasLoader.LoadReport report = MaterialAtlasLoader.applyOverrides(modified, GRID, fixturesDir);
-            assert report.loadedSlots().size() == 6 : "Expected 6 loaded slots, got " + report.summary();
-            assert report.fallbackSlots().isEmpty() : "Expected 0 fallbacks, got " + report.summary();
+            int expectedTotal = MaterialAtlasLoader.DEFAULT_SLOT_FILES.size();
+            assert expectedTotal == 30 : "Expected 30 active atlas override mappings, got " + expectedTotal;
+            assert report.loadedSlots().size() == 6 : "Expected 6 loaded fixture slots, got " + report.summary();
+            assert report.fallbackSlots().size() == expectedTotal - 6 : "Expected " + (expectedTotal - 6) + " fallbacks, got " + report.summary();
             assert !report.hasRejections() : "Expected 0 rejections, got " + report.rejectedSlots();
 
             int[] expectedLoaded = {0, 1, 2, 3, 7, 8};
@@ -99,8 +101,8 @@ public class MaterialAtlasLoaderTest {
                 assert !slotBytesEqual(baseline, modified, slot) : "Slot " + slot + " was not updated by override";
             }
 
-            // Un-overridden slots must stay bit-for-bit identical to ProceduralTextureGenerator
-            int[] untouchedSlots = {4, 5, 6, 9, 11, 15, 19, 20, 21};
+            // Un-overridden slots (including new dedicated birch_log_top slot 16) must stay bit-for-bit identical
+            int[] untouchedSlots = {4, 5, 6, 9, 11, 15, 16, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
             for (int slot : untouchedSlots) {
                 assert slotBytesEqual(baseline, modified, slot) : "Untouched slot " + slot + " was corrupted";
             }
@@ -156,7 +158,8 @@ public class MaterialAtlasLoaderTest {
 
             MaterialAtlasLoader.LoadReport report = MaterialAtlasLoader.applyOverrides(modified, GRID, tempDir);
             assert report.loadedSlots().equals(List.of(3)) : "Only slot 3 should load";
-            assert report.fallbackSlots().size() == 5 : "Expected 5 fallbacks, got " + report.fallbackSlots().size();
+            assert report.fallbackSlots().size() == MaterialAtlasLoader.DEFAULT_SLOT_FILES.size() - 1
+                : "Expected " + (MaterialAtlasLoader.DEFAULT_SLOT_FILES.size() - 1) + " fallbacks, got " + report.fallbackSlots().size();
             assert !report.hasRejections() : "Missing files must not be reported as rejections";
 
             assert !slotBytesEqual(baseline, modified, 3);
@@ -194,7 +197,8 @@ public class MaterialAtlasLoaderTest {
             MaterialAtlasLoader.LoadReport report = MaterialAtlasLoader.applyOverrides(modified, GRID, tempDir);
             assert report.loadedSlots().isEmpty() : "No invalid files should load";
             assert report.rejectedSlots().size() == 4 : "Expected 4 rejections, got " + report.rejectedSlots();
-            assert report.fallbackSlots().size() == 2 : "Expected 2 missing-file fallbacks (slots 7, 8)";
+            assert report.fallbackSlots().size() == MaterialAtlasLoader.DEFAULT_SLOT_FILES.size() - 4
+                : "Expected missing-file fallbacks for remaining active slots, got " + report.fallbackSlots().size();
 
             assert report.rejectedSlots().get(0).contains("32x32");
             assert report.rejectedSlots().get(1).contains("channel count 3");
@@ -222,15 +226,30 @@ public class MaterialAtlasLoaderTest {
             assert rNull.loadedSlots().isEmpty() && !rNull.hasRejections();
 
             MaterialAtlasLoader.LoadReport rMissing = MaterialAtlasLoader.applyOverrides(buf, GRID, tempDir.resolve("does_not_exist"));
-            assert rMissing.loadedSlots().isEmpty() && rMissing.fallbackSlots().size() == 6;
+            assert rMissing.loadedSlots().isEmpty() && rMissing.fallbackSlots().size() == MaterialAtlasLoader.DEFAULT_SLOT_FILES.size();
 
             Map<Integer, String> badMap = new LinkedHashMap<>();
             badMap.put(-1, "stone.png");
             badMap.put(GRID * GRID, "stone.png");
             badMap.put(3, "../escape.png");
+            badMap.put(4, "sub/cobblestone.png");
+            badMap.put(5, "sand.jpg");
             MaterialAtlasLoader.LoadReport rBad = MaterialAtlasLoader.applyOverrides(buf, GRID, tempDir, badMap);
             assert rBad.loadedSlots().isEmpty();
-            assert rBad.rejectedSlots().size() == 3 : "Expected 3 rejections, got " + rBad.rejectedSlots();
+            assert rBad.rejectedSlots().size() == 5 : "Expected 5 rejections, got " + rBad.rejectedSlots();
+
+            // Verify overriding dedicated birch_log_top (slot 16) isolates cleanly from oak_log_top (8) and birch_log_side (15)
+            ByteBuffer beforeBirch = createProceduralAtlas();
+            try {
+                Files.copy(Path.of("assets/materials/fixtures/oak_log_top.png"), tempDir.resolve("birch_log_top.png"));
+                MaterialAtlasLoader.LoadReport rBirch = MaterialAtlasLoader.applyOverrides(buf, GRID, tempDir);
+                assert rBirch.loadedSlots().equals(List.of(16)) : "Expected only slot 16 override loaded, got " + rBirch.loadedSlots();
+                assert !slotBytesEqual(beforeBirch, buf, 16) : "Slot 16 must reflect birch_log_top.png override";
+                assert slotBytesEqual(beforeBirch, buf, 8) : "Oak log top (slot 8) must remain untouched";
+                assert slotBytesEqual(beforeBirch, buf, 15) : "Birch log side (slot 15) must remain untouched";
+            } finally {
+                MemoryUtil.memFree(beforeBirch);
+            }
         } finally {
             MemoryUtil.memFree(buf);
             cleanup(tempDir);

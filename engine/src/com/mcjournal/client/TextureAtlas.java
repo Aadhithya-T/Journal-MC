@@ -1,5 +1,6 @@
 package com.mcjournal.client;
 
+import com.mcjournal.block.BlockTextureSlots;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
@@ -11,7 +12,7 @@ import static org.lwjgl.opengl.GL13.*;
 import static org.lwjgl.opengl.GL30.*;
 
 public class TextureAtlas {
-    public static final int ATLAS_GRID = 8; // 8x8 tiles = 64 slots
+    public static final int ATLAS_GRID = BlockTextureSlots.ATLAS_GRID; // 8x8 tiles = 64 slots
     public static final int ATLAS_SIZE = ATLAS_GRID * ProceduralTextureGenerator.TILE_SIZE; // 512x512 atlas
     public static final float TILE_UV_SIZE = 1.0f / ATLAS_GRID; // 0.125 UV per block
 

@@ -127,6 +127,9 @@ public class MasterTestSuite {
         // Texture Redesign: Authentic Stone & Cobblestone
         runSuite("Texture Redesign: Authentic Stone & Cobblestone", () -> StoneAndCobblestoneRedesignTest.main(new String[0]));
 
+        // V2 Block Identity: Cohesive Atlas, Birch Cap & Explicit Face/Override Mappings
+        runSuite("V2 Block Identity: Texture Atlas & Mapping Validation", () -> BlockTextureIdentityTest.main(new String[0]));
+
         // Phase 2 (Open-Source Integration): Material Maker Albedo Override Loader
         runSuite("Integration Phase 2: Material Atlas Loader (STBImage)", () -> MaterialAtlasLoaderTest.main(new String[0]));
 

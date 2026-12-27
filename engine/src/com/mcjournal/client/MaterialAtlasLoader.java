@@ -1,5 +1,6 @@
 package com.mcjournal.client;
 
+import com.mcjournal.block.BlockTextureSlots;
 import org.lwjgl.stb.STBImage;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -28,21 +29,11 @@ public final class MaterialAtlasLoader {
     public static final String OVERRIDE_DIR_PROPERTY = "mcjournal.materialOverrides";
 
     /**
-     * Default slot-to-filename mapping for the Phase 2 representative albedo set.
-     * Slot indices match {@code BlockType.getTextureSlot(...)}.
+     * Authoritative slot-to-filename mapping for all active atlas tiles.
+     * Delegates directly to {@link BlockTextureSlots#SLOT_FILENAMES} so face
+     * resolution, procedural generation, and PNG overrides share one source of truth.
      */
-    public static final Map<Integer, String> DEFAULT_SLOT_FILES;
-
-    static {
-        Map<Integer, String> map = new LinkedHashMap<>();
-        map.put(0, "grass_top.png");
-        map.put(1, "grass_side.png");
-        map.put(2, "dirt.png");
-        map.put(3, "stone.png");
-        map.put(7, "oak_log_side.png");
-        map.put(8, "oak_log_top.png");
-        DEFAULT_SLOT_FILES = Collections.unmodifiableMap(map);
-    }
+    public static final Map<Integer, String> DEFAULT_SLOT_FILES = BlockTextureSlots.SLOT_FILENAMES;
 
     private MaterialAtlasLoader() {}
 
@@ -126,6 +117,14 @@ public final class MaterialAtlasLoader {
             }
             if (fileName == null || fileName.isBlank()) {
                 rejected.put(slot, "Blank filename");
+                continue;
+            }
+            if (fileName.contains("..") || fileName.contains("/") || fileName.contains("\\")) {
+                rejected.put(slot, "Path escapes override directory: " + fileName);
+                continue;
+            }
+            if (!fileName.toLowerCase(Locale.ROOT).endsWith(".png")) {
+                rejected.put(slot, "Unsupported extension (expected .png): " + fileName);
                 continue;
             }
 

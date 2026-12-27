@@ -95,6 +95,21 @@ public class TreeFoliageAndNewTreesTest {
         assert Blocks.DEAD_BUSH.getDrop(Blocks.DEAD_BUSH.getDefaultState()) == Blocks.DEAD_BUSH;
 
         // Axis orientations
+        BlockState birchY = Blocks.BIRCH_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Y);
+        BlockState birchX = Blocks.BIRCH_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.X);
+        BlockState birchZ = Blocks.BIRCH_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Z);
+        // Birch log: side texture slot = 15, dedicated end-ring slot = 16 (distinct from oak cap slot 8)
+        assert Blocks.BIRCH_LOG.getTextureSlot(birchY, 2) == 16 && Blocks.BIRCH_LOG.getTextureSlot(birchY, 3) == 16
+            : "Birch Y top/bottom should be dedicated birch ring (16)";
+        assert Blocks.BIRCH_LOG.getTextureSlot(birchY, 0) == 15 && Blocks.BIRCH_LOG.getTextureSlot(birchY, 4) == 15
+            : "Birch Y sides should be birch bark (15)";
+        assert Blocks.BIRCH_LOG.getTextureSlot(birchX, 0) == 16 && Blocks.BIRCH_LOG.getTextureSlot(birchX, 1) == 16
+            && Blocks.BIRCH_LOG.getTextureSlot(birchX, 2) == 15 : "Birch X axis mapping mismatch";
+        assert Blocks.BIRCH_LOG.getTextureSlot(birchZ, 4) == 16 && Blocks.BIRCH_LOG.getTextureSlot(birchZ, 5) == 16
+            && Blocks.BIRCH_LOG.getTextureSlot(birchZ, 2) == 15 : "Birch Z axis mapping mismatch";
+        assert Blocks.BIRCH_LOG.getTextureSlot(birchY, 2) != Blocks.OAK_LOG.getTextureSlot(Blocks.OAK_LOG.getDefaultState(), 2)
+            : "Birch log top must not reuse oak log top slot";
+
         BlockState spruceY = Blocks.SPRUCE_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Y);
         BlockState spruceX = Blocks.SPRUCE_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.X);
         BlockState darkOakZ = Blocks.DARK_OAK_LOG.getDefaultState().with(BlockProperties.AXIS, Axis.Z);

@@ -112,6 +112,7 @@ public class VisualCaptureHarness {
         boolean m7Suite = false;
         boolean m8Suite = false;
         boolean v1Suite = false;
+        boolean v2Suite = false;
         int genVersion = WorldConfiguration.CURRENT_GENERATION_VERSION;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
@@ -149,6 +150,8 @@ public class VisualCaptureHarness {
                 m8Suite = true;
             } else if ("--v1-suite".equalsIgnoreCase(arg)) {
                 v1Suite = true;
+            } else if ("--v2-suite".equalsIgnoreCase(arg)) {
+                v2Suite = true;
             } else if ("--gen-version".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 genVersion = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -282,11 +285,12 @@ public class VisualCaptureHarness {
             + "(den=" + RenderingConfig.m8ParticleDensity + ")"
             + " | genVersion=" + genVersion
             + " | benchRuns=" + benchRuns
-            + (v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = v1Suite ? resolveV1Viewpoints()
+        List<Viewpoint> viewpoints = v2Suite ? resolveV2Viewpoints()
+            : v1Suite ? resolveV1Viewpoints()
             : m8Suite ? resolveM8Viewpoints()
             : m7Suite ? resolveM7Viewpoints()
             : m6Suite ? resolveM6ShadowViewpoints()
@@ -367,6 +371,13 @@ public class VisualCaptureHarness {
             cm.processGpuUploads(renderer.getChunkRenderer());
             while (cm.hasPendingUploads()) {
                 cm.processGpuUploads(renderer.getChunkRenderer());
+            }
+            if (v2Suite) {
+                placeV2MaterialShowcase(cm, viewpoints.get(1));
+                cm.processGpuUploads(renderer.getChunkRenderer());
+                while (cm.hasPendingUploads()) {
+                    cm.processGpuUploads(renderer.getChunkRenderer());
+                }
             }
             if (m6Suite) {
                 placeM6ContactTestStructure(cm, viewpoints.get(6));
@@ -873,6 +884,194 @@ public class VisualCaptureHarness {
             new Viewpoint("v1_06_sunset_backlight", "Forest edge sunset translucency & cast shadows",
                 forest[0] + 0.5f, forestY + 6.5f, forest[1] + 0.5f, sunsetYaw, -2.0f, 11450.0)
         );
+    }
+
+    private static List<Viewpoint> resolveV2Viewpoints() {
+        TerrainGenerator gen = new TerrainGenerator(SEED, WorldBounds.DEFAULT);
+        BiomeSampler bs = gen.getBiomeSampler();
+        int cx0 = EngineConstants.DEFAULT_SPAWN_X;
+        int cz0 = EngineConstants.DEFAULT_SPAWN_Z;
+
+        int[] plains = findBiomeSpot(gen, bs, "plains", cx0, cz0, 500, 16, TerrainGenerator.SEA_LEVEL + 2, 85);
+        int plainsY = gen.computeHeight(plains[0], plains[1]);
+
+        int[] forest = findBiomeSpot(gen, bs, "forest", cx0, cz0, 900, 16, TerrainGenerator.SEA_LEVEL + 2, 95);
+        int forestY = gen.computeHeight(forest[0], forest[1]);
+
+        int[] mtn = findHighestSlopeSpot(gen, bs, cx0, cz0, 1000);
+        int mtnStandY = Math.max(TerrainGenerator.SEA_LEVEL + 12, gen.computeHeight(mtn[0], mtn[1]) + 10);
+        float mtnYaw = yawToward(mtn[2] - mtn[0], mtn[3] - mtn[1]);
+
+        int[] trans = findBiomeTransitionSpot(gen, bs, cx0, cz0, 950, false);
+        int transGroundY = Math.max(TerrainGenerator.SEA_LEVEL + 4, gen.computeHeight(trans[0], trans[1]));
+
+        // Dedicated V2 material gallery placed on flat dry land well away from plains/forest spots
+        int[] showSpot = findFlatDrySpot(gen, bs, plains[0] + 96, plains[1] - 96, 420);
+        int sx = showSpot[0];
+        int sz = showSpot[1];
+        int sy = Math.max(TerrainGenerator.SEA_LEVEL + 2, gen.computeHeight(sx, sz));
+        float showCamX = sx + 5.5f;
+        float showCamY = sy + 4.4f;
+        float showCamZ = sz + 11.2f;
+        float showYaw = yawToward((sx + 5.5f) - showCamX, (sz + 1.0f) - showCamZ);
+
+        // Locate a clear Birch log inside V2 forest so oak/birch shot displays both species cleanly
+        TerrainGenerator genV2 = new TerrainGenerator(SEED, new WorldBounds(WorldConfiguration.createCurrent(SEED)));
+        int[] birchSpot = findTreeLogSpot(genV2, forest[0], forest[1], com.mcjournal.block.Blocks.BIRCH_LOG);
+        int[] spruceSpot = findTreeLogSpot(genV2, forest[0], forest[1], com.mcjournal.block.Blocks.SPRUCE_LOG);
+
+        return List.of(
+            new Viewpoint("v2_01_grass_dirt_transition", "Grass terrain, drooping side fringes & dirt slope transitions",
+                trans[0] + 0.5f, transGroundY + 5.5f, trans[1] + 0.5f, yawToward(trans[2] - trans[0], trans[3] - trans[1]), 18.0f, 5600.0),
+            new Viewpoint("v2_02_material_showcase", "Close-up gallery: terrain, stone family, log axes/caps, leaves & flora",
+                showCamX, showCamY, showCamZ, showYaw, 15.0f, 4800.0),
+            new Viewpoint("v2_03_stone_formation", "Mountain stone cliffs, andesite & diorite cohesion",
+                mtn[0] + 0.5f, mtnStandY, mtn[1] + 0.5f, mtnYaw, -2.0f, 5400.0),
+            new Viewpoint("v2_04_oak_birch_trees", "Oak & birch bark, foliage & grass ground transition",
+                birchSpot[0] - 6.5f, birchSpot[1] + 3.2f, birchSpot[2] + 7.5f, yawToward(6.5f, -7.5f), 2.0f, 5200.0),
+            new Viewpoint("v2_05_spruce_darkoak_trees", "Spruce & dark oak bark, dense canopies & cutout flora",
+                spruceSpot[0] - 8.5f, spruceSpot[1] + 4.5f, spruceSpot[2] + 9.5f, yawToward(8.5f, -9.5f), -2.0f, 5200.0),
+            new Viewpoint("v2_06_biome_transition", "Biome transition, transparent/cutout vegetation & distant tiling",
+                plains[0] + 0.5f, plainsY + 6.5f, plains[1] + 0.5f, 35.0f, 10.0f, 6000.0)
+        );
+    }
+
+    private static int[] findTreeLogSpot(TerrainGenerator gen, int anchorX, int anchorZ, com.mcjournal.block.BlockType logType) {
+        int acx = Math.floorDiv(anchorX, 16);
+        int acz = Math.floorDiv(anchorZ, 16);
+        for (int r = 0; r <= 5; r++) {
+            for (int cz = acz - r; cz <= acz + r; cz++) {
+                for (int cx = acx - r; cx <= acx + r; cx++) {
+                    if (Math.abs(cx - acx) != r && Math.abs(cz - acz) != r) continue;
+                    com.mcjournal.Chunk ch = gen.generateChunk(cx, cz);
+                    for (int lz = 2; lz <= 13; lz++) {
+                        for (int lx = 2; lx <= 13; lx++) {
+                            int wx = cx * 16 + lx;
+                            int wz = cz * 16 + lz;
+                            int surf = gen.computeHeight(wx, wz);
+                            if (surf < TerrainGenerator.SEA_LEVEL + 2 || surf > 105) continue;
+                            if (ch.getBlockState(lx, surf + 2, lz).is(logType)) {
+                                return new int[]{wx, surf + 1, wz};
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return new int[]{anchorX, gen.computeHeight(anchorX, anchorZ) + 1, anchorZ};
+    }
+
+    /**
+     * Deterministically builds a side-by-side V2 material showcase strictly inside _visual_capture_tmp:
+     * terrain row (grass/dirt/sand/gravel/stone/cobble/andesite/diorite/bedrock), log orientation rows
+     * (oak/birch/spruce/dark oak with Y, X, and Z axes showing end-cap rings), leaf canopies, and flora.
+     */
+    private static void placeV2MaterialShowcase(ChunkManager cm, Viewpoint showVp) {
+        int baseX = (int) Math.floor(showVp.x - 5.5f);
+        int baseZ = (int) Math.floor(showVp.z - 11.2f);
+        int groundY = (int) Math.floor(showVp.y - 4.4f);
+
+        com.mcjournal.block.BlockState air = com.mcjournal.block.Blocks.AIR.getDefaultState();
+        com.mcjournal.block.BlockState grass = com.mcjournal.block.Blocks.GRASS.getDefaultState();
+        com.mcjournal.block.BlockState dirt = com.mcjournal.block.Blocks.DIRT.getDefaultState();
+        com.mcjournal.block.BlockState stone = com.mcjournal.block.Blocks.STONE.getDefaultState();
+
+        // Level showcase terrace with unobstructed sightline
+        for (int dx = -4; dx <= 15; dx++) {
+            for (int dz = -6; dz <= 14; dz++) {
+                int wx = baseX + dx;
+                int wz = baseZ + dz;
+                for (int y = groundY - 3; y < groundY; y++) {
+                    cm.setBlockStateAt(wx, y, wz, y == groundY - 1 ? dirt : stone);
+                }
+                cm.setBlockStateAt(wx, groundY, wz, grass);
+                for (int y = groundY + 1; y <= groundY + 10; y++) {
+                    cm.setBlockStateAt(wx, y, wz, air);
+                }
+            }
+        }
+
+        // Front-most flora display row (z = baseZ + 5) sitting on grass/sand
+        com.mcjournal.block.BlockState[] flora = {
+            com.mcjournal.block.Blocks.TALL_GRASS.getDefaultState(),
+            com.mcjournal.block.Blocks.FERN.getDefaultState(),
+            com.mcjournal.block.Blocks.POPPY.getDefaultState(),
+            com.mcjournal.block.Blocks.DANDELION.getDefaultState(),
+            com.mcjournal.block.Blocks.CORNFLOWER.getDefaultState(),
+            com.mcjournal.block.Blocks.OXEYE_DAISY.getDefaultState(),
+            com.mcjournal.block.Blocks.DEAD_BUSH.getDefaultState()
+        };
+        for (int i = 0; i < flora.length; i++) {
+            int fx = baseX + 1 + i;
+            if (flora[i].is(com.mcjournal.block.Blocks.DEAD_BUSH)) {
+                cm.setBlockStateAt(fx, groundY, baseZ + 5, com.mcjournal.block.Blocks.SAND.getDefaultState());
+            }
+            cm.setBlockStateAt(fx, groundY + 1, baseZ + 5, flora[i]);
+        }
+
+        // Solid terrain wall (z = baseZ + 1, 2x2 patch each? 2 high x 1 wide columns + step block in front)
+        com.mcjournal.block.BlockState[] terrain = {
+            grass,
+            dirt,
+            com.mcjournal.block.Blocks.SAND.getDefaultState(),
+            com.mcjournal.block.Blocks.GRAVEL.getDefaultState(),
+            stone,
+            com.mcjournal.block.Blocks.COBBLESTONE.getDefaultState(),
+            com.mcjournal.block.Blocks.ANDESITE.getDefaultState(),
+            com.mcjournal.block.Blocks.DIORITE.getDefaultState(),
+            com.mcjournal.block.Blocks.BEDROCK.getDefaultState()
+        };
+        for (int i = 0; i < terrain.length; i++) {
+            int bx = baseX + 1 + i;
+            // Lower front step + stacked 2-block wall behind to check tiling and grass/dirt edge
+            cm.setBlockStateAt(bx, groundY + 1, baseZ + 2, terrain[i]);
+            cm.setBlockStateAt(bx, groundY + 1, baseZ + 1, i == 0 ? dirt : terrain[i]);
+            cm.setBlockStateAt(bx, groundY + 2, baseZ + 1, terrain[i]);
+            cm.setBlockStateAt(bx, groundY + 3, baseZ + 1, terrain[i]);
+        }
+
+        // Back row (z = baseZ - 1): All 4 logs (Axis.Y vertical + Axis.Z horizontal end-cap facing camera!) + leaves above
+        com.mcjournal.block.BlockType[] logs = {
+            com.mcjournal.block.Blocks.OAK_LOG,
+            com.mcjournal.block.Blocks.BIRCH_LOG,
+            com.mcjournal.block.Blocks.SPRUCE_LOG,
+            com.mcjournal.block.Blocks.DARK_OAK_LOG
+        };
+        com.mcjournal.block.BlockType[] leaves = {
+            com.mcjournal.block.Blocks.OAK_LEAVES,
+            com.mcjournal.block.Blocks.BIRCH_LEAVES,
+            com.mcjournal.block.Blocks.SPRUCE_LEAVES,
+            com.mcjournal.block.Blocks.DARK_OAK_LEAVES
+        };
+        for (int i = 0; i < logs.length; i++) {
+            int lx = baseX + 1 + i * 2;
+            com.mcjournal.block.BlockState logY = logs[i].getDefaultState().with(com.mcjournal.block.BlockProperties.AXIS, com.mcjournal.block.property.Axis.Y);
+            com.mcjournal.block.BlockState logZ = logs[i].getDefaultState().with(com.mcjournal.block.BlockProperties.AXIS, com.mcjournal.block.property.Axis.Z);
+            com.mcjournal.block.BlockState leaf = leaves[i].getDefaultState();
+
+            // Vertical trunk (bark side visible) + leaf cube cap
+            for (int y = groundY + 1; y <= groundY + 4; y++) {
+                cm.setBlockStateAt(lx, y, baseZ - 1, logY);
+            }
+            cm.setBlockStateAt(lx, groundY + 5, baseZ - 1, leaf);
+            cm.setBlockStateAt(lx + 1, groundY + 5, baseZ - 1, leaf);
+
+            // Horizontal Axis.Z sample right beside it so the end-ring cap faces straight at the camera (+Z)
+            cm.setBlockStateAt(lx + 1, groundY + 4, baseZ - 1, logZ);
+            // Plus raised vertical Y cap visible from above
+            cm.setBlockStateAt(lx + 1, groundY + 3, baseZ - 1, logY);
+        }
+
+        cm.flushDirtyChunks();
+        int minCx = Math.floorDiv(baseX - 5, 16);
+        int maxCx = Math.floorDiv(baseX + 16, 16);
+        int minCz = Math.floorDiv(baseZ - 7, 16);
+        int maxCz = Math.floorDiv(baseZ + 15, 16);
+        for (int cz = minCz - 1; cz <= maxCz + 1; cz++) {
+            for (int cx = minCx - 1; cx <= maxCx + 1; cx++) {
+                cm.rebuildSingleMesh(cx, cz);
+            }
+        }
     }
 
     private static List<Viewpoint> resolveM8Viewpoints() {

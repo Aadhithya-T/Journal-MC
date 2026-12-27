@@ -1,10 +1,30 @@
 package com.mcjournal.client;
 
-import java.nio.ByteBuffer;
-import java.util.Random;
+import com.mcjournal.block.BlockTextureSlots;
 
+import java.nio.ByteBuffer;
+
+/**
+ * Deterministic procedural pixel-art atlas generator for Journal-MC (V2 — Block Identity).
+ *
+ * <p>Art direction — <em>Organic Voxel Adventure</em>:</p>
+ * <ul>
+ *   <li>Unified {@code 32x32} art-texel grid scaled {@code 2x} onto {@code 64x64} atlas tiles
+ *       for all solid terrain, stone, wood, and canopy blocks (eliminates the old 16x16 vs 64x64
+ *       density clash and sub-pixel random noise).</li>
+ *   <li>Toroidally wrapped coordinate hashes and Voronoi stone/pebble fields guarantee seamless
+ *       edges across repeated and greedy-merged faces.</li>
+ *   <li>Consistent top-left directional bevel lighting ({@code -x, +y} in OpenGL bottom-left UV space).</li>
+ *   <li>Calibrated sRGB palettes tuned for {@code GL_SRGB8_ALPHA8}, M3 variation, M7 biome tinting
+ *       (greens strictly inside the shader green mask; earth/stone/wood/flowers neutral outside it),
+ *       and Reinhard tone mapping ({@code W = 1.8}).</li>
+ *   <li>All slot numbers come exclusively from {@link BlockTextureSlots}.</li>
+ * </ul>
+ */
 public class ProceduralTextureGenerator {
     public static final int TILE_SIZE = 64;
+    private static final int ART_RES = 32;
+    private static final int ART_SCALE = TILE_SIZE / ART_RES; // 2x crisp pixel-art scaling
 
     public static void generateAtlas(ByteBuffer atlasBuffer, int atlasGrid) {
         int atlasSize = atlasGrid * TILE_SIZE;
@@ -35,763 +55,100 @@ public class ProceduralTextureGenerator {
 
     private static byte[] generateTile(int slot) {
         byte[] tile = new byte[TILE_SIZE * TILE_SIZE * 4];
-        Random rand = new Random(slot * 31337L + 42L);
 
         switch (slot) {
-            case 0 -> generateGrassTop(tile, rand);
-            case 1 -> generateGrassSide(tile, rand);
-            case 2 -> generateDirt(tile, rand);
-            case 3 -> generateStone(tile, rand);
-            case 4 -> generateCobblestone(tile, rand);
-            case 5 -> generateSand(tile, rand);
-            case 6 -> generateBedrock(tile, rand);
-            case 7 -> generateOakLogSide(tile, rand);
-            case 8 -> generateOakLogTop(tile, rand);
-            case 9 -> generateOakLeaves(tile, rand);
-            case 11 -> generateWater(tile, rand);
-            case 12 -> generateTallGrass(tile, rand);
-            case 13 -> generatePoppy(tile, rand);
-            case 14 -> generateDandelion(tile, rand);
-            case 15 -> generateBirchLogSide(tile, rand);
-            case 19 -> generateGravel(tile, rand);
-            case 20 -> generateAndesite(tile, rand);
-            case 21 -> generateDiorite(tile, rand);
-            case 22 -> generateBirchLeaves(tile, rand);
-            case 23 -> generateSpruceLogSide(tile, rand);
-            case 24 -> generateSpruceLogTop(tile, rand);
-            case 25 -> generateSpruceLeaves(tile, rand);
-            case 26 -> generateDarkOakLogSide(tile, rand);
-            case 27 -> generateDarkOakLogTop(tile, rand);
-            case 28 -> generateDarkOakLeaves(tile, rand);
-            case 29 -> generateFern(tile, rand);
-            case 30 -> generateCornflower(tile, rand);
-            case 31 -> generateOxeyeDaisy(tile, rand);
-            case 32 -> generateDeadBush(tile, rand);
+            case BlockTextureSlots.GRASS_TOP -> generateGrassTop(tile);
+            case BlockTextureSlots.GRASS_SIDE -> generateGrassSide(tile);
+            case BlockTextureSlots.DIRT -> generateDirt(tile);
+            case BlockTextureSlots.STONE -> generateStone(tile);
+            case BlockTextureSlots.COBBLESTONE -> generateCobblestone(tile);
+            case BlockTextureSlots.SAND -> generateSand(tile);
+            case BlockTextureSlots.BEDROCK -> generateBedrock(tile);
+            case BlockTextureSlots.OAK_LOG_SIDE -> generateOakLogSide(tile);
+            case BlockTextureSlots.OAK_LOG_TOP -> generateOakLogTop(tile);
+            case BlockTextureSlots.OAK_LEAVES -> generateOakLeaves(tile);
+            case BlockTextureSlots.WATER -> generateWater(tile);
+            case BlockTextureSlots.TALL_GRASS -> generateTallGrass(tile);
+            case BlockTextureSlots.POPPY -> generatePoppy(tile);
+            case BlockTextureSlots.DANDELION -> generateDandelion(tile);
+            case BlockTextureSlots.BIRCH_LOG_SIDE -> generateBirchLogSide(tile);
+            case BlockTextureSlots.BIRCH_LOG_TOP -> generateBirchLogTop(tile);
+            case BlockTextureSlots.GRAVEL -> generateGravel(tile);
+            case BlockTextureSlots.ANDESITE -> generateAndesite(tile);
+            case BlockTextureSlots.DIORITE -> generateDiorite(tile);
+            case BlockTextureSlots.BIRCH_LEAVES -> generateBirchLeaves(tile);
+            case BlockTextureSlots.SPRUCE_LOG_SIDE -> generateSpruceLogSide(tile);
+            case BlockTextureSlots.SPRUCE_LOG_TOP -> generateSpruceLogTop(tile);
+            case BlockTextureSlots.SPRUCE_LEAVES -> generateSpruceLeaves(tile);
+            case BlockTextureSlots.DARK_OAK_LOG_SIDE -> generateDarkOakLogSide(tile);
+            case BlockTextureSlots.DARK_OAK_LOG_TOP -> generateDarkOakLogTop(tile);
+            case BlockTextureSlots.DARK_OAK_LEAVES -> generateDarkOakLeaves(tile);
+            case BlockTextureSlots.FERN -> generateFern(tile);
+            case BlockTextureSlots.CORNFLOWER -> generateCornflower(tile);
+            case BlockTextureSlots.OXEYE_DAISY -> generateOxeyeDaisy(tile);
+            case BlockTextureSlots.DEAD_BUSH -> generateDeadBush(tile);
             default -> fillSolid(tile, 0, 0, 0, 0);
         }
 
         return tile;
     }
 
-    // Deterministic bit-permutation hash function (integer pixel coordinates)
+    // -------------------------------------------------------------------------
+    // Deterministic toroidal hashing & unified 32x32 art-texel drawing helpers
+    // -------------------------------------------------------------------------
+
     private static int hash(int x, int y, int seed) {
         int h = (x & 0x3F) * 374761393 + (y & 0x3F) * 668265263 + seed;
         h = (h ^ (h >> 13)) * 1274126177;
         return (h ^ (h >> 16)) & 0x7FFFFFFF;
     }
 
-    // 0: Grass Top (Authentic Minecraft-style lush meadow green with clustered micro-blades)
-    private static void generateGrassTop(byte[] tile, Random rand) {
-        // Base 5-color calibrated meadow pixel-art palette (sRGB) — softened sage-emerald harmony
-        final int[][] PALETTE = {
-            {58, 108, 34},  // 0: Deep blade shadow
-            {70, 126, 40},  // 1: Dark green
-            {84, 142, 46},  // 2: Base meadow green
-            {98, 158, 54},  // 3: Fresh green highlight
-            {112, 174, 64}  // 4: Bright leaf tip highlight
-        };
+    private static int wrap(int coord, int period) {
+        int r = coord % period;
+        return r < 0 ? r + period : r;
+    }
 
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
+    private static int hashWrap(int x, int y, int period, int seed) {
+        return hash(wrap(x, period), wrap(y, period), seed);
+    }
 
-                // Macro-level tone cluster (4x4 block scale)
-                int macro = (hash(bx, by, 101) % 100);
-                int baseTone = 2;
-                if (macro < 22) baseTone = 1;
-                else if (macro > 78) baseTone = 3;
+    /**
+     * Smooth 3x3 weighted average over a toroidally wrapped integer lattice.
+     * Returns value in [0..99] without sharp checker edges or visible tiling seams.
+     */
+    private static int smoothField(int x, int y, int period, int seed) {
+        int c  = hashWrap(x, y, period, seed) % 100;
+        int n  = hashWrap(x, y + 1, period, seed) % 100;
+        int s  = hashWrap(x, y - 1, period, seed) % 100;
+        int e  = hashWrap(x + 1, y, period, seed) % 100;
+        int w  = hashWrap(x - 1, y, period, seed) % 100;
+        int ne = hashWrap(x + 1, y + 1, period, seed) % 100;
+        int nw = hashWrap(x - 1, y + 1, period, seed) % 100;
+        int se = hashWrap(x + 1, y - 1, period, seed) % 100;
+        int sw = hashWrap(x - 1, y - 1, period, seed) % 100;
+        return (c * 4 + (n + s + e + w) * 2 + (ne + nw + se + sw)) / 16;
+    }
 
-                // Micro-level pixel variation (1x1 & 2x2 texels)
-                int micro = (hash(x, y, 202) % 100);
-                int tone = baseTone;
-                if (micro < 18) {
-                    tone = Math.max(0, baseTone - 1);
-                } else if (micro > 82) {
-                    tone = Math.min(4, baseTone + 1);
-                }
+    private static float toroidalDelta(float a, float b, float period) {
+        float d = Math.abs(a - b);
+        return Math.min(d, period - d);
+    }
 
-                // Fine blade highlights
-                if ((x % 4 == 1 || x % 4 == 2) && (y % 4 == 1) && ((hash(x, y, 303) % 10) < 4)) {
-                    tone = Math.min(4, tone + 1);
-                }
-                // Fine blade shadows
-                if ((x % 4 == 0 || x % 4 == 3) && (y % 4 == 3) && ((hash(x, y, 404) % 10) < 3)) {
-                    tone = Math.max(0, tone - 1);
-                }
-
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-
-        // Scatter organic micro-blade clusters (2x2 to 2x3 blade tufts)
-        for (int i = 0; i < 48; i++) {
-            int cx = (hash(i, 17, 505) % (TILE_SIZE - 3));
-            int cy = (hash(i, 31, 606) % (TILE_SIZE - 3));
-            int type = hash(i, 43, 707) % 3;
-
-            if (type == 0) {
-                // Light blade tuft
-                setPixel(tile, cx, cy, 98, 158, 54, 255);
-                setPixel(tile, cx + 1, cy, 112, 174, 64, 255);
-                setPixel(tile, cx, cy + 1, 84, 142, 46, 255);
-                setPixel(tile, cx, cy - 1, 58, 108, 34, 255);
-            } else if (type == 1) {
-                // Dark shadow tuft
-                setPixel(tile, cx, cy, 70, 126, 40, 255);
-                setPixel(tile, cx + 1, cy, 58, 108, 34, 255);
-                setPixel(tile, cx, cy + 1, 58, 108, 34, 255);
+    private static void setArtTexel(byte[] tile, int ax, int ay, int r, int g, int b, int a) {
+        int wx = wrap(ax, ART_RES);
+        int wy = wrap(ay, ART_RES);
+        int px0 = wx * ART_SCALE;
+        int py0 = wy * ART_SCALE;
+        for (int dy = 0; dy < ART_SCALE; dy++) {
+            for (int dx = 0; dx < ART_SCALE; dx++) {
+                setPixel(tile, px0 + dx, py0 + dy, r, g, b, a);
             }
         }
     }
 
-    // 1: Grass Side (Rich earthen soil with organic, irregular drooping grass fringe)
-    private static void generateGrassSide(byte[] tile, Random rand) {
-        // 1. Fill entire block with calibrated dirt
-        generateDirt(tile, rand);
-
-        // 2. Overlay authentic pixel-art grass fringe along the top (y increases upward in texture)
-        // Upper 4 pixels are solid grass top
-        for (int y = TILE_SIZE - 4; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int tone = 2 + ((hash(x, y, 808) % 100) > 65 ? 1 : 0) - ((hash(x, y, 809) % 100) > 75 ? 1 : 0);
-                tone = Math.clamp(tone, 0, 4);
-                final int[][] GRASS_PALETTE = {
-                    {58, 108, 34}, {70, 126, 40}, {84, 142, 46}, {98, 158, 54}, {112, 174, 64}
-                };
-                int[] rgb = GRASS_PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-
-        // Jagged, organic hanging grass roots & blade drips
-        for (int x = 0; x < TILE_SIZE; x++) {
-            // Irregular hanging blade depth (4 to 22 pixels down from top)
-            int bx = x / 4;
-            int macroHang = 8 + (hash(bx, 7, 909) % 10);
-            int microHang = (hash(x, 13, 1010) % 5) - 2;
-            int hangDepth = Math.clamp(macroHang + microHang, 5, 20);
-
-            // Periodic longer blade tips
-            if ((x % 8 == 2 || x % 8 == 6) && ((hash(x, 29, 1111) % 10) < 7)) {
-                hangDepth += 4;
-            }
-
-            for (int d = 4; d <= hangDepth; d++) {
-                int py = TILE_SIZE - 1 - d;
-                if (py < 0) continue;
-
-                // Color grading down the blade: brighter top, darker tip/shadow
-                int r = 84, g = 142, b = 46;
-                if (d == hangDepth) {
-                    // Blade root tip / shadow
-                    r = 52; g = 96; b = 30;
-                } else if (d == hangDepth - 1) {
-                    r = 70; g = 126; b = 40;
-                } else if (d < 8 && (x % 2 == 0)) {
-                    r = 98; g = 158; b = 54;
-                }
-
-                setPixel(tile, x, py, r, g, b, 255);
-
-                // Subtle contact shadow underneath the grass blade onto the dirt below
-                if (d == hangDepth && py > 0) {
-                    int underY = py - 1;
-                    int curR = tile[(underY * TILE_SIZE + x) * 4] & 0xFF;
-                    int curG = tile[(underY * TILE_SIZE + x) * 4 + 1] & 0xFF;
-                    int curB = tile[(underY * TILE_SIZE + x) * 4 + 2] & 0xFF;
-                    setPixel(tile, x, underY, (int)(curR * 0.72), (int)(curG * 0.72), (int)(curB * 0.72), 255);
-                }
-            }
-        }
-    }
-
-    // 2: Dirt (Rich warm earthen soil with clustered loam patches and embedded pebbles)
-    private static void generateDirt(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {82, 56, 36},   // 0: Deep loam shadow
-            {104, 72, 46},  // 1: Dark brown
-            {126, 90, 58},  // 2: Base warm cocoa soil
-            {146, 108, 72}, // 3: Light ochre soil grain
-            {164, 126, 88}  // 4: Embedded pebble highlight
-        };
-
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
-
-                // Macro soil variation (4x4 texels)
-                int macro = hash(bx, by, 1212) % 100;
-                int baseTone = 2;
-                if (macro < 25) baseTone = 1;
-                else if (macro > 75) baseTone = 3;
-
-                // Micro soil granularity
-                int micro = hash(x, y, 1313) % 100;
-                int tone = baseTone;
-                if (micro < 20) tone = Math.max(0, baseTone - 1);
-                else if (micro > 80) tone = Math.min(3, baseTone + 1);
-
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-
-        // Scatter structured pebble and stone clusters (2x2 and 3x2 pebble shapes)
-        for (int p = 0; p < 28; p++) {
-            int px = hash(p, 19, 1414) % (TILE_SIZE - 4);
-            int py = hash(p, 41, 1515) % (TILE_SIZE - 4);
-            int pType = hash(p, 59, 1616) % 3;
-
-            if (pType == 0) {
-                // 2x2 rounded pebble
-                setPixel(tile, px, py + 1, 164, 126, 88, 255);     // Top-left highlight
-                setPixel(tile, px + 1, py + 1, 146, 108, 72, 255); // Top-right
-                setPixel(tile, px, py, 126, 90, 58, 255);          // Bottom-left
-                setPixel(tile, px + 1, py, 82, 56, 36, 255);       // Bottom-right shadow
-            } else if (pType == 1) {
-                // 3x2 small flat stone
-                setPixel(tile, px, py + 1, 146, 108, 72, 255);
-                setPixel(tile, px + 1, py + 1, 164, 126, 88, 255);
-                setPixel(tile, px + 2, py + 1, 146, 108, 72, 255);
-                setPixel(tile, px, py, 104, 72, 46, 255);
-                setPixel(tile, px + 1, py, 82, 56, 36, 255);
-                setPixel(tile, px + 2, py, 82, 56, 36, 255);
-            } else {
-                // Dark humus pit
-                setPixel(tile, px, py, 82, 56, 36, 255);
-                setPixel(tile, px + 1, py, 82, 56, 36, 255);
-                setPixel(tile, px, py + 1, 104, 72, 46, 255);
-            }
-        }
-    }
-
-    // 3: Stone (Authentic monolithic rock mantle: 16x16 pixel-art macro texels, uniform 4x4 clusters, no sub-pixel noise)
-    private static void generateStone(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {106, 106, 106}, // 0: Deep fissure shadow (#6a6a6a)
-            {116, 116, 116}, // 1: Dark rock body (#747474)
-            {125, 125, 125}, // 2: Standard neutral stone base (#7d7d7d)
-            {135, 135, 135}, // 3: Light rock facet (#878787)
-            {146, 146, 146}  // 4: Subtle quartz highlight (#929292)
-        };
-
-        for (int by = 0; by < 16; by++) {
-            for (int bx = 0; bx < 16; bx++) {
-                // 1. Toroidally-wrapped smooth clustering (16x16 macro texels)
-                long hCenter = (long) hash(bx, by, 5151);
-                long hLeft   = (long) hash((bx + 15) % 16, by, 5151);
-                long hRight  = (long) hash((bx + 1) % 16, by, 5151);
-                long hDown   = (long) hash(bx, (by + 15) % 16, 5151);
-                long hUp     = (long) hash(bx, (by + 1) % 16, 5151);
-                int smooth   = (int) (((hCenter * 2 + hLeft + hRight + hDown + hUp) / 6) % 100);
-
-                int tone = 2; // Standard neutral stone base
-                if (smooth < 26) {
-                    tone = 1;
-                } else if (smooth > 74) {
-                    tone = 3;
-                }
-
-                // 2. Subtle horizontal strata bedding (toroidally continuous)
-                int strata = hash((bx / 2) * 2, by, 6262) % 100;
-                if (strata < 16) {
-                    tone = Math.max(0, tone - 1);
-                } else if (strata > 84) {
-                    tone = Math.min(4, tone + 1);
-                }
-
-                // 3. Rare organic mineral flecks
-                int fleck = hash(bx, by, 7373) % 100;
-                if (fleck < 4) {
-                    tone = 0;
-                } else if (fleck > 95) {
-                    tone = 4;
-                }
-
-                // 4. Fill uniform 4x4 texel footprint (NO sub-pixel noise to prevent gravel effect)
-                int[] rgb = PALETTE[tone];
-                for (int dy = 0; dy < 4; dy++) {
-                    for (int dx = 0; dx < 4; dx++) {
-                        setPixel(tile, bx * 4 + dx, by * 4 + dy, rgb[0], rgb[1], rgb[2], 255);
-                    }
-                }
-            }
-        }
-    }
-
-    // 4: Cobblestone (Authentic chunky interlocking cobblestones with 3D directional bevels and 1-texel crevice seams)
-    private static final String[] COBBLESTONE_PIXEL_ART = {
-        "M M S D # H L M M S D # H L M S", // 0
-        "S D D D # H L L M S D # H L L M", // 1
-        "D D # # # H L M S D D # # M S D", // 2
-        "# # H L M M S D # # H L M M S #", // 3
-        "S D # H L M M S D # H L M M S D", // 4
-        "D # H L L M S D D # H L L M S D", // 5
-        "# # H L M S D D # # H L M S D D", // 6
-        "H L M S D # # # H L M S D D # #", // 7
-        "L M M S D # H L M M S S D # H L", // 8
-        "M M S D D # H L L M M S D # H L", // 9
-        "S D D # # # H L M S D D D # M S", // 10
-        "# # # H L M M S D # # # H L M M", // 11
-        "M S D # H L M M S D # H L M S D", // 12
-        "S D D # H L L M S D # H L L M S", // 13
-        "D # # # H L M S D D # # M S D D", // 14
-        "# H L M M S D # # H L M M S D #"  // 15
-    };
-
-    private static void generateCobblestone(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {66, 66, 66},   // '#': Mortar crevice seam
-            {82, 82, 82},   // 'D': Shaded stone rim / bevel
-            {100, 100, 100}, // 'S': Lower stone face
-            {118, 118, 118}, // 'M': Midtone stone body
-            {136, 136, 136}, // 'L': Upper stone face
-            {154, 154, 154}  // 'H': Top-left sunlit highlight rim
-        };
-
-        int scale = TILE_SIZE / 16; // 64 / 16 = 4x pixel scaling
-        for (int by = 0; by < 16; by++) {
-            String row = COBBLESTONE_PIXEL_ART[by].replace(" ", "");
-            for (int bx = 0; bx < 16; bx++) {
-                char c = row.charAt(bx);
-                int[] rgb = switch (c) {
-                    case '#' -> PALETTE[0];
-                    case 'D' -> PALETTE[1];
-                    case 'S' -> PALETTE[2];
-                    case 'M' -> PALETTE[3];
-                    case 'L' -> PALETTE[4];
-                    case 'H' -> PALETTE[5];
-                    default  -> PALETTE[3];
-                };
-
-                for (int dy = 0; dy < scale; dy++) {
-                    for (int dx = 0; dx < scale; dx++) {
-                        setPixel(tile, bx * scale + dx, by * scale + dy, rgb[0], rgb[1], rgb[2], 255);
-                    }
-                }
-            }
-        }
-    }
-
-    // 5: Sand (Pale warm beige sand with interlocking grains and sandstone specks)
-    private static void generateSand(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {198, 176, 126}, // 0: Warm sandstone grain / dune shadow
-            {214, 192, 140}, // 1: Golden tan sand
-            {228, 208, 154}, // 2: Base warm coastal buff sand
-            {240, 222, 170}, // 3: Light sunlit cream sand
-            {249, 235, 188}  // 4: Silica highlight
-        };
-
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
-
-                // Macro dune drift variation (4x4 texels)
-                int macro = hash(bx, by, 2424) % 100;
-                int baseTone = 2;
-                if (macro < 22) baseTone = 1;
-                else if (macro > 78) baseTone = 3;
-
-                // Micro sand grain granularity (interlocking 1x1 & 2x1 grains)
-                int micro = hash(x, y, 2525) % 100;
-                int tone = baseTone;
-                if (micro < 22) tone = Math.max(0, baseTone - 1);
-                else if (micro > 78) tone = Math.min(4, baseTone + 1);
-
-                // Subtle wind-drift banding (soft diagonal ripples)
-                if ((x * 2 + y) % 12 == 0 && (hash(x, y, 2626) % 10 < 6)) {
-                    tone = Math.min(4, tone + 1);
-                } else if ((x * 2 + y) % 12 == 1 && (hash(x, y, 2727) % 10 < 5)) {
-                    tone = Math.max(0, tone - 1);
-                }
-
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-
-        // Scatter sparse dark sandstone specks & bright silica grains
-        for (int s = 0; s < 32; s++) {
-            int sx = hash(s, 11, 2828) % (TILE_SIZE - 2);
-            int sy = hash(s, 29, 2929) % (TILE_SIZE - 2);
-            int sType = hash(s, 37, 3030) % 2;
-
-            if (sType == 0) {
-                // Bright silica fleck
-                setPixel(tile, sx, sy, 249, 235, 188, 255);
-                setPixel(tile, sx + 1, sy, 240, 222, 170, 255);
-            } else {
-                // Dark sandstone grain
-                setPixel(tile, sx, sy, 198, 176, 126, 255);
-                setPixel(tile, sx, sy + 1, 214, 192, 140, 255);
-            }
-        }
-    }
-
-    // 6: Bedrock (Dense volcanic basalt fractures and dark crystalline obsidian)
-    private static void generateBedrock(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {16, 16, 18},   // 0: Void black crevice
-            {32, 32, 36},   // 1: Deep charcoal
-            {52, 52, 58},   // 2: Dark basalt
-            {74, 74, 82},   // 3: Obsidian gray
-            {102, 102, 114} // 4: Ash highlight
-        };
-
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
-
-                // Multi-frequency macro volcanic structure
-                int macro = hash(bx, by, 3333) % 100;
-                int baseTone = 1;
-                if (macro < 28) baseTone = 0;
-                else if (macro > 72) baseTone = 2;
-
-                // Micro basalt texture
-                int micro = hash(x, y, 3434) % 100;
-                int tone = baseTone;
-                if (micro < 18) tone = Math.max(0, baseTone - 1);
-                else if (micro > 80) tone = Math.min(4, baseTone + 1);
-
-                // Jagged obsidian fracture fissures
-                if ((x * 3 + y * 2) % 14 == 0 && (hash(x, y, 3535) % 10 < 8)) {
-                    tone = 0; // Void crack
-                } else if ((x * 3 + y * 2) % 14 == 1 && (hash(x, y, 3636) % 10 < 7)) {
-                    tone = Math.min(4, tone + 2); // Bright fracture rim
-                }
-
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-    }
-
-    // 7: Oak Log Side (Vertical fibrous tree bark with crevice lines and natural ridges)
-    private static void generateOakLogSide(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {52, 36, 20},   // 0: Deep bark fissure
-            {68, 49, 28},   // 1: Dark bark shadow
-            {88, 65, 38},   // 2: Base warm oak bark
-            {108, 82, 48},  // 3: Light bark ridge
-            {124, 96, 58}   // 4: Soft sunlit bark highlight
-        };
-
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                // Organic vertical bark plates with subtle staggered wander (reduces rigid stripe cadence)
-                int wander = (hash(y / 5, x / 16, 3737) % 3) - 1;
-                int barkCol = (x + wander + TILE_SIZE) % 16;
-
-                int tone = 2; // Base bark
-
-                if (barkCol == 0 || (barkCol == 8 && (hash(x / 8, y / 12, 3741) % 10 < 8))) {
-                    tone = 0; // Bark fissure groove
-                } else if (barkCol == 1 || barkCol == 9) {
-                    tone = (hash(x, y / 4, 3742) % 10 < 7) ? 3 : 4; // Softer illuminated ridge
-                } else if (barkCol == 2 || barkCol == 10) {
-                    tone = 3; // Light bark
-                } else if (barkCol == 7 || barkCol == 15) {
-                    tone = 1; // Shaded side of bark strip
-                } else {
-                    int grain = hash(x, y, 3838) % 100;
-                    if (grain < 24) tone = 1;
-                    else if (grain > 76) tone = 3;
-                }
-
-                // Subtle organic bark knot dimple (avoids repeating bright dot artifacts)
-                if ((y >= 20 && y <= 23 && x >= 22 && x <= 25) || (y >= 46 && y <= 49 && x >= 44 && x <= 47)) {
-                    boolean core = (y == 21 || y == 22) && (x == 23 || x == 24)
-                                || (y == 47 || y == 48) && (x == 45 || x == 46);
-                    tone = core ? 0 : 1;
-                }
-
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-    }
-
-    // 8: Oak Log Top (Concentric annual growth rings with bark rim & heartwood core)
-    private static void generateOakLogTop(byte[] tile, Random rand) {
-        int cx = TILE_SIZE / 2;
-        int cy = TILE_SIZE / 2;
-
-        final int[][] WOOD_PALETTE = {
-            {138, 108, 64}, // 0: Dark growth ring
-            {162, 130, 80}, // 1: Heartwood shadow
-            {182, 148, 94}, // 2: Base sapwood
-            {200, 166, 110},// 3: Light wood grain
-            {216, 182, 124} // 4: Cream ring highlight
-        };
-
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int dx = x - cx;
-                int dy = y - cy;
-                double dist = Math.sqrt(dx * dx + dy * dy);
-
-                if (dist >= 27.5) {
-                    // Outer bark ring
-                    int bTone = (hash(x, y, 3939) % 100 < 35) ? 0 : 2;
-                    int[] bRgb = (bTone == 0) ? new int[]{54, 38, 20} : new int[]{96, 72, 40};
-                    setPixel(tile, x, y, bRgb[0], bRgb[1], bRgb[2], 255);
-                } else if (dist >= 25.5) {
-                    // Bark/wood inner boundary shadow
-                    setPixel(tile, x, y, 74, 54, 28, 255);
-                } else {
-                    // Concentric growth rings
-                    int ringVal = (int)(dist + (hash(dx / 4, dy / 4, 4040) % 3) * 0.5);
-                    int tone = 2; // Base sapwood
-
-                    if (ringVal % 5 == 0) {
-                        tone = 0; // Dark annual ring
-                    } else if (ringVal % 5 == 1) {
-                        tone = 4; // Bright annual ring edge
-                    } else if (dist < 4.0) {
-                        tone = 1; // Pith heartwood core
-                    } else {
-                        int grain = hash(x, y, 4141) % 100;
-                        if (grain < 20) tone = 1;
-                        else if (grain > 80) tone = 3;
-                    }
-
-                    // Radial wood grain rays
-                    double angle = Math.atan2(dy, dx);
-                    if (Math.abs(Math.sin(angle * 12.0)) > 0.92 && hash(x, y, 4242) % 10 < 6) {
-                        tone = Math.max(0, tone - 1);
-                    }
-
-                    int[] rgb = WOOD_PALETTE[tone];
-                    setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-                }
-            }
-        }
-    }
-
-    // 9: Oak Leaves (Volumetric clustered foliage with organic leaf cutouts - STRICT alpha 0 or 255)
-    private static void generateOakLeaves(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {36, 78, 24},   // 0: Deep foliage shadow
-            {48, 100, 30},  // 1: Dark leaf
-            {62, 124, 38},  // 2: Base woodland green
-            {80, 148, 48},  // 3: Light leaf highlight
-            {100, 170, 60}  // 4: Sunlit leaf tip
-        };
-
-        // 1. Base solid lush leaf clusters (NO 4x4 rectangular grid banding)
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
-
-                // Clustered leaf clump tone
-                int clump = hash(bx, by, 4343) % 100;
-                int baseTone = 2;
-                if (clump < 25) baseTone = 1;
-                else if (clump > 75) baseTone = 3;
-
-                // Micro leaf blade structure
-                int micro = hash(x, y, 4444) % 100;
-                int tone = baseTone;
-                if (micro < 20) tone = Math.max(0, baseTone - 1);
-                else if (micro > 80) tone = Math.min(4, baseTone + 1);
-
-                // Leaf clump 3D shading: top of clump gets highlight, bottom gets shadow
-                if (y % 4 == 3 && (hash(x, y, 4545) % 10 < 7)) {
-                    tone = Math.min(4, tone + 1);
-                } else if (y % 4 == 0 && (hash(x, y, 4646) % 10 < 6)) {
-                    tone = Math.max(0, tone - 1);
-                }
-
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-
-        // 2. Carve organic, scattered leaf cutouts (approx 12% transparent holes with STRICT alpha 0)
-        for (int by = 0; by < 16; by++) {
-            for (int bx = 0; bx < 16; bx++) {
-                int holeHash = hash(bx, by, 4747) % 100;
-                if (holeHash < 16) {
-                    int holeW = 2 + (holeHash % 2);
-                    int holeH = 2 + ((holeHash / 2) % 2);
-                    for (int dy = 0; dy < holeH; dy++) {
-                        for (int dx = 0; dx < holeW; dx++) {
-                            int px = (bx * 4 + dx) % TILE_SIZE;
-                            int py = (by * 4 + dy) % TILE_SIZE;
-                            setPixel(tile, px, py, 0, 0, 0, 0); // Strict binary alpha 0
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 11: Water (Vibrant crystalline animated base)
-    private static void generateWater(byte[] tile, Random rand) {
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int wave = (int) (Math.sin(x * 0.25) * Math.cos(y * 0.25) * 8.0);
-                int r = Math.clamp(32 + wave / 2, 0, 255);
-                int g = Math.clamp(102 + wave, 0, 255);
-                int b = Math.clamp(204 + wave, 0, 255);
-                setPixel(tile, x, y, r, g, b, 210);
-            }
-        }
-    }
-
-    // 12: Tall Grass (Authentic pixel-art wild grass stems - STRICT alpha 0 or 255)
-    private static void generateTallGrass(byte[] tile, Random rand) {
-        fillSolid(tile, 0, 0, 0, 0);
-
-        int[] blades = {10, 18, 26, 34, 42, 50, 56};
-        for (int bx : blades) {
-            int h = 34 + (hash(bx, 19, 4848) % 22);
-            int curve = (hash(bx, 23, 4949) % 3) - 1;
-
-            for (int y = 0; y < h; y++) {
-                int cx = bx + (int)(Math.sin(y * 0.08) * curve * 4.0);
-                int r = 78, g = 144, b = 46;
-                if (y > h - 4) {
-                    // Bright tip
-                    r = 108; g = 176; b = 62;
-                } else if (y < 8) {
-                    // Dark base
-                    r = 54; g = 108; b = 32;
-                }
-
-                setPixel(tile, cx, y, r, g, b, 255);
-                setPixel(tile, cx + 1, y, (int)(r * 0.85), (int)(g * 0.85), (int)(b * 0.85), 255);
-            }
-        }
-    }
-
-    // 13: Poppy (Authentic Minecraft red flower - STRICT alpha 0 or 255)
-    private static void generatePoppy(byte[] tile, Random rand) {
-        fillSolid(tile, 0, 0, 0, 0);
-
-        // Green stem
-        for (int y = 0; y < 42; y++) {
-            setPixel(tile, 31, y, 58, 124, 32, 255);
-            setPixel(tile, 32, y, 76, 148, 42, 255);
-        }
-
-        // Red poppy flower head
-        int cx = 32, cy = 46;
-        for (int dy = -9; dy <= 9; dy++) {
-            for (int dx = -9; dx <= 9; dx++) {
-                int distSq = dx * dx + dy * dy;
-                if (distSq <= 64) {
-                    int r, g, b;
-                    if (distSq <= 8) {
-                        // Dark flower center
-                        r = 44; g = 28; b = 22;
-                    } else if (dy > 2 && dx < 0) {
-                        // Lit top petal
-                        r = 236; g = 48; b = 48;
-                    } else if (distSq >= 48) {
-                        // Dark petal rim
-                        r = 178; g = 24; b = 24;
-                    } else {
-                        // Base red petal
-                        r = 214; g = 36; b = 36;
-                    }
-                    setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
-                }
-            }
-        }
-    }
-
-    // 14: Dandelion (Authentic Minecraft yellow flower - STRICT alpha 0 or 255)
-    private static void generateDandelion(byte[] tile, Random rand) {
-        fillSolid(tile, 0, 0, 0, 0);
-
-        // Green stem
-        for (int y = 0; y < 36; y++) {
-            setPixel(tile, 31, y, 58, 124, 32, 255);
-            setPixel(tile, 32, y, 76, 148, 42, 255);
-        }
-
-        // Yellow flower head
-        int cx = 32, cy = 40;
-        for (int dy = -8; dy <= 8; dy++) {
-            for (int dx = -8; dx <= 8; dx++) {
-                int distSq = dx * dx + dy * dy;
-                if (distSq <= 50) {
-                    int r, g, b;
-                    if (distSq <= 6) {
-                        // Orange-gold core
-                        r = 248; g = 172; b = 18;
-                    } else if (dy > 1) {
-                        // Bright sunlit petal
-                        r = 255; g = 234; b = 42;
-                    } else if (distSq >= 36) {
-                        // Shaded outer petal
-                        r = 216; g = 184; b = 18;
-                    } else {
-                        // Base golden yellow
-                        r = 244; g = 212; b = 28;
-                    }
-                    setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
-                }
-            }
-        }
-    }
-
-    // 15: Birch Log Side (Smooth pale birch bark with authentic horizontal black dash lenticels)
-    private static void generateBirchLogSide(byte[] tile, Random rand) {
-        // 1. Base pale white-cream paper bark with subtle vertical texture
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int grain = hash(x, y, 5050) % 100;
-                int r = 226, g = 222, b = 212;
-                if (grain < 20) {
-                    r = 210; g = 206; b = 194; // Warm shadow streak
-                } else if (grain > 80) {
-                    r = 238; g = 234; b = 224; // Soft cream highlight
-                }
-                setPixel(tile, x, y, r, g, b, 255);
-            }
-        }
-
-        // 2. Authentic horizontal black lenticel markings (horizontal dashes with dark centers & shaded rims)
-        int[][] markings = {
-            {8, 12, 14, 3},
-            {34, 8, 18, 4},
-            {16, 26, 12, 3},
-            {42, 22, 16, 3},
-            {6, 40, 20, 4},
-            {36, 42, 14, 3},
-            {18, 54, 16, 3},
-            {46, 56, 10, 3}
-        };
-
-        for (int[] m : markings) {
-            int mx0 = m[0], my0 = m[1], mw = m[2], mh = m[3];
-            for (int dy = 0; dy < mh; dy++) {
-                for (int dx = 0; dx < mw; dx++) {
-                    int px = (mx0 + dx) % TILE_SIZE;
-                    int py = (my0 + dy) % TILE_SIZE;
-
-                    int r, g, b;
-                    if (dy == 0 || dy == mh - 1 || dx == 0 || dx == mw - 1) {
-                        // Soft warm gray rim
-                        r = 86; g = 82; b = 78;
-                    } else {
-                        // Soft charcoal-brown core
-                        r = 40; g = 37; b = 35;
-                    }
-                    setPixel(tile, px, py, r, g, b, 255);
-                }
-            }
-        }
+    private static void setArtTexelClamped(byte[] tile, int ax, int ay, int r, int g, int b, int a) {
+        if (ay < 0 || ay >= ART_RES) return;
+        setArtTexel(tile, ax, ay, r, g, b, a);
     }
 
     private static void fillSolid(byte[] tile, int r, int g, int b, int a) {
@@ -811,494 +168,639 @@ public class ProceduralTextureGenerator {
         tile[idx + 3] = (byte) a;
     }
 
-    // 19: Gravel (Warm taupe-gray granular composite of interlocking micro-pebbles and silt crevices)
-    private static void generateGravel(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {82, 78, 76},    // 0: Deep pebble crevice shadow
-            {102, 98, 95},   // 1: Dark taupe-gray grain
-            {126, 122, 120}, // 2: Base warm taupe gravel body
-            {148, 142, 138}, // 3: Highlight pebble facet
-            {170, 164, 160}  // 4: Bright flint/limestone pebble highlight
-        };
+    // Shared meadow turf palette so Grass Top and Grass Side form one connected material system
+    private static final int[][] GRASS_PALETTE = {
+        {60, 108, 36},  // 0: Deep tuft root shadow
+        {74, 126, 42},  // 1: Shaded turf green
+        {88, 144, 50},  // 2: Base meadow sage-emerald
+        {102, 160, 58}, // 3: Fresh sunlit blade
+        {118, 176, 68}  // 4: Soft leaf-tip highlight
+    };
 
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
+    // Shared warm earthen soil palette so Dirt and Grass Side lower face transition seamlessly
+    private static final int[][] DIRT_PALETTE = {
+        {78, 52, 34},   // 0: Deep humus / crevice shadow
+        {98, 68, 44},   // 1: Dark moist loam
+        {122, 86, 56},  // 2: Base warm cocoa soil
+        {142, 104, 70}, // 3: Light ochre soil clod
+        {162, 126, 88}  // 4: Embedded pebble / sand grain highlight
+    };
 
-                // Macro pebble cluster variation (4x4 texels)
-                int macro = hash(bx, by, 3131) % 100;
-                int baseTone = 2;
-                if (macro < 26) baseTone = 1;
-                else if (macro > 74) baseTone = 3;
+    // -------------------------------------------------------------------------
+    // 0: Grass Top (Seamless 32x32 lush meadow turf with soft directional blade tufts)
+    // -------------------------------------------------------------------------
+    private static void generateGrassTop(byte[] tile) {
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                // Broad organic meadow swell (4x4 art-texel macro scale, toroidally smooth)
+                int macro = smoothField(ax / 2, ay / 2, ART_RES / 2, 1103);
+                int medium = smoothField(ax, ay, ART_RES, 1217);
+                int combined = (macro * 3 + medium * 2) / 5;
 
-                // Micro pebble granularity (individual 1x1 & 2x2 stones)
-                int micro = hash(x, y, 3232) % 100;
-                int tone = baseTone;
-                if (micro < 22) tone = Math.max(0, baseTone - 1);
-                else if (micro > 78) tone = Math.min(4, baseTone + 1);
+                int tone = 2;
+                if (combined < 34) tone = 0;
+                else if (combined < 45) tone = 1;
+                else if (combined > 64) tone = 4;
+                else if (combined > 55) tone = 3;
 
-                // Irregular pebble boundaries & rounded silt crevices
-                boolean isCrevice = (hash(x / 2, y / 2, 3333) % 15 == 0) ||
-                                    ((x % 8 == 0 || y % 8 == 0) && (hash(x, y, 3434) % 10 < 4));
-                if (isCrevice) {
-                    tone = Math.max(0, tone - 2);
-                }
+                // Subtle organic diagonal turf variation (breaks grid regularity)
+                int sway = hashWrap(ax, ay, ART_RES, 1301) % 100;
+                if (sway < 12) tone = Math.max(0, tone - 1);
+                else if (sway > 89) tone = Math.min(4, tone + 1);
 
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
+                int[] rgb = GRASS_PALETTE[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
             }
         }
 
-        // Scatter distinctive rounded pebble highlights and flint chips
-        for (int p = 0; p < 36; p++) {
-            int px = hash(p, 19, 3535) % (TILE_SIZE - 4);
-            int py = hash(p, 53, 3636) % (TILE_SIZE - 4);
-            int pw = 2 + (hash(p, 71, 3737) % 3);
-            int ph = 2 + (hash(p, 89, 3838) % 2);
+        // Toroidally wrapped 2-3 texel grass blade tufts (reads clearly as turf, never noise)
+        for (int i = 0; i < 26; i++) {
+            int cx = hash(i, 17, 1409) % ART_RES;
+            int cy = hash(i, 31, 1511) % ART_RES;
+            int kind = hash(i, 43, 1607) % 3;
 
-            for (int dy = 0; dy < ph; dy++) {
-                for (int dx = 0; dx < pw; dx++) {
-                    int x = px + dx;
-                    int y = py + dy;
-                    if (dx == 0 && dy == 0) {
-                        setPixel(tile, x, y, PALETTE[4][0], PALETTE[4][1], PALETTE[4][2], 255);
-                    } else if (dx == pw - 1 || dy == ph - 1) {
-                        setPixel(tile, x, y, PALETTE[0][0], PALETTE[0][1], PALETTE[0][2], 255);
-                    } else {
-                        setPixel(tile, x, y, PALETTE[3][0], PALETTE[3][1], PALETTE[3][2], 255);
-                    }
-                }
-            }
-        }
-    }
-
-    // 20: Andesite (Cool volcanic gray igneous rock with mottled slate texture and fine mineral flecks)
-    private static void generateAndesite(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {94, 96, 98},    // 0: Deep volcanic fissure
-            {112, 114, 116}, // 1: Dark slate-gray matrix
-            {130, 132, 134}, // 2: Neutral andesite body
-            {148, 150, 154}, // 3: Pale mineral grain
-            {170, 172, 176}  // 4: Cool feldspar/quartz grain highlight
-        };
-
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
-
-                // Macro volcanic flow patches
-                int macro = hash(bx, by, 4141) % 100;
-                int baseTone = 2;
-                if (macro < 28) baseTone = 1;
-                else if (macro > 72) baseTone = 3;
-
-                // Micro basaltic grain
-                int micro = hash(x, y, 4242) % 100;
-                int tone = baseTone;
-                if (micro < 20) tone = Math.max(0, baseTone - 1);
-                else if (micro > 80) tone = Math.min(4, baseTone + 1);
-
-                // Distinctive mottled volcanic noise (rougher and more speckled than smooth stone)
-                int mottle = hash(x / 3, y / 3, 4343) % 10;
-                if (mottle < 2) {
-                    tone = Math.max(0, tone - 1);
-                } else if (mottle > 7) {
-                    tone = Math.min(4, tone + 1);
-                }
-
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-
-        // Scatter fine feldspar and pyroxene crystals
-        for (int m = 0; m < 48; m++) {
-            int mx = hash(m, 17, 4444) % TILE_SIZE;
-            int my = hash(m, 31, 4545) % TILE_SIZE;
-            if (m % 2 == 0) {
-                setPixel(tile, mx, my, PALETTE[4][0], PALETTE[4][1], PALETTE[4][2], 255); // Pale speckle
+            if (kind == 0) {
+                // Lit curved blade cluster
+                setArtTexel(tile, cx, cy, GRASS_PALETTE[3][0], GRASS_PALETTE[3][1], GRASS_PALETTE[3][2], 255);
+                setArtTexel(tile, cx, cy + 1, GRASS_PALETTE[4][0], GRASS_PALETTE[4][1], GRASS_PALETTE[4][2], 255);
+                setArtTexel(tile, cx + 1, cy + 1, GRASS_PALETTE[3][0], GRASS_PALETTE[3][1], GRASS_PALETTE[3][2], 255);
+                setArtTexel(tile, cx - 1, cy, GRASS_PALETTE[1][0], GRASS_PALETTE[1][1], GRASS_PALETTE[1][2], 255);
+            } else if (kind == 1) {
+                // Deep turf nest shadow
+                setArtTexel(tile, cx, cy, GRASS_PALETTE[0][0], GRASS_PALETTE[0][1], GRASS_PALETTE[0][2], 255);
+                setArtTexel(tile, cx + 1, cy, GRASS_PALETTE[1][0], GRASS_PALETTE[1][1], GRASS_PALETTE[1][2], 255);
+                setArtTexel(tile, cx, cy - 1, GRASS_PALETTE[1][0], GRASS_PALETTE[1][1], GRASS_PALETTE[1][2], 255);
             } else {
-                setPixel(tile, mx, my, PALETTE[0][0], PALETTE[0][1], PALETTE[0][2], 255); // Dark crystal
+                // Fresh two-blade crown highlight
+                setArtTexel(tile, cx, cy, GRASS_PALETTE[4][0], GRASS_PALETTE[4][1], GRASS_PALETTE[4][2], 255);
+                setArtTexel(tile, cx + 1, cy, GRASS_PALETTE[2][0], GRASS_PALETTE[2][1], GRASS_PALETTE[2][2], 255);
+                setArtTexel(tile, cx, cy - 1, GRASS_PALETTE[0][0], GRASS_PALETTE[0][1], GRASS_PALETTE[0][2], 255);
             }
         }
     }
 
-    // 21: Diorite (High-contrast coarse intrusive rock with stark white/pale feldspar and dark hornblende chunks)
-    private static void generateDiorite(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {70, 69, 70},    // 0: Hornblende / pyroxene spot (softened contrast)
-            {106, 105, 106}, // 1: Medium gray shadow ring
-            {154, 152, 152}, // 2: Warm light gray transition
-            {186, 184, 182}, // 3: Soft alabaster feldspar
-            {214, 212, 208}  // 4: Muted quartz highlight
-        };
+    // -------------------------------------------------------------------------
+    // 1: Grass Side (Exact Dirt lower body + organic drooping turf cap with contact shadow)
+    // -------------------------------------------------------------------------
+    private static void generateGrassSide(byte[] tile) {
+        // 1. Exact shared soil foundation so bottom edge and lower sides match Dirt seamlessly
+        generateDirt(tile);
 
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
+        // 2. Smooth, toroidally wrapped drooping turf overhang height profile (in 32x32 art texels)
+        // Depth is measured downward from top edge (ay = ART_RES - 1): 4..10 art texels (8..20 px)
+        int[] depth = new int[ART_RES];
+        for (int ax = 0; ax < ART_RES; ax++) {
+            double ang = (2.0 * Math.PI * ax) / ART_RES;
+            double wave = Math.sin(ang * 2.0 + 0.6) * 1.4
+                        + Math.sin(ang * 5.0 - 1.1) * 1.1
+                        + Math.cos(ang * 7.0 + 2.0) * 0.7;
+            int localBump = (hashWrap(ax, 3, ART_RES, 1721) % 3) - 1;
+            int d = 6 + (int) Math.round(wave) + (localBump > 0 ? 1 : 0);
 
-                // High-contrast feldspar field (predominantly bright tone 3 and 4)
-                int macro = hash(bx, by, 5151) % 100;
-                int baseTone = 3;
-                if (macro < 20) baseTone = 2;
-                else if (macro > 65) baseTone = 4;
+            // Occasional rounded blade tongues extending slightly lower
+            int tongue = hashWrap(ax / 2, 11, ART_RES / 2, 1811) % 10;
+            if (tongue == 0) d += 2;
+            else if (tongue == 9) d = Math.max(4, d - 1);
 
-                int micro = hash(x, y, 5252) % 100;
-                int tone = baseTone;
-                if (micro < 15) tone = Math.max(2, baseTone - 1);
-                else if (micro > 80) tone = Math.min(4, baseTone + 1);
-
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
+            depth[ax] = Math.clamp(d, 4, 10);
         }
 
-        // Prominent dark hornblende mineral clusters (2x2 to 3x3 black/dark gray flecks)
-        for (int c = 0; c < 32; c++) {
-            int cx = hash(c, 13, 5353) % (TILE_SIZE - 3);
-            int cy = hash(c, 29, 5454) % (TILE_SIZE - 3);
-            int size = 1 + (hash(c, 41, 5555) % 3);
+        // Smooth single-texel spikes so the fringe reads as lush rounded turf tufts, not raw comb teeth
+        int[] smoothed = new int[ART_RES];
+        for (int ax = 0; ax < ART_RES; ax++) {
+            int l = depth[wrap(ax - 1, ART_RES)];
+            int c = depth[ax];
+            int r = depth[wrap(ax + 1, ART_RES)];
+            int avg = (l + c * 2 + r + 2) / 4;
+            smoothed[ax] = Math.clamp(Math.max(avg, c - 1), 4, 10);
+        }
 
-            for (int dy = 0; dy < size; dy++) {
-                for (int dx = 0; dx < size; dx++) {
-                    int x = cx + dx;
-                    int y = cy + dy;
-                    if (dx == 0 && dy == 0 && size > 1) {
-                        setPixel(tile, x, y, PALETTE[1][0], PALETTE[1][1], PALETTE[1][2], 255);
-                    } else {
-                        setPixel(tile, x, y, PALETTE[0][0], PALETTE[0][1], PALETTE[0][2], 255);
-                    }
+        // 3. Paint cohesive turf cap and warm-brown soil contact shadow underneath
+        for (int ax = 0; ax < ART_RES; ax++) {
+            int dMax = smoothed[ax];
+
+            for (int d = 0; d < dMax; d++) {
+                int ay = ART_RES - 1 - d;
+                int tone;
+                if (d == 0) {
+                    // Upper rim matches Grass Top edge directly so top-to-side corners blend smoothly
+                    int rimNoise = smoothField(ax, 0, ART_RES, 1907);
+                    tone = (rimNoise < 42) ? 2 : (rimNoise > 58 ? 4 : 3);
+                } else if (d == 1) {
+                    int n = hashWrap(ax, ay, ART_RES, 1931) % 100;
+                    tone = (n < 28) ? 2 : (n > 72 ? 4 : 3);
+                } else if (d == dMax - 1) {
+                    // Root lip / overhang shadow edge (stays cleanly green for M7 biome tint)
+                    tone = 0;
+                } else if (d == dMax - 2) {
+                    tone = (hashWrap(ax, ay, ART_RES, 1951) % 10 < 4) ? 0 : 1;
+                } else {
+                    int n = smoothField(ax, ay, ART_RES, 1979);
+                    tone = (n < 40) ? 1 : (n > 62 ? 3 : 2);
                 }
+                int[] rgb = GRASS_PALETTE[tone];
+                setArtTexelClamped(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+
+            // Soft 2-texel contact shadow cast onto the underlying brown dirt (preserves soil hue!)
+            for (int s = 0; s < 2; s++) {
+                int underAy = ART_RES - 1 - dMax - s;
+                if (underAy < 0) continue;
+                float mult = (s == 0) ? 0.68f : 0.86f;
+                int px = ax * ART_SCALE;
+                int py = underAy * ART_SCALE;
+                int idx = (py * TILE_SIZE + px) * 4;
+                int curR = tile[idx] & 0xFF;
+                int curG = tile[idx + 1] & 0xFF;
+                int curB = tile[idx + 2] & 0xFF;
+                setArtTexelClamped(tile, ax, underAy,
+                    Math.round(curR * mult), Math.round(curG * mult), Math.round(curB * mult), 255);
             }
         }
     }
 
-    // 22: Birch Leaves (Luminous, delicate, light yellowish-green fluttering broadleaf foliage)
-    private static void generateBirchLeaves(byte[] tile, Random rand) {
+    // -------------------------------------------------------------------------
+    // 2: Dirt (Seamless 32x32 warm loam soil with organic clods, humus pits & rounded pebbles)
+    // -------------------------------------------------------------------------
+    private static void generateDirt(byte[] tile) {
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int macro = smoothField(ax / 2, ay / 2, ART_RES / 2, 2111);
+                int medium = smoothField(ax, ay, ART_RES, 2207);
+                int combined = (macro * 3 + medium * 2) / 5;
+
+                int tone = 2;
+                if (combined < 37) tone = 0;
+                else if (combined < 46) tone = 1;
+                else if (combined > 57) tone = 3;
+
+                // Subtle soil granulation (restrained so dirt reads as earthy loam, not static)
+                int grain = hashWrap(ax, ay, ART_RES, 2297) % 100;
+                if (grain < 10) tone = Math.max(0, tone - 1);
+                else if (grain > 91) tone = Math.min(3, tone + 1);
+
+                // Very faint horizontal compaction strata
+                if ((ay % 8 == 3 || ay % 8 == 4) && hashWrap(ax / 2, ay, ART_RES / 2, 2341) % 10 < 3) {
+                    tone = Math.max(0, tone - 1);
+                }
+
+                int[] rgb = DIRT_PALETTE[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+
+        // Structured soil clods, embedded pebbles (top-left lit), and dark humus pockets
+        int[][] pebbles = {
+            {3, 5, 0}, {11, 8, 1}, {21, 4, 2}, {27, 9, 0},
+            {6, 15, 1}, {16, 14, 0}, {24, 17, 2}, {29, 21, 1},
+            {2, 23, 2}, {10, 26, 0}, {19, 24, 1}, {26, 28, 0},
+            {14, 20, 2}, {7, 2, 2}, {15, 6, 1}, {23, 12, 0}
+        };
+        for (int[] p : pebbles) {
+            int px = p[0];
+            int py = p[1];
+            int kind = p[2];
+            if (kind == 0) {
+                // 2x2 rounded pebble (top-left highlight, bottom-right shadow)
+                setArtTexel(tile, px, py + 1, DIRT_PALETTE[4][0], DIRT_PALETTE[4][1], DIRT_PALETTE[4][2], 255);
+                setArtTexel(tile, px + 1, py + 1, DIRT_PALETTE[3][0], DIRT_PALETTE[3][1], DIRT_PALETTE[3][2], 255);
+                setArtTexel(tile, px, py, DIRT_PALETTE[2][0], DIRT_PALETTE[2][1], DIRT_PALETTE[2][2], 255);
+                setArtTexel(tile, px + 1, py, DIRT_PALETTE[0][0], DIRT_PALETTE[0][1], DIRT_PALETTE[0][2], 255);
+            } else if (kind == 1) {
+                // 3x2 flat embedded grit stone
+                setArtTexel(tile, px, py + 1, DIRT_PALETTE[3][0], DIRT_PALETTE[3][1], DIRT_PALETTE[3][2], 255);
+                setArtTexel(tile, px + 1, py + 1, DIRT_PALETTE[4][0], DIRT_PALETTE[4][1], DIRT_PALETTE[4][2], 255);
+                setArtTexel(tile, px + 2, py + 1, DIRT_PALETTE[3][0], DIRT_PALETTE[3][1], DIRT_PALETTE[3][2], 255);
+                setArtTexel(tile, px, py, DIRT_PALETTE[1][0], DIRT_PALETTE[1][1], DIRT_PALETTE[1][2], 255);
+                setArtTexel(tile, px + 1, py, DIRT_PALETTE[0][0], DIRT_PALETTE[0][1], DIRT_PALETTE[0][2], 255);
+                setArtTexel(tile, px + 2, py, DIRT_PALETTE[1][0], DIRT_PALETTE[1][1], DIRT_PALETTE[1][2], 255);
+            } else {
+                // Organic dark humus / root pocket
+                setArtTexel(tile, px, py, DIRT_PALETTE[0][0], DIRT_PALETTE[0][1], DIRT_PALETTE[0][2], 255);
+                setArtTexel(tile, px + 1, py, 72, 48, 30, 255);
+                setArtTexel(tile, px, py + 1, DIRT_PALETTE[1][0], DIRT_PALETTE[1][1], DIRT_PALETTE[1][2], 255);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3: Stone (Calm monolithic neutral limestone/granite rock, subtle horizontal bedding)
+    // Preserves StoneAndCobblestoneRedesignTest: neutral gray, avg ~[124..128], min<=110, max>=140
+    // -------------------------------------------------------------------------
+    private static void generateStone(byte[] tile) {
         final int[][] PALETTE = {
-            {56, 88, 30},    // 0: Deep olive shadow
-            {76, 122, 42},   // 1: Dark leaf body
-            {102, 160, 56},  // 2: Base warm birch green
-            {128, 188, 72},  // 3: Sunlit yellow-green fleck
-            {154, 212, 92}   // 4: Warm golden-green highlight
+            {106, 106, 109}, // 0: Subtle fissure shadow
+            {116, 116, 119}, // 1: Shaded rock plane
+            {125, 125, 128}, // 2: Neutral stone body
+            {134, 134, 137}, // 3: Light mineral plane
+            {144, 144, 147}  // 4: Quiet quartz highlight
         };
 
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                // Calm monolithic rock planes with gentle organic variation (zero repetitive wave stripes)
+                int macro = smoothField(ax / 2, ay / 2, ART_RES / 2, 3109);
+                int broad = smoothField(ax / 4, ay / 4, ART_RES / 4, 3163);
+                int mid = smoothField(ax, ay, ART_RES, 3203);
+                int combined = (broad * 2 + macro * 2 + mid) / 5;
 
-                // Fine, fluttery leaf clump structure
-                int clump = hash(bx, by, 6161) % 100;
-                int baseTone = 2;
-                if (clump < 22) baseTone = 1;
-                else if (clump > 70) baseTone = 3;
+                int tone = 2;
+                if (combined < 38) tone = 1;
+                else if (combined > 61) tone = 3;
 
-                int micro = hash(x, y, 6262) % 100;
-                int tone = baseTone;
-                if (micro < 18) tone = Math.max(0, baseTone - 1);
-                else if (micro > 78) tone = Math.min(4, baseTone + 1);
-
-                // Sunlit leaf fluttering variation
-                if ((x + y) % 3 == 0 && (hash(x, y, 6363) % 10 < 6)) {
+                // Subtle broken bedding hairline (interrupted horizontally so it never reads as stripes)
+                if ((hashWrap(ax / 3, ay, ART_RES, 3259) % 100) < 9) {
+                    tone = Math.max(0, tone - 1);
+                } else if ((hashWrap(ax / 3, ay, ART_RES, 3299) % 100) > 92) {
                     tone = Math.min(4, tone + 1);
                 }
 
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
+                // Rare quiet mineral pockets for natural rock depth
+                int fleck = hashWrap(ax / 2, ay, ART_RES / 2, 3313) % 100;
+                if (fleck < 4) tone = 0;
+                else if (fleck > 95) tone = 4;
 
-        // Delicate, fluttery canopy cutouts (~14% transparent holes)
-        for (int by = 0; by < 16; by++) {
-            for (int bx = 0; bx < 16; bx++) {
-                int holeHash = hash(bx, by, 6464) % 100;
-                if (holeHash < 17) {
-                    int holeW = 2 + (holeHash % 2);
-                    int holeH = 2 + ((holeHash / 2) % 2);
-                    for (int dy = 0; dy < holeH; dy++) {
-                        for (int dx = 0; dx < holeW; dx++) {
-                            int px = (bx * 4 + dx) % TILE_SIZE;
-                            int py = (by * 4 + dy) % TILE_SIZE;
-                            setPixel(tile, px, py, 0, 0, 0, 0);
-                        }
-                    }
-                }
+                int[] rgb = PALETTE[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
             }
         }
     }
 
-    // 23: Spruce Log Side (Coarse, reddish-brown fibrous conifer bark with deep charcoal fissures)
-    private static void generateSpruceLogSide(byte[] tile, Random rand) {
+    // -------------------------------------------------------------------------
+    // 4: Cobblestone (Seamless 32x32 interlocking rounded/polygonal stones — zero diagonal stripes)
+    // Uses toroidal Voronoi cells with relaxed sites, crisp mortar seams & top-left bevel lighting.
+    // Preserves StoneAndCobblestoneRedesignTest: crevice(<75)>=500px, highlight(>=150)>=300px
+    // -------------------------------------------------------------------------
+    private static void generateCobblestone(byte[] tile) {
         final int[][] PALETTE = {
-            {38, 24, 14},   // 0: Deep bark fissure
-            {54, 34, 20},   // 1: Dark pine bark shadow
-            {74, 48, 28},   // 2: Base reddish-brown spruce bark
-            {96, 64, 38},   // 3: Warm amber pine ridge
-            {118, 82, 50}   // 4: Sunlit bark highlight
+            {64, 64, 66},    // 0: Deep mortar crevice seam
+            {82, 82, 85},    // 1: Shaded bottom-right bevel
+            {102, 102, 105}, // 2: Dark cobble body
+            {118, 118, 121}, // 3: Mid cobble body
+            {134, 134, 137}, // 4: Light cobble face
+            {154, 154, 157}, // 5: Sunlit top-left rim bevel
+            {162, 162, 165}  // 6: Peak sunlit corner bevel
         };
 
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int wander = (hash(y / 5, 13, 6565) % 3) - 1;
-                int col = (x + wander + TILE_SIZE) % 8;
+        // 11 relaxed toroidal stone centers (x, y, baseToneOffset) — irregular natural masonry
+        final float[][] SITES = {
+            {4.5f,  4.0f,  0},  {15.5f, 3.0f,  1},  {26.5f, 5.5f, -1},
+            {9.5f,  11.5f, 1},  {21.5f, 11.0f, 0},  {1.0f,  15.5f, -1},
+            {14.0f, 19.5f, 0},  {26.0f, 19.0f, 1},  {6.0f,  25.5f, 1},
+            {18.5f, 27.5f, -1}, {29.5f, 28.0f, 0}
+        };
+
+        int[] cellId = new int[ART_RES * ART_RES];
+        boolean[] isMortar = new boolean[ART_RES * ART_RES];
+        float[] edgeDist = new float[ART_RES * ART_RES];
+
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                // Subtle organic coordinate jitter so stone boundaries curve naturally
+                float jx = ax + ((hashWrap(ax, ay, ART_RES, 4001) % 5) - 2) * 0.08f;
+                float jy = ay + ((hashWrap(ax, ay, ART_RES, 4007) % 5) - 2) * 0.08f;
+
+                float d1 = Float.MAX_VALUE;
+                float d2 = Float.MAX_VALUE;
+                int best = 0;
+                for (int s = 0; s < SITES.length; s++) {
+                    float dx = toroidalDelta(jx, SITES[s][0], ART_RES);
+                    float dy = toroidalDelta(jy, SITES[s][1], ART_RES);
+                    // Slightly flatter horizontal stone aspect (masonry sits wider than tall)
+                    float dist = (float) Math.sqrt(dx * dx * 0.90f + dy * dy * 1.12f);
+                    if (dist < d1) {
+                        d2 = d1;
+                        d1 = dist;
+                        best = s;
+                    } else if (dist < d2) {
+                        d2 = dist;
+                    }
+                }
+                int idx = ay * ART_RES + ax;
+                cellId[idx] = best;
+                float e = d2 - d1;
+                edgeDist[idx] = e;
+                isMortar[idx] = e < 0.95f;
+            }
+        }
+
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int idx = ay * ART_RES + ax;
+                if (isMortar[idx]) {
+                    setArtTexel(tile, ax, ay, PALETTE[0][0], PALETTE[0][1], PALETTE[0][2], 255);
+                    continue;
+                }
+
+                // Sun comes from top-left in OpenGL UV space (-x, +y)
+                boolean mLeft  = isMortar[ay * ART_RES + wrap(ax - 1, ART_RES)];
+                boolean mUp    = isMortar[wrap(ay + 1, ART_RES) * ART_RES + ax];
+                boolean mRight = isMortar[ay * ART_RES + wrap(ax + 1, ART_RES)];
+                boolean mDown  = isMortar[wrap(ay - 1, ART_RES) * ART_RES + ax];
+
+                int stoneBias = (int) SITES[cellId[idx]][2];
+                int tone;
+                if (mUp && mLeft) {
+                    tone = 6; // Crisp top-left corner highlight
+                } else if (mUp || mLeft) {
+                    tone = 5; // Clean 1-texel sunlit upper/left rim bevel
+                } else if (mDown || mRight) {
+                    tone = 1; // Lower-right shaded bevel
+                } else {
+                    // Gently domed interior with subtle per-stone value identity
+                    tone = 3 + stoneBias;
+                    if (edgeDist[idx] > 2.4f) {
+                        tone = Math.min(4, tone + 1);
+                    }
+                    int surf = smoothField(ax, ay, ART_RES, 4129);
+                    if (surf < 34) tone = Math.max(2, tone - 1);
+                    else if (surf > 66) tone = Math.min(4, tone + 1);
+                }
+
+                int[] rgb = PALETTE[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5: Sand (Seamless 32x32 sunlit coastal buff sand with gentle wind-blown ripples)
+    // -------------------------------------------------------------------------
+    private static void generateSand(byte[] tile) {
+        final int[][] PALETTE = {
+            {198, 176, 128}, // 0: Warm sandstone grain / soft hollow
+            {212, 191, 143}, // 1: Golden tan sand
+            {225, 205, 158}, // 2: Base sunlit coastal buff
+            {235, 217, 171}, // 3: Light sunlit sand
+            {244, 228, 185}  // 4: Soft silica crest highlight
+        };
+
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                // Silky organic dune swells without obvious repeating horizontal stripes
+                int broad = smoothField(ax / 4, ay / 2, ART_RES / 4, 5087);
+                int macro = smoothField(ax / 2, ay / 2, ART_RES / 2, 5101);
+                int mid = smoothField(ax, ay, ART_RES, 5153);
+                int combined = (broad * 2 + macro * 2 + mid) / 5;
 
                 int tone = 2;
-                if (col == 0) tone = 0; // Deep vertical crack
-                else if (col == 1) tone = 4; // Sharp illuminated ridge
-                else if (col == 7) tone = 1; // Crevice shadow
-                else {
-                    int scaly = hash(x / 2, y / 3, 6666) % 100;
-                    if (scaly < 25) tone = 1;
-                    else if (scaly > 75) tone = 3;
-                }
+                if (combined < 35) tone = 0;
+                else if (combined < 45) tone = 1;
+                else if (combined > 65) tone = 4;
+                else if (combined > 55) tone = 3;
 
-                int micro = hash(x, y, 6767) % 100;
-                if (micro < 12) tone = Math.max(0, tone - 1);
-                else if (micro > 88) tone = Math.min(4, tone + 1);
+                // Subtle broken wind-grain whisper (sparse, never striped across wide dunes)
+                int speck = hashWrap(ax, ay, ART_RES, 5209) % 100;
+                if (speck < 6) tone = Math.max(0, tone - 1);
+                else if (speck > 94) tone = Math.min(4, tone + 1);
 
                 int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
             }
         }
     }
 
-    // 24: Spruce Log Top (Concentric conifer growth rings with rich amber heartwood & dark bark rim)
-    private static void generateSpruceLogTop(byte[] tile, Random rand) {
-        int cx = TILE_SIZE / 2;
-        int cy = TILE_SIZE / 2;
-
-        final int[][] WOOD_PALETTE = {
-            {108, 70, 36},  // 0: Dark annual ring
-            {132, 88, 48},  // 1: Caramel heartwood shadow
-            {154, 106, 60}, // 2: Base amber spruce wood
-            {178, 126, 74}, // 3: Light sapwood grain
-            {198, 146, 92}  // 4: Amber ring highlight
-        };
-
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int dx = x - cx;
-                int dy = y - cy;
-                double dist = Math.sqrt(dx * dx + dy * dy);
-
-                if (dist >= 27.5) {
-                    // Outer dark conifer bark rim
-                    int bTone = (hash(x, y, 6868) % 100 < 40) ? 0 : 2;
-                    int[] bRgb = (bTone == 0) ? new int[]{38, 24, 14} : new int[]{74, 48, 28};
-                    setPixel(tile, x, y, bRgb[0], bRgb[1], bRgb[2], 255);
-                } else if (dist >= 25.5) {
-                    setPixel(tile, x, y, 54, 34, 20, 255);
-                } else {
-                    int ringVal = (int)(dist + (hash(dx / 4, dy / 4, 6969) % 3) * 0.5);
-                    int tone = 2;
-
-                    if (ringVal % 4 == 0) {
-                        tone = 0;
-                    } else if (ringVal % 4 == 1) {
-                        tone = 4;
-                    } else if (dist < 4.0) {
-                        tone = 1;
-                    } else {
-                        int grain = hash(x, y, 7070) % 100;
-                        if (grain < 20) tone = 1;
-                        else if (grain > 80) tone = 3;
-                    }
-
-                    int[] rgb = WOOD_PALETTE[tone];
-                    setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-                }
-            }
-        }
-    }
-
-    // 25: Spruce Leaves (Coniferous evergreen pine needles with cool blue-green hue & needle hatching)
-    private static void generateSpruceLeaves(byte[] tile, Random rand) {
+    // -------------------------------------------------------------------------
+    // 6: Bedrock (Seamless 32x32 dense volcanic basalt plates — zero diagonal stripe noise)
+    // -------------------------------------------------------------------------
+    private static void generateBedrock(byte[] tile) {
         final int[][] PALETTE = {
-            {28, 54, 38},   // 0: Deep boreal pine shadow (lifted slightly for readability)
-            {38, 74, 52},   // 1: Dark needle body
-            {52, 96, 68},   // 2: Base cool evergreen spruce green
-            {72, 122, 88},  // 3: Blue-green needle highlight
-            {94, 148, 110}  // 4: Soft frosty needle tip
+            {28, 28, 32},   // 0: Deep basalt fissure
+            {44, 44, 50},   // 1: Dark charcoal mantle
+            {62, 62, 69},   // 2: Basalt body
+            {80, 80, 89},   // 3: Weathered slate facet
+            {102, 102, 112} // 4: Crystalline ridge highlight
         };
 
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
+        // Layered jagged volcanic basalt strata (visually distinct from rounded cobblestone cells)
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int macro = smoothField(ax / 2, ay / 2, ART_RES / 2, 6113);
+                int fine = smoothField(ax, ay, ART_RES, 6163);
+                int hBand = smoothField(ax / 4, ay, ART_RES, 6199);
 
-                int clump = hash(bx, by, 7171) % 100;
-                int baseTone = 2;
-                if (clump < 30) baseTone = 1;
-                else if (clump > 70) baseTone = 3;
+                int combined = (macro * 2 + fine + hBand * 2) / 5;
+                int tone = 2;
+                if (combined < 34) tone = 0;
+                else if (combined < 44) tone = 1;
+                else if (combined > 64) tone = 4;
+                else if (combined > 56) tone = 3;
 
-                // Conifer needle texture: diagonal linear strokes (needle clusters)
-                int needleHatch = (x * 2 + y) % 5;
-                int tone = baseTone;
-                if (needleHatch == 0) tone = Math.min(4, baseTone + 1);
-                else if (needleHatch == 3) tone = Math.max(0, baseTone - 1);
+                // Irregular jagged tectonic crevices (zero cobblestone Voronoi polygons)
+                int ridge = Math.abs(smoothField(ax + 5, ay - 3, ART_RES, 6247) - 50);
+                if (ridge < 3 && hashWrap(ax, ay, ART_RES, 6271) % 3 != 0) {
+                    tone = 0;
+                } else if (ridge == 3 || ridge == 4) {
+                    tone = Math.min(4, tone + 1);
+                }
 
-                int micro = hash(x, y, 7272) % 100;
-                if (micro < 15) tone = Math.max(0, tone - 1);
-                else if (micro > 85) tone = Math.min(4, tone + 1);
+                // Chunky embedded dark obsidian chips
+                int chip = hashWrap(ax / 2, ay / 2, ART_RES / 2, 6311) % 100;
+                if (chip < 10) tone = 0;
+                else if (chip > 93) tone = 4;
 
                 int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-
-        // Needle cluster cutouts (~10% transparent gaps)
-        for (int by = 0; by < 16; by++) {
-            for (int bx = 0; bx < 16; bx++) {
-                int holeHash = hash(bx, by, 7373) % 100;
-                if (holeHash < 12) {
-                    int holeW = 2;
-                    int holeH = 2 + (holeHash % 2);
-                    for (int dy = 0; dy < holeH; dy++) {
-                        for (int dx = 0; dx < holeW; dx++) {
-                            int px = (bx * 4 + dx) % TILE_SIZE;
-                            int py = (by * 4 + dy) % TILE_SIZE;
-                            setPixel(tile, px, py, 0, 0, 0, 0);
-                        }
-                    }
-                }
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
             }
         }
     }
 
-    // 26: Dark Oak Log Side (Massive, rugged charcoal-brown bark with deep furrowed grooves)
-    private static void generateDarkOakLogSide(byte[] tile, Random rand) {
+    // -------------------------------------------------------------------------
+    // 7: Oak Log Side (Warm cedar-oak furrowed vertical bark plates, readable in shade)
+    // -------------------------------------------------------------------------
+    private static void generateOakLogSide(byte[] tile) {
         final int[][] PALETTE = {
-            {22, 14, 10},   // 0: Deep void fissure
-            {34, 22, 14},   // 1: Charcoal shadow
-            {48, 32, 22},   // 2: Base dark umber bark
-            {66, 46, 32},   // 3: Weathered dark oak ridge
-            {84, 60, 42}    // 4: Subtle brown highlight
+            {56, 38, 22},   // 0: Bark furrow shadow
+            {76, 54, 32},   // 1: Shaded bark edge
+            {96, 70, 42},   // 2: Base warm oak bark
+            {114, 86, 52},  // 3: Lit bark plate
+            {130, 100, 62}  // 4: Sunlit ridge highlight
         };
 
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int wander = (hash(y / 6, 19, 7474) % 3) - 1;
-                int col = (x + wander + TILE_SIZE) % 10;
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                // Organic staggered vertical bark fissures (period 8 with vertical plate breaks)
+                int plateRow = ay / 6;
+                int wander = (hashWrap(ax / 8, plateRow, 4, 7103) % 3) - 1;
+                int col = wrap(ax + wander, 8);
 
                 int tone = 2;
-                if (col <= 1) tone = 0; // Wide deep fissure
-                else if (col == 2) tone = 4; // Rugged furrow rim
-                else if (col >= 8) tone = 1; // Shadow zone
-                else {
-                    int rug = hash(x / 3, y / 3, 7575) % 100;
-                    if (rug < 30) tone = 1;
-                    else if (rug > 65) tone = 3;
-                }
-
-                int micro = hash(x, y, 7676) % 100;
-                if (micro < 15) tone = Math.max(0, tone - 1);
-                else if (micro > 85) tone = Math.min(4, tone + 1);
-
-                int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
-            }
-        }
-    }
-
-    // 27: Dark Oak Log Top (Dark charcoal bark rim with deep rich chestnut heartwood)
-    private static void generateDarkOakLogTop(byte[] tile, Random rand) {
-        int cx = TILE_SIZE / 2;
-        int cy = TILE_SIZE / 2;
-
-        final int[][] WOOD_PALETTE = {
-            {76, 50, 32},   // 0: Dark annual ring
-            {96, 66, 42},   // 1: Umber shadow
-            {116, 82, 52},  // 2: Deep chestnut heartwood
-            {138, 100, 64}, // 3: Muted sapwood grain
-            {158, 118, 78}  // 4: Wood highlight
-        };
-
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int dx = x - cx;
-                int dy = y - cy;
-                double dist = Math.sqrt(dx * dx + dy * dy);
-
-                if (dist >= 27.5) {
-                    int bTone = (hash(x, y, 7777) % 100 < 45) ? 0 : 2;
-                    int[] bRgb = (bTone == 0) ? new int[]{22, 14, 10} : new int[]{48, 32, 22};
-                    setPixel(tile, x, y, bRgb[0], bRgb[1], bRgb[2], 255);
-                } else if (dist >= 25.5) {
-                    setPixel(tile, x, y, 34, 22, 14, 255);
+                if (col == 0) {
+                    // Occasional vertical bridge breaks rigid stripe cadence
+                    tone = (hashWrap(ax, ay / 4, ART_RES, 7121) % 5 == 0) ? 1 : 0;
+                } else if (col == 1) {
+                    tone = (hashWrap(ax, ay, ART_RES, 7129) % 4 == 0) ? 4 : 3;
+                } else if (col == 7) {
+                    tone = 1;
                 } else {
-                    int ringVal = (int)(dist + (hash(dx / 4, dy / 4, 7878) % 3) * 0.5);
-                    int tone = 2;
-
-                    if (ringVal % 5 == 0) {
-                        tone = 0;
-                    } else if (ringVal % 5 == 1) {
-                        tone = 4;
-                    } else if (dist < 5.0) {
-                        tone = 1;
-                    } else {
-                        int grain = hash(x, y, 7979) % 100;
-                        if (grain < 22) tone = 1;
-                        else if (grain > 78) tone = 3;
-                    }
-
-                    int[] rgb = WOOD_PALETTE[tone];
-                    setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
+                    int n = smoothField(ax, ay, ART_RES, 7151);
+                    if (n < 38) tone = 1;
+                    else if (n > 62) tone = 3;
                 }
-            }
-        }
-    }
 
-    // 28: Dark Oak Leaves (Deep, shadowy emerald-forest green canopy with high density & thick shade)
-    private static void generateDarkOakLeaves(byte[] tile, Random rand) {
-        final int[][] PALETTE = {
-            {22, 44, 18},   // 0: Deep forest canopy shadow (lifted slightly)
-            {32, 62, 26},   // 1: Heavy dark foliage
-            {44, 84, 36},   // 2: Rich dark emerald base
-            {60, 108, 46},  // 3: Dense canopy midtone
-            {76, 128, 58}   // 4: Canopy sunlit rim
-        };
-
-        for (int y = 0; y < TILE_SIZE; y++) {
-            for (int x = 0; x < TILE_SIZE; x++) {
-                int bx = x / 4;
-                int by = y / 4;
-
-                int clump = hash(bx, by, 8080) % 100;
-                int baseTone = 2;
-                if (clump < 35) baseTone = 1; // Skewed darker for deep canopy
-                else if (clump > 75) baseTone = 3;
-
-                int micro = hash(x, y, 8181) % 100;
-                int tone = baseTone;
-                if (micro < 22) tone = Math.max(0, baseTone - 1);
-                else if (micro > 82) tone = Math.min(4, baseTone + 1);
-
-                // Heavy understory shadowing
-                if (y % 4 == 0 && (hash(x, y, 8282) % 10 < 7)) {
+                // Subtle horizontal bark plate cross-seam
+                if ((ay % 12 == 0) && col >= 2 && col <= 5 && hashWrap(ax / 8, ay / 12, 4, 7177) % 3 == 0) {
                     tone = Math.max(0, tone - 1);
                 }
 
                 int[] rgb = PALETTE[tone];
-                setPixel(tile, x, y, rgb[0], rgb[1], rgb[2], 255);
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
             }
         }
 
-        // Dense canopy with small, sparse cutouts (~6% transparent gaps)
-        for (int by = 0; by < 16; by++) {
-            for (int bx = 0; bx < 16; bx++) {
-                int holeHash = hash(bx, by, 8383) % 100;
-                if (holeHash < 12) {
-                    int holeW = 2;
-                    int holeH = 2;
-                    for (int dy = 0; dy < holeH; dy++) {
-                        for (int dx = 0; dx < holeW; dx++) {
-                            int px = (bx * 4 + dx) % TILE_SIZE;
-                            int py = (by * 4 + dy) % TILE_SIZE;
-                            setPixel(tile, px, py, 0, 0, 0, 0);
+        // One subtle organic bark knot dimple (avoids repeating bright dots)
+        setArtTexel(tile, 12, 18, PALETTE[0][0], PALETTE[0][1], PALETTE[0][2], 255);
+        setArtTexel(tile, 13, 18, PALETTE[1][0], PALETTE[1][1], PALETTE[1][2], 255);
+        setArtTexel(tile, 12, 19, PALETTE[1][0], PALETTE[1][1], PALETTE[1][2], 255);
+        setArtTexel(tile, 13, 19, PALETTE[3][0], PALETTE[3][1], PALETTE[3][2], 255);
+    }
+
+    // -------------------------------------------------------------------------
+    // 8: Oak Log Top (32x32 concentric golden oak growth rings with warm dark bark rim)
+    // -------------------------------------------------------------------------
+    private static void generateOakLogTop(byte[] tile) {
+        final int[][] BARK = { {56, 38, 22}, {76, 54, 32}, {98, 72, 44} };
+        final int[][] WOOD = {
+            {138, 108, 66}, // 0: Annual growth ring
+            {162, 130, 82}, // 1: Heartwood shadow
+            {182, 148, 96}, // 2: Base oak sapwood
+            {198, 166, 112},// 3: Light wood grain
+            {214, 182, 128} // 4: Bright ring edge
+        };
+        generateLogEndCap(tile, BARK, WOOD, 4, 8101);
+    }
+
+    // Shared 32x32 concentric end-cap renderer ensuring uniform pixel scale across all 4 log species
+    private static void generateLogEndCap(byte[] tile, int[][] barkPalette, int[][] woodPalette, int ringStep, int seed) {
+        float cx = (ART_RES - 1) * 0.5f;
+        float cy = (ART_RES - 1) * 0.5f;
+
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                float dx = ax - cx;
+                float dy = ay - cy;
+                // Slightly squarish superellipse fits voxel cube silhouettes cleanly like crafted timber
+                float cheb = Math.max(Math.abs(dx), Math.abs(dy));
+                float eucl = (float) Math.hypot(dx, dy);
+                float dist = eucl * 0.72f + cheb * 0.28f;
+
+                if (cheb >= 13.5f) {
+                    int bNoise = smoothField(ax, ay, ART_RES, seed);
+                    int bIdx = (bNoise < 38) ? 0 : (bNoise > 62 ? 2 : 1);
+                    int[] rgb = barkPalette[bIdx];
+                    setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+                } else if (cheb >= 12.4f) {
+                    // Thin cambium ring separating bark from heartwood
+                    int[] rgb = barkPalette[0];
+                    setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+                } else {
+                    float wobble = (smoothField(ax, ay, ART_RES, seed + 17) - 50) * 0.018f;
+                    int ringVal = Math.round(dist + wobble);
+                    int tone = 2;
+                    if (dist < 1.8f) {
+                        tone = 0; // Pith core
+                    } else if (ringVal % ringStep == 0) {
+                        tone = 0; // Dark annual ring
+                    } else if (ringVal % ringStep == 1) {
+                        tone = 4; // Light spring-wood highlight
+                    } else {
+                        int grain = hashWrap(ax, ay, ART_RES, seed + 37) % 100;
+                        if (grain < 18) tone = 1;
+                        else if (grain > 82) tone = 3;
+                    }
+
+                    // Gentle radial check rays
+                    double angle = Math.atan2(dy, dx);
+                    if (Math.abs(Math.sin(angle * 8.0)) > 0.96 && dist > 3.0f
+                            && hashWrap(ax, ay, ART_RES, seed + 53) % 10 < 5) {
+                        tone = Math.max(0, tone - 1);
+                    }
+
+                    int[] rgb = woodPalette[tone];
+                    setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 15: Birch Log Side (Iconic pale cream paper bark with tapered charcoal lenticels)
+    // -------------------------------------------------------------------------
+    private static void generateBirchLogSide(byte[] tile) {
+        final int[][] PAPER = {
+            {200, 194, 182}, // 0: Warm paper crease shadow
+            {214, 208, 196}, // 1: Soft ivory mid-shadow
+            {226, 221, 210}, // 2: Base pale birch bark
+            {234, 230, 220}, // 3: Soft sunlit cream bark
+            {240, 236, 228}  // 4: Pale highlight band
+        };
+
+        // 1. Subtle horizontal paper-bark banding (authentic birch peels horizontally, not vertically)
+        for (int ay = 0; ay < ART_RES; ay++) {
+            int band = smoothField(ay / 2, ay, ART_RES, 9103);
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int streak = smoothField(ax / 3, ay, ART_RES, 9127);
+                int combined = (band * 2 + streak * 3) / 5;
+                int tone = 2;
+                if (combined < 34) tone = 0;
+                else if (combined < 44) tone = 1;
+                else if (combined > 64) tone = 4;
+                else if (combined > 56) tone = 3;
+
+                int[] rgb = PAPER[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+
+        // 2. Varied, tapered horizontal charcoal-brown lenticels wrapped seamlessly across X
+        // Format: {startAx, baseAy, width, thickRows (1 or 2), hasWarmNotch}
+        int[][] lenticels = {
+            {2,  4,  7, 1, 0},
+            {18, 3,  9, 2, 1},
+            {9,  9,  6, 1, 0},
+            {25, 11, 8, 2, 0},
+            {3,  15, 10, 2, 1},
+            {19, 17, 5, 1, 0},
+            {12, 21, 7, 1, 0},
+            {27, 23, 8, 2, 0},
+            {6,  27, 9, 2, 1},
+            {21, 29, 6, 1, 0}
+        };
+
+        for (int[] m : lenticels) {
+            int x0 = m[0];
+            int y0 = m[1];
+            int w = m[2];
+            int h = m[3];
+            boolean notch = m[4] == 1;
+
+            for (int dx = 0; dx < w; dx++) {
+                int ax = wrap(x0 + dx, ART_RES);
+                boolean isEnd = (dx == 0 || dx == w - 1);
+                boolean isNearEnd = (dx == 1 || dx == w - 2);
+
+                if (h == 1) {
+                    int[] rgb = isEnd ? new int[]{118, 112, 104}
+                              : isNearEnd ? new int[]{70, 64, 58}
+                              : new int[]{46, 42, 38};
+                    setArtTexel(tile, ax, y0, rgb[0], rgb[1], rgb[2], 255);
+                    if (!isEnd && hashWrap(ax, y0, ART_RES, 9199) % 3 == 0) {
+                        // Delicate upper shadow kiss on cream paper
+                        setArtTexel(tile, ax, y0 + 1, 184, 176, 162, 255);
+                    }
+                } else {
+                    if (isEnd) {
+                        // Tapered point instead of flat rectangle corner
+                        setArtTexel(tile, ax, y0, 126, 118, 108, 255);
+                    } else if (isNearEnd) {
+                        setArtTexel(tile, ax, y0, 56, 50, 46, 255);
+                        setArtTexel(tile, ax, y0 + 1, 104, 98, 90, 255);
+                    } else {
+                        setArtTexel(tile, ax, y0, 40, 36, 33, 255);
+                        setArtTexel(tile, ax, y0 + 1, 66, 60, 54, 255);
+                        if (notch && dx == w / 2) {
+                            // Subtle warm amber-brown inner bark knot hint
+                            setArtTexel(tile, ax, y0, 94, 72, 52, 255);
                         }
                     }
                 }
@@ -1306,11 +808,497 @@ public class ProceduralTextureGenerator {
         }
     }
 
-    // 29: Fern (Fanning woodland & alpine frond silhouette - STRICT binary alpha 0 or 255)
-    private static void generateFern(byte[] tile, Random rand) {
+    // -------------------------------------------------------------------------
+    // 16: Birch Log Top (NEW dedicated slot — ivory bark rim + pale honey-cream wood rings)
+    // -------------------------------------------------------------------------
+    private static void generateBirchLogTop(byte[] tile) {
+        final int[][] BARK = {
+            {52, 48, 44},    // 0: Thin charcoal cambium & bark fleck
+            {196, 190, 178}, // 1: Soft ivory birch rim shadow
+            {230, 225, 214}  // 2: Pale cream paper bark rim
+        };
+        final int[][] WOOD = {
+            {168, 148, 110}, // 0: Soft annual birch growth ring
+            {188, 168, 128}, // 1: Pale heartwood shadow
+            {204, 186, 146}, // 2: Base creamy birch sapwood
+            {218, 202, 164}, // 3: Bright pale wood grain
+            {228, 214, 178}  // 4: Luminous cream ring edge
+        };
+        generateLogEndCap(tile, BARK, WOOD, 4, 9613);
+
+        // Reinforce delicate pale birch paper bark speckles around the outer rim
+        int[][] flecks = { {1, 5}, {1, 19}, {30, 10}, {30, 25}, {8, 1}, {22, 1}, {11, 30}, {26, 30} };
+        for (int[] f : flecks) {
+            setArtTexel(tile, f[0], f[1], 56, 52, 48, 255);
+            setArtTexel(tile, f[0] + 1, f[1], 116, 110, 102, 255);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 19: Gravel (Seamless 32x32 rounded river pebbles — eliminates old x % 8 grid lines)
+    // -------------------------------------------------------------------------
+    private static void generateGravel(byte[] tile) {
+        final int[][] PALETTE = {
+            {82, 78, 75},    // 0: Silt crevice shadow
+            {102, 97, 93},   // 1: Dark warm taupe pebble
+            {124, 118, 114}, // 2: Base taupe-gray gravel
+            {144, 138, 132}, // 3: Warm limestone pebble facet
+            {164, 158, 152}  // 4: Pale flint highlight
+        };
+
+        // Loose packed irregular gravel bed (distinct from structured Cobblestone masonry)
+        // 1. Damp taupe silt & micro-grit matrix
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int macro = smoothField(ax / 2, ay / 2, ART_RES / 2, 10007);
+                int medium = smoothField(ax, ay, ART_RES, 10037);
+                int combined = (macro * 2 + medium * 3) / 5;
+                int tone = 1;
+                if (combined < 38) tone = 0;
+                else if (combined > 58) tone = 2;
+                else if (combined > 68) tone = 3;
+                int[] rgb = PALETTE[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+
+        // 2. Scatter varied rounded pebbles (2x2 to 4x3) wrapped seamlessly across edges
+        int[][] stones = {
+            {2, 2, 3, 2, 3},   {9, 1, 2, 2, 4},   {15, 3, 4, 2, 2},  {24, 1, 3, 3, 3},  {29, 4, 2, 2, 2},
+            {5, 7, 3, 3, 2},   {12, 8, 3, 2, 4},  {20, 7, 2, 2, 3},  {26, 9, 3, 2, 1},
+            {1, 13, 3, 2, 4},  {8, 12, 2, 2, 1},  {15, 13, 4, 3, 3}, {22, 14, 3, 2, 2}, {29, 13, 2, 3, 4},
+            {4, 19, 3, 2, 2},  {11, 18, 3, 3, 4}, {18, 19, 2, 2, 1}, {25, 19, 4, 2, 3},
+            {1, 24, 2, 3, 3},  {7, 24, 4, 2, 1},  {14, 25, 3, 2, 2}, {21, 24, 3, 3, 4}, {28, 25, 3, 2, 2},
+            {4, 29, 3, 2, 4},  {12, 29, 2, 2, 2}, {19, 30, 3, 2, 1}, {26, 29, 2, 2, 3}
+        };
+        for (int[] s : stones) {
+            int sx = s[0], sy = s[1], sw = s[2], sh = s[3], body = s[4];
+            int hi = Math.min(4, body + 1);
+            int lo = Math.max(0, body - 1);
+            for (int dy = 0; dy < sh; dy++) {
+                for (int dx = 0; dx < sw; dx++) {
+                    // Clip outer corners on larger pebbles so they stay softly rounded
+                    if (sw >= 4 && sh >= 3 && (dx == 0 || dx == sw - 1) && (dy == 0 || dy == sh - 1)) continue;
+                    int t = body;
+                    if (dy == sh - 1 && dx < sw - 1) t = hi;      // Sunlit top-left edge
+                    else if (dy == 0 || dx == sw - 1) t = lo;     // Shaded lower-right edge
+                    int[] rgb = PALETTE[t];
+                    setArtTexel(tile, sx + dx, sy + dy, rgb[0], rgb[1], rgb[2], 255);
+                }
+            }
+            // Tiny silt contact drop under pebble
+            setArtTexel(tile, sx + 1, sy - 1, PALETTE[0][0], PALETTE[0][1], PALETTE[0][2], 255);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 20: Andesite (Seamless 32x32 cool slate-gray igneous rock — calm, mottled, non-noisy)
+    // -------------------------------------------------------------------------
+    private static void generateAndesite(byte[] tile) {
+        final int[][] PALETTE = {
+            {96, 100, 105},  // 0: Dark slate pocket
+            {112, 116, 121}, // 1: Cool gray body shadow
+            {126, 130, 136}, // 2: Neutral-cool andesite base
+            {141, 145, 151}, // 3: Pale mineral cloud
+            {158, 162, 168}  // 4: Quiet feldspar highlight
+        };
+
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int macro = smoothField(ax / 2, ay / 2, ART_RES / 2, 10103);
+                int medium = smoothField(ax, ay, ART_RES, 10211);
+                int combined = (macro * 2 + medium * 3) / 5;
+
+                int tone = 2;
+                if (combined < 37) tone = 0;
+                else if (combined < 46) tone = 1;
+                else if (combined > 63) tone = 4;
+                else if (combined > 54) tone = 3;
+
+                // Subtle fine plagioclase crystals (paired 2-texel grains, calmer than random speckles)
+                int grain = hashWrap(ax / 2, ay / 2, ART_RES / 2, 10313) % 100;
+                if (grain < 5) tone = 0;
+                else if (grain > 95) tone = 4;
+
+                int[] rgb = PALETTE[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 21: Diorite (Seamless 32x32 soft warm alabaster rock with balanced mineral flecks)
+    // -------------------------------------------------------------------------
+    private static void generateDiorite(byte[] tile) {
+        final int[][] PALETTE = {
+            {106, 104, 106}, // 0: Softened hornblende inclusion
+            {134, 132, 132}, // 1: Medium gray transition halo
+            {158, 156, 154}, // 2: Warm light gray matrix
+            {180, 178, 174}, // 3: Soft alabaster feldspar
+            {198, 196, 191}  // 4: Muted quartz highlight
+        };
+
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int macro = smoothField(ax / 2, ay / 2, ART_RES / 2, 11113);
+                int medium = smoothField(ax, ay, ART_RES, 11213);
+                int combined = (macro * 3 + medium * 2) / 5;
+
+                int tone = 3;
+                if (combined < 42) tone = 2;
+                else if (combined > 60) tone = 4;
+
+                int[] rgb = PALETTE[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+
+        // Balanced angular hornblende mineral flecks with soft gray transition halos
+        int[][] flecks = {
+            {4, 6}, {14, 4}, {25, 8}, {9, 15}, {20, 13},
+            {29, 19}, {5, 24}, {16, 22}, {25, 28}, {11, 29}
+        };
+        for (int[] f : flecks) {
+            int fx = f[0];
+            int fy = f[1];
+            setArtTexel(tile, fx, fy, PALETTE[0][0], PALETTE[0][1], PALETTE[0][2], 255);
+            setArtTexel(tile, fx + 1, fy, PALETTE[1][0], PALETTE[1][1], PALETTE[1][2], 255);
+            setArtTexel(tile, fx, fy + 1, PALETTE[1][0], PALETTE[1][1], PALETTE[1][2], 255);
+            setArtTexel(tile, fx - 1, fy, PALETTE[2][0], PALETTE[2][1], PALETTE[2][2], 255);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 23: Spruce Log Side (Rich reddish-umber scaly conifer bark plates)
+    // -------------------------------------------------------------------------
+    private static void generateSpruceLogSide(byte[] tile) {
+        final int[][] PALETTE = {
+            {48, 32, 20},   // 0: Deep conifer bark fissure
+            {66, 44, 28},   // 1: Dark pine bark shadow
+            {86, 58, 36},   // 2: Base reddish-umber spruce bark
+            {106, 74, 46},  // 3: Warm amber scale ridge
+            {126, 90, 58}   // 4: Sunlit bark highlight
+        };
+
+        // Elongated vertical conifer bark strips with irregular overlapping scales (never bricks!)
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int colBand = ax / 4;
+                int shift = hashWrap(colBand, 7, 8, 12071) % 6;
+                int wander = (hashWrap(ax / 4, (ay + shift) / 8, 8, 12097) % 3) - 1;
+                int grooveX = wrap(ax + wander, 6);
+
+                int tone = 2;
+                if (grooveX == 0) {
+                    // Long organic vertical fissure occasionally pinched closed by bark ridge
+                    tone = (hashWrap(ax, ay / 5, ART_RES, 12107) % 6 == 0) ? 1 : 0;
+                } else if (grooveX == 1) {
+                    int lit = hashWrap(ax, ay / 3, ART_RES, 12119) % 10;
+                    tone = (lit < 3) ? 4 : (lit < 8 ? 3 : 2);
+                } else if (grooveX == 5) {
+                    tone = 1;
+                } else {
+                    int n = smoothField(ax, ay, ART_RES, 12143);
+                    if (n < 38) tone = 1;
+                    else if (n > 62) tone = 3;
+                }
+
+                // Irregular scaly plate terminations scattered vertically per strip
+                int plateHash = hashWrap(colBand, (ay + shift) / 7, 8, 12161) % 10;
+                if ((ay + shift) % 7 == 0 && grooveX >= 2 && grooveX <= 4 && plateHash < 4) {
+                    tone = Math.max(0, tone - 1);
+                }
+
+                int[] rgb = PALETTE[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 24: Spruce Log Top (32x32 amber-caramel conifer growth rings)
+    // -------------------------------------------------------------------------
+    private static void generateSpruceLogTop(byte[] tile) {
+        final int[][] BARK = { {48, 32, 20}, {68, 46, 28}, {90, 62, 38} };
+        final int[][] WOOD = {
+            {116, 78, 42},  // 0: Dark conifer ring
+            {138, 96, 54},  // 1: Caramel shadow
+            {158, 112, 66}, // 2: Base amber spruce heartwood
+            {180, 130, 80}, // 3: Light sapwood grain
+            {196, 148, 96}  // 4: Warm amber ring edge
+        };
+        generateLogEndCap(tile, BARK, WOOD, 3, 12511);
+    }
+
+    // -------------------------------------------------------------------------
+    // 26: Dark Oak Log Side (Broad rugged espresso-umber furrowed bark, readable in shade)
+    // -------------------------------------------------------------------------
+    private static void generateDarkOakLogSide(byte[] tile) {
+        final int[][] PALETTE = {
+            {38, 26, 18},   // 0: Deep furrow groove (lifted from near-black)
+            {54, 38, 26},   // 1: Dark umber shadow
+            {70, 50, 34},   // 2: Base rich espresso bark
+            {86, 62, 44},   // 3: Weathered heavy ridge
+            {102, 76, 54}   // 4: Soft ridge edge highlight
+        };
+
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int band = ay / 8;
+                int wander = (hashWrap(ax / 8, band, 4, 13109) % 3) - 1;
+                int col = wrap(ax + wander, 8);
+
+                int tone = 2;
+                if (col == 0 || (col == 7 && hashWrap(ax, ay / 3, ART_RES, 13127) % 3 != 0)) {
+                    tone = 0; // Broad deep furrow
+                } else if (col == 1) {
+                    tone = 4; // Thick rounded furrow rim
+                } else if (col == 2) {
+                    tone = 3;
+                } else if (col == 6) {
+                    tone = 1;
+                } else {
+                    int n = smoothField(ax, ay, ART_RES, 13171);
+                    if (n < 38) tone = 1;
+                    else if (n > 62) tone = 3;
+                }
+
+                int[] rgb = PALETTE[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 27: Dark Oak Log Top (32x32 deep chestnut heartwood with espresso bark rim)
+    // -------------------------------------------------------------------------
+    private static void generateDarkOakLogTop(byte[] tile) {
+        final int[][] BARK = { {38, 26, 18}, {54, 38, 26}, {72, 52, 36} };
+        final int[][] WOOD = {
+            {84, 56, 36},   // 0: Deep annual ring
+            {104, 72, 46},  // 1: Umber heartwood shadow
+            {124, 88, 56},  // 2: Base chestnut heartwood
+            {142, 104, 68}, // 3: Muted sapwood grain
+            {160, 120, 82}  // 4: Highlight ring edge
+        };
+        generateLogEndCap(tile, BARK, WOOD, 4, 13513);
+    }
+
+    // -------------------------------------------------------------------------
+    // Leaf Canopy Generators (Unified 32x32 organic clusters — STRICT binary alpha 0 or 255)
+    // -------------------------------------------------------------------------
+    private static void generateLeafClusters(byte[] tile, int[][] palette, int cutoutThreshold, int seed, boolean diagonalNeedles) {
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int macro = smoothField(ax / 2, ay / 2, ART_RES / 2, seed);
+                int medium = smoothField(ax, ay, ART_RES, seed + 19);
+                int combined = (macro * 3 + medium * 2) / 5;
+
+                int tone = 2;
+                if (combined < 35) tone = 0;
+                else if (combined < 45) tone = 1;
+                else if (combined > 64) tone = 4;
+                else if (combined > 55) tone = 3;
+
+                if (diagonalNeedles) {
+                    int needle = (ax + ay * 2) % 4;
+                    if (needle == 0) tone = Math.min(4, tone + 1);
+                    else if (needle == 2) tone = Math.max(0, tone - 1);
+                } else {
+                    // Rounded leaf-clump top-lit shading
+                    if (ay % 4 == 3 && hashWrap(ax, ay, ART_RES, seed + 37) % 10 < 6) {
+                        tone = Math.min(4, tone + 1);
+                    } else if (ay % 4 == 0 && hashWrap(ax, ay, ART_RES, seed + 41) % 10 < 6) {
+                        tone = Math.max(0, tone - 1);
+                    }
+                }
+
+                int[] rgb = palette[tone];
+                setArtTexel(tile, ax, ay, rgb[0], rgb[1], rgb[2], 255);
+            }
+        }
+
+        // Irregular jittered organic cutout apertures (no regular grid pattern)
+        int targetHoles = Math.max(8, cutoutThreshold / 2);
+        for (int i = 0; i < targetHoles; i++) {
+            int cx = hash(i, 17, seed + 79) % ART_RES;
+            int cy = hash(i, 43, seed + 97) % ART_RES;
+            int shape = hash(i, 71, seed + 131) % 4;
+
+            setArtTexel(tile, cx, cy, 0, 0, 0, 0);
+            if (shape == 0) {
+                setArtTexel(tile, cx + 1, cy, 0, 0, 0, 0);
+                setArtTexel(tile, cx, cy + 1, 0, 0, 0, 0);
+            } else if (shape == 1) {
+                setArtTexel(tile, cx + 1, cy, 0, 0, 0, 0);
+            } else if (shape == 2) {
+                setArtTexel(tile, cx, cy + 1, 0, 0, 0, 0);
+                setArtTexel(tile, cx + 1, cy + 1, 0, 0, 0, 0);
+            } else {
+                setArtTexel(tile, cx - 1, cy, 0, 0, 0, 0);
+                setArtTexel(tile, cx, cy - 1, 0, 0, 0, 0);
+            }
+        }
+    }
+
+    // 9: Oak Leaves (Balanced woodland broadleaf foliage)
+    private static void generateOakLeaves(byte[] tile) {
+        final int[][] PALETTE = {
+            {40, 84, 26},   // 0: Deep foliage shadow
+            {54, 106, 34},  // 1: Dark leaf body
+            {68, 128, 42},  // 2: Base woodland green
+            {84, 150, 52},  // 3: Light leaf highlight
+            {104, 170, 64}  // 4: Sunlit leaf tip
+        };
+        generateLeafClusters(tile, PALETTE, 56, 14107, false);
+    }
+
+    // 22: Birch Leaves (Airy luminous yellow-green fluttering broadleaf canopy)
+    private static void generateBirchLeaves(byte[] tile) {
+        final int[][] PALETTE = {
+            {60, 94, 32},    // 0: Soft olive shadow
+            {78, 126, 44},   // 1: Dark birch leaf
+            {104, 160, 58},  // 2: Base warm birch green
+            {130, 186, 74},  // 3: Sunlit yellow-green leaf
+            {152, 208, 92}   // 4: Warm golden-green tip
+        };
+        generateLeafClusters(tile, PALETTE, 62, 14503, false);
+    }
+
+    // 25: Spruce Leaves (Cool blue-green coniferous evergreen needle sprays)
+    private static void generateSpruceLeaves(byte[] tile) {
+        final int[][] PALETTE = {
+            {32, 60, 44},   // 0: Boreal pine shadow
+            {42, 78, 56},   // 1: Dark needle cluster
+            {56, 100, 72},  // 2: Base cool spruce blue-green
+            {74, 124, 90},  // 3: Blue-green needle highlight
+            {94, 146, 110}  // 4: Soft frosty needle tip
+        };
+        generateLeafClusters(tile, PALETTE, 44, 14923, true);
+    }
+
+    // 28: Dark Oak Leaves (Dense rich emerald understory canopy, shadows lifted for readability)
+    private static void generateDarkOakLeaves(byte[] tile) {
+        final int[][] PALETTE = {
+            {28, 54, 22},   // 0: Deep forest canopy shadow
+            {38, 72, 30},   // 1: Heavy dark foliage
+            {52, 94, 40},   // 2: Rich dark emerald base
+            {68, 116, 50},  // 3: Canopy midtone
+            {84, 136, 62}   // 4: Canopy sunlit rim
+        };
+        generateLeafClusters(tile, PALETTE, 34, 15307, false);
+    }
+
+    // -------------------------------------------------------------------------
+    // 11: Water (Cohesive 32x32 stylized azure water icon tile; world water uses optical shader)
+    // -------------------------------------------------------------------------
+    private static void generateWater(byte[] tile) {
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                double angX = (2.0 * Math.PI * ax) / ART_RES;
+                double angY = (2.0 * Math.PI * ay) / ART_RES;
+                double wave = Math.sin(angX * 2.0 + Math.cos(angY) * 0.8) * Math.cos(angY * 2.0);
+                int r = Math.clamp((int) Math.round(36 + wave * 12), 0, 255);
+                int g = Math.clamp((int) Math.round(112 + wave * 18), 0, 255);
+                int b = Math.clamp((int) Math.round(202 + wave * 18), 0, 255);
+                setArtTexel(tile, ax, ay, r, g, b, 212);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // V1 Ground Flora (Silhouettes preserved verbatim; greens harmonized with V2 Grass Top)
+    // STRICT binary alpha 0 or 255
+    // -------------------------------------------------------------------------
+
+    // 12: Tall Grass
+    private static void generateTallGrass(byte[] tile) {
         fillSolid(tile, 0, 0, 0, 0);
 
-        // 5 gracefully arching frond stalks radiating from root tuft
+        int[] blades = {10, 18, 26, 34, 42, 50, 56};
+        for (int bx : blades) {
+            int h = 34 + (hash(bx, 19, 4848) % 22);
+            int curve = (hash(bx, 23, 4949) % 3) - 1;
+
+            for (int y = 0; y < h; y++) {
+                int cx = bx + (int) (Math.sin(y * 0.08) * curve * 4.0);
+                int r = 82, g = 140, b = 46;
+                if (y > h - 5) {
+                    r = 114; g = 174; b = 64;
+                } else if (y < 9) {
+                    r = 56; g = 104; b = 34;
+                }
+
+                setPixel(tile, cx, y, r, g, b, 255);
+                setPixel(tile, cx + 1, y, (int) (r * 0.86), (int) (g * 0.86), (int) (b * 0.86), 255);
+            }
+        }
+    }
+
+    // 13: Poppy
+    private static void generatePoppy(byte[] tile) {
+        fillSolid(tile, 0, 0, 0, 0);
+
+        for (int y = 0; y < 42; y++) {
+            setPixel(tile, 31, y, 58, 120, 34, 255);
+            setPixel(tile, 32, y, 76, 144, 44, 255);
+        }
+
+        int cx = 32, cy = 46;
+        for (int dy = -9; dy <= 9; dy++) {
+            for (int dx = -9; dx <= 9; dx++) {
+                int distSq = dx * dx + dy * dy;
+                if (distSq <= 64) {
+                    int r, g, b;
+                    if (distSq <= 8) {
+                        r = 44; g = 28; b = 22;
+                    } else if (dy > 2 && dx < 0) {
+                        r = 230; g = 56; b = 50;
+                    } else if (distSq >= 48) {
+                        r = 174; g = 28; b = 26;
+                    } else {
+                        r = 208; g = 40; b = 38;
+                    }
+                    setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
+                }
+            }
+        }
+    }
+
+    // 14: Dandelion
+    private static void generateDandelion(byte[] tile) {
+        fillSolid(tile, 0, 0, 0, 0);
+
+        for (int y = 0; y < 36; y++) {
+            setPixel(tile, 31, y, 58, 120, 34, 255);
+            setPixel(tile, 32, y, 76, 144, 44, 255);
+        }
+
+        int cx = 32, cy = 40;
+        for (int dy = -8; dy <= 8; dy++) {
+            for (int dx = -8; dx <= 8; dx++) {
+                int distSq = dx * dx + dy * dy;
+                if (distSq <= 50) {
+                    int r, g, b;
+                    if (distSq <= 6) {
+                        r = 238; g = 166; b = 26;
+                    } else if (dy > 1) {
+                        r = 248; g = 226; b = 54;
+                    } else if (distSq >= 36) {
+                        r = 210; g = 178; b = 24;
+                    } else {
+                        r = 238; g = 206; b = 36;
+                    }
+                    setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
+                }
+            }
+        }
+    }
+
+    // 29: Fern
+    private static void generateFern(byte[] tile) {
+        fillSolid(tile, 0, 0, 0, 0);
+
         int[] baseOffsets = {24, 28, 32, 36, 40};
         int[] heights = {34, 46, 54, 44, 32};
         float[] lean = {-1.15f, -0.58f, 0.04f, 0.62f, 1.18f};
@@ -1321,15 +1309,14 @@ public class ProceduralTextureGenerator {
             for (int y = 0; y < fh; y++) {
                 float t = (float) y / (float) fh;
                 int sx = bx + Math.round(lean[f] * t * t * 18.0f);
-                int r = (y < 10) ? 46 : (y > fh - 6 ? 104 : 68);
-                int g = (y < 10) ? 94 : (y > fh - 6 ? 172 : 132);
-                int b = (y < 10) ? 30 : (y > fh - 6 ? 58 : 42);
+                int r = (y < 10) ? 48 : (y > fh - 6 ? 106 : 70);
+                int g = (y < 10) ? 94 : (y > fh - 6 ? 168 : 132);
+                int b = (y < 10) ? 32 : (y > fh - 6 ? 58 : 44);
                 setPixel(tile, sx, y, r, g, b, 255);
                 if (y < fh - 8) {
                     setPixel(tile, sx + 1, y, (int) (r * 0.86), (int) (g * 0.86), (int) (b * 0.86), 255);
                 }
 
-                // Serrated paired pinnae (leaflets) fanning outward and tapering toward tip
                 if (y >= 6 && y < fh - 3 && (y % 4 == 0)) {
                     int span = Math.max(2, Math.round((1.0f - t * 0.82f) * 9.0f));
                     for (int side = -1; side <= 1; side += 2) {
@@ -1337,8 +1324,8 @@ public class ProceduralTextureGenerator {
                             int px = sx + side * d;
                             int py = y + d / 3;
                             boolean tip = (d >= span - 1);
-                            int lr = tip ? 108 : (d <= 2 ? 56 : 78);
-                            int lg = tip ? 176 : (d <= 2 ? 110 : 148);
+                            int lr = tip ? 110 : (d <= 2 ? 58 : 80);
+                            int lg = tip ? 172 : (d <= 2 ? 110 : 146);
                             int lb = tip ? 60 : (d <= 2 ? 36 : 48);
                             setPixel(tile, px, py, lr, lg, lb, 255);
                             if (d < span - 1) {
@@ -1351,17 +1338,15 @@ public class ProceduralTextureGenerator {
         }
     }
 
-    // 30: Cornflower (Clustered vivid cornflower-blue meadow blossoms - STRICT binary alpha 0 or 255)
-    private static void generateCornflower(byte[] tile, Random rand) {
+    // 30: Cornflower
+    private static void generateCornflower(byte[] tile) {
         fillSolid(tile, 0, 0, 0, 0);
 
-        // Two slender meadow stems with crisp basal leaf blades
-        drawFlowerStem(tile, 27, 42, -0.14f, 58, 124, 34);
-        drawFlowerStem(tile, 36, 34, 0.16f, 64, 132, 38);
+        drawFlowerStem(tile, 27, 42, -0.14f, 58, 122, 34);
+        drawFlowerStem(tile, 36, 34, 0.16f, 64, 130, 38);
         drawBasalLeaf(tile, 26, 4, -1, 12);
         drawBasalLeaf(tile, 37, 5, 1, 11);
 
-        // Star-like cornflower heads (deep royal indigo core + notched periwinkle petals)
         drawCornflowerHead(tile, 22, 43, 8);
         drawCornflowerHead(tile, 41, 35, 7);
     }
@@ -1371,19 +1356,18 @@ public class ProceduralTextureGenerator {
             for (int dx = -radius; dx <= radius; dx++) {
                 double dist = Math.hypot(dx, dy);
                 double angle = Math.atan2(dy, dx);
-                // 7 softly notched radial petals
                 double petalWave = Math.cos(angle * 7.0);
                 double maxR = radius * (0.68 + 0.30 * petalWave);
                 if (dist <= maxR) {
                     int r, g, b;
                     if (dist <= radius * 0.28) {
-                        r = 28; g = 38; b = 112; // Deep indigo core
+                        r = 28; g = 38; b = 112;
                     } else if (dist >= maxR - 1.5) {
-                        r = 46; g = 78; b = 196; // Outer petal shade
+                        r = 46; g = 78; b = 192;
                     } else if (dy > 0 && dx < 2) {
-                        r = 118; g = 152; b = 248; // Sunlit periwinkle highlight
+                        r = 118; g = 152; b = 242;
                     } else {
-                        r = 74; g = 112; b = 228; // Vibrant cornflower blue
+                        r = 74; g = 112; b = 224;
                     }
                     setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
                 }
@@ -1391,12 +1375,12 @@ public class ProceduralTextureGenerator {
         }
     }
 
-    // 31: Oxeye Daisy (Crisp ivory-white radial petals with warm amber center - STRICT binary alpha 0 or 255)
-    private static void generateOxeyeDaisy(byte[] tile, Random rand) {
+    // 31: Oxeye Daisy
+    private static void generateOxeyeDaisy(byte[] tile) {
         fillSolid(tile, 0, 0, 0, 0);
 
-        drawFlowerStem(tile, 32, 40, -0.05f, 58, 126, 34);
-        drawFlowerStem(tile, 24, 28, -0.22f, 64, 134, 38);
+        drawFlowerStem(tile, 32, 40, -0.05f, 58, 124, 34);
+        drawFlowerStem(tile, 24, 28, -0.22f, 64, 132, 38);
         drawBasalLeaf(tile, 33, 5, 1, 13);
         drawBasalLeaf(tile, 23, 3, -1, 10);
 
@@ -1411,24 +1395,23 @@ public class ProceduralTextureGenerator {
                 double angle = Math.atan2(dy, dx);
                 double maxR = radius * (0.64 + 0.34 * Math.abs(Math.cos(angle * 4.5)));
                 if (dist <= radius * 0.34) {
-                    // Warm golden-amber pollen disk
-                    int r = (dy > 0) ? 248 : 220;
-                    int g = (dy > 0) ? 196 : 158;
-                    int b = (dy > 0) ? 46 : 24;
+                    int r = (dy > 0) ? 242 : 214;
+                    int g = (dy > 0) ? 192 : 154;
+                    int b = (dy > 0) ? 46 : 26;
                     setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
                 } else if (dist <= maxR) {
                     boolean edge = dist >= maxR - 1.2 || dy < -1;
-                    int r = edge ? 214 : 246;
-                    int g = edge ? 216 : 246;
-                    int b = edge ? 208 : 238;
+                    int r = edge ? 210 : 238;
+                    int g = edge ? 212 : 238;
+                    int b = edge ? 204 : 230;
                     setPixel(tile, cx + dx, cy + dy, r, g, b, 255);
                 }
             }
         }
     }
 
-    // 32: Dead Bush (Gnarled dry amber-brown desert scrub twigs - STRICT binary alpha 0 or 255)
-    private static void generateDeadBush(byte[] tile, Random rand) {
+    // 32: Dead Bush
+    private static void generateDeadBush(byte[] tile) {
         fillSolid(tile, 0, 0, 0, 0);
 
         int[][] branches = {
@@ -1453,9 +1436,9 @@ public class ProceduralTextureGenerator {
                 int px = Math.round(x0 + (x1 - x0) * t) + wob;
                 int py = Math.round(y0 + (y1 - y0) * t);
                 int shade = hash(px, py, 9191) % 3;
-                int r = (shade == 0) ? 114 : (shade == 1 ? 138 : 158);
+                int r = (shade == 0) ? 114 : (shade == 1 ? 136 : 156);
                 int g = (shade == 0) ? 76 : (shade == 1 ? 94 : 112);
-                int b = (shade == 0) ? 42 : (shade == 1 ? 52 : 64);
+                int b = (shade == 0) ? 44 : (shade == 1 ? 54 : 66);
                 setPixel(tile, px, py, r, g, b, 255);
                 if (thick > 1 && t < 0.72f) {
                     setPixel(tile, px + 1, py, (int) (r * 0.80), (int) (g * 0.80), (int) (b * 0.80), 255);
@@ -1481,7 +1464,7 @@ public class ProceduralTextureGenerator {
             int px = baseX + dir * i;
             int py = baseY + i + (i > length / 2 ? -1 : 0);
             int r = (i > length - 3) ? 98 : 66;
-            int g = (i > length - 3) ? 164 : 132;
+            int g = (i > length - 3) ? 162 : 130;
             int b = (i > length - 3) ? 50 : 38;
             setPixel(tile, px, py, r, g, b, 255);
             setPixel(tile, px, py + 1, Math.min(255, r + 10), Math.min(255, g + 14), Math.min(255, b + 6), 255);
