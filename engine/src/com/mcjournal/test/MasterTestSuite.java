@@ -88,6 +88,9 @@ public class MasterTestSuite {
         // V5 Phase 2: Hybrid Terrain & Biome Integration
         runSuite("V5 Phase 2: Hybrid V5 Integration", () -> HybridTerrainV5IntegrationTest.main(new String[0]));
 
+        // E5.1: Shared Environment & Regional Weather Model
+        runSuite("E5.1: Shared Environment & Regional Weather Model", () -> E5WeatherModelTest.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 
