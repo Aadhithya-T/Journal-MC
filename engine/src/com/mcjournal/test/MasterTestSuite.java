@@ -82,6 +82,9 @@ public class MasterTestSuite {
         // E4 Phase 2: Ecological Flora & Altitude-Aware Vegetation Integration (V4)
         runSuite("E4 Phase 2: Ecological Flora V4 Integration", () -> EcologicalFloraV4Test.main(new String[0]));
 
+        // V5 Phase 1: Hybrid Generation Version Gate & CAL_FINAL_UPL Config Foundation
+        runSuite("V5 Phase 1: Hybrid V5 Config & Version Gate", () -> HybridTerrainV5ConfigTest.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 
