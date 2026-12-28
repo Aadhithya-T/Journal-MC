@@ -33,14 +33,10 @@ public record WorldConfiguration(
     public static final int TERRAIN_GENERATION_VERSION = 3;
     /** V4 ecological flora & altitude-aware vegetation. */
     public static final int ECOLOGY_GENERATION_VERSION = 4;
-    /** V5 hybrid regional climate, rebalanced massifs, and smooth continuous biome scoring (reserved; activated in V5 Phase 2). */
+    /** V5 hybrid regional climate, rebalanced massifs, and smooth continuous biome scoring. */
     public static final int HYBRID_TERRAIN_GENERATION_VERSION = 5;
-    /**
-     * Generation version assigned to newly created worlds.
-     * Kept at {@link #ECOLOGY_GENERATION_VERSION} during V5 Phase 1 so newly created worlds
-     * are not stamped V5 before V5 generation formulas are integrated in Phase 2.
-     */
-    public static final int CURRENT_GENERATION_VERSION = ECOLOGY_GENERATION_VERSION;
+    /** Generation version assigned to newly created worlds. */
+    public static final int CURRENT_GENERATION_VERSION = HYBRID_TERRAIN_GENERATION_VERSION;
     /**
      * Kept at {@link #LEGACY_GENERATION_VERSION} so {@code WorldBounds.DEFAULT}, legacy migrations,
      * and existing V1 tests retain exact bit-for-bit parity with pre-V1 worlds.

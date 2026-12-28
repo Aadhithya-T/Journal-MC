@@ -18,6 +18,7 @@ import com.mcjournal.world.biome.ClimateSampler;
 import com.mcjournal.world.structure.StructurePlacementManager;
 import com.mcjournal.world.structure.StructureRegistry;
 import com.mcjournal.world.terrain.FloraEcologyModel;
+import com.mcjournal.world.terrain.HybridTerrainV5Config;
 import com.mcjournal.world.terrain.RegionalTerrainV3;
 import com.mcjournal.world.terrain.TerrainModifierPipeline;
 
@@ -102,6 +103,8 @@ public class TerrainGenerator {
     private final StructurePlacementManager structureManager;
     private final RegionalTerrainV3 regionalTerrainV3;
     private final boolean ecologyV4;
+    private final boolean hybridV5;
+    private final HybridTerrainV5Config hybridV5Config;
     private final FloraEcologyModel floraEcologyModel;
 
     // Multi-octave terrain and feature noise generators
@@ -222,12 +225,19 @@ public class TerrainGenerator {
         this.biomeRegistry = (biomeRegistry != null)
             ? biomeRegistry
             : (isV3 ? BiomeRegistry.createV3Registry() : BiomeRegistry.createDefaultRegistry());
-        this.climateSampler = new ClimateSampler(seed, this.surfaceNoiseConfig);
-        this.biomeSampler = new BiomeSampler(this.biomeRegistry, this.climateSampler);
+        this.hybridV5 = this.generationVersion >= WorldConfiguration.HYBRID_TERRAIN_GENERATION_VERSION;
+        this.hybridV5Config = this.hybridV5 ? HybridTerrainV5Config.CAL_FINAL_UPL : null;
+        this.climateSampler = new ClimateSampler(
+            seed, this.surfaceNoiseConfig, this.hybridV5 ? this.hybridV5Config.climate() : null
+        );
+        this.biomeSampler = new BiomeSampler(this.biomeRegistry, this.climateSampler, this.hybridV5Config);
         this.modifierPipeline = (pipeline != null) ? pipeline : TerrainModifierPipeline.empty();
         StructureRegistry structReg = (structureRegistry != null) ? structureRegistry : new StructureRegistry();
         this.structureManager = new StructurePlacementManager(seed, this.bounds, this, structReg);
-        this.regionalTerrainV3 = isV3 ? new RegionalTerrainV3(seed, this.bounds, this.surfaceNoiseConfig) : null;
+        this.regionalTerrainV3 = isV3
+            ? new RegionalTerrainV3(seed, this.bounds, this.surfaceNoiseConfig,
+                this.hybridV5 ? this.hybridV5Config.terrain() : null)
+            : null;
         this.ecologyV4 = this.generationVersion >= WorldConfiguration.ECOLOGY_GENERATION_VERSION;
         this.floraEcologyModel = this.ecologyV4
             ? new FloraEcologyModel(seed, this.surfaceNoiseConfig, FloraEcologyModel.EcologyParameters.DEFAULT)
@@ -269,6 +279,21 @@ public class TerrainGenerator {
 
     public FloraEcologyModel getFloraEcologyModel() {
         return floraEcologyModel;
+    }
+
+    public HybridTerrainV5Config getHybridTerrainV5Config() {
+        return hybridV5Config;
+    }
+
+    private Biome resolveEcologyBiome(int wx, int wz, RegionalTerrainV3.SampleDetail detail,
+                                      int postSurfaceY, ClimateParameters climate) {
+        if (hybridV5) {
+            int preRiverY = RegionalTerrainV3.clampHeight(
+                modifierPipeline.applyHeightModifiers(wx, wz, detail.preRiverRawHeight())
+            );
+            return biomeSampler.getBiomeV5(wx, wz, preRiverY, detail.regionalMassif(), climate);
+        }
+        return biomeSampler.getBiomeV3(wx, wz, postSurfaceY, detail.regionalMassif(), climate);
     }
 
     /**
@@ -571,7 +596,7 @@ public class TerrainGenerator {
         BiomeSampler.BlendedTerrainParams params = biomeSampler.sampleBlendedParams(climate);
         RegionalTerrainV3.SampleDetail detail = regionalTerrainV3.sampleDetail(wx, wz, params, climate);
         int surfaceY = RegionalTerrainV3.clampHeight(modifierPipeline.applyHeightModifiers(wx, wz, detail.rawHeight()));
-        Biome biome = biomeSampler.getBiomeV3(wx, wz, surfaceY, detail.regionalMassif(), climate);
+        Biome biome = resolveEcologyBiome(wx, wz, detail, surfaceY, climate);
         return modifierPipeline.applyBiomeModifiers(wx, wz, biome);
     }
 
@@ -601,7 +626,7 @@ public class TerrainGenerator {
                 climates[colIdx] = climate;
                 heights[colIdx] = surfaceY;
                 biomes[colIdx] = modifierPipeline.applyBiomeModifiers(
-                    wx, wz, biomeSampler.getBiomeV3(wx, wz, surfaceY, detail.regionalMassif(), climate));
+                    wx, wz, resolveEcologyBiome(wx, wz, detail, surfaceY, climate));
                 heightCache.set(wx, wz, surfaceY);
             }
         }
@@ -821,7 +846,7 @@ public class TerrainGenerator {
                 valleyDepths[colIdx] = detail.valleyDepth();
                 riverStrengths[colIdx] = detail.riverStrength();
                 biomes[colIdx] = modifierPipeline.applyBiomeModifiers(
-                    wx, wz, biomeSampler.getBiomeV3(wx, wz, surfaceY, detail.regionalMassif(), climate));
+                    wx, wz, resolveEcologyBiome(wx, wz, detail, surfaceY, climate));
                 heightCache.set(wx, wz, surfaceY);
             }
         }
@@ -1336,7 +1361,7 @@ public class TerrainGenerator {
                     rootY = RegionalTerrainV3.clampHeight(modifierPipeline.applyHeightModifiers(rootWx, rootWz, detail.rawHeight()));
                     heightCache.set(rootWx, rootWz, rootY);
                     rootBiome = modifierPipeline.applyBiomeModifiers(
-                        rootWx, rootWz, biomeSampler.getBiomeV3(rootWx, rootWz, rootY, detail.regionalMassif(), climate));
+                        rootWx, rootWz, resolveEcologyBiome(rootWx, rootWz, detail, rootY, climate));
                     int hE = heightCache.get(rootWx + 1, rootWz);
                     int hW = heightCache.get(rootWx - 1, rootWz);
                     int hS = heightCache.get(rootWx, rootWz + 1);
@@ -1457,7 +1482,7 @@ public class TerrainGenerator {
                     RegionalTerrainV3.SampleDetail d = regionalTerrainV3.sampleDetail(wx, wz, bp, c);
                     h = RegionalTerrainV3.clampHeight(modifierPipeline.applyHeightModifiers(wx, wz, d.rawHeight()));
                     heightCache.set(wx, wz, h);
-                    Biome b = modifierPipeline.applyBiomeModifiers(wx, wz, biomeSampler.getBiomeV3(wx, wz, h, d.regionalMassif(), c));
+                    Biome b = modifierPipeline.applyBiomeModifiers(wx, wz, resolveEcologyBiome(wx, wz, d, h, c));
                     int s = Math.max(
                         Math.max(Math.abs(h - heightCache.get(wx + 1, wz)), Math.abs(h - heightCache.get(wx - 1, wz))),
                         Math.max(Math.abs(h - heightCache.get(wx, wz + 1)), Math.abs(h - heightCache.get(wx, wz - 1)))

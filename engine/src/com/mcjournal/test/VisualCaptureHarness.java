@@ -116,6 +116,7 @@ public class VisualCaptureHarness {
         boolean v3Suite = false;
         boolean e3Suite = false;
         boolean e4Suite = false;
+        boolean v5Suite = false;
         int genVersion = WorldConfiguration.CURRENT_GENERATION_VERSION;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
@@ -161,6 +162,8 @@ public class VisualCaptureHarness {
                 e3Suite = true;
             } else if ("--e4-suite".equalsIgnoreCase(arg)) {
                 e4Suite = true;
+            } else if ("--v5-suite".equalsIgnoreCase(arg)) {
+                v5Suite = true;
             } else if ("--gen-version".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 genVersion = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -294,11 +297,12 @@ public class VisualCaptureHarness {
             + "(den=" + RenderingConfig.m8ParticleDensity + ")"
             + " | genVersion=" + genVersion
             + " | benchRuns=" + benchRuns
-            + (e4Suite ? " | suite=E4" : e3Suite ? " | suite=E3" : v3Suite ? " | suite=V3" : v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (v5Suite ? " | suite=V5" : e4Suite ? " | suite=E4" : e3Suite ? " | suite=E3" : v3Suite ? " | suite=V3" : v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = e4Suite ? resolveE4Viewpoints()
+        List<Viewpoint> viewpoints = v5Suite ? resolveV5Viewpoints()
+            : e4Suite ? resolveE4Viewpoints()
             : e3Suite ? resolveE3Viewpoints()
             : v3Suite ? resolveV3Viewpoints()
             : v2Suite ? resolveV2Viewpoints()
@@ -1196,6 +1200,93 @@ public class VisualCaptureHarness {
                 valleySpot[0] + 0.5f, valleyH + 12.0f, valleySpot[1] + 0.5f, 45.0f, 10.0f, 5600.0),
             new Viewpoint("e3_06_driftcoast", "Driftcoast sandy coastal transition zone (Y=" + coastH + ")",
                 coastSpot[0] + 0.5f, Math.max(coastH, TerrainGenerator.SEA_LEVEL) + 14.0f, coastSpot[1] + 0.5f, 160.0f, 14.0f, 5800.0)
+        );
+    }
+
+    /**
+     * V5 Phase 2 canonical viewpoints (V5 generationVersion=5):
+     * Broad plains, forest clearing & interior, Stormwood, Lantern Valley, Static Moor,
+     * Mirror Tarn, Skyreach timberline, Driftcoast, Ocean coastline, Arid Dunes, and world edge.
+     */
+    private static List<Viewpoint> resolveV5Viewpoints() {
+        WorldBounds v5Bounds = new WorldBounds(
+            WorldConfiguration.createWithGenerationVersion(SEED, WorldConfiguration.HYBRID_TERRAIN_GENERATION_VERSION));
+        TerrainGenerator gen = new TerrainGenerator(SEED, v5Bounds);
+        com.mcjournal.world.terrain.FloraEcologyModel eco = gen.getFloraEcologyModel();
+
+        int[] plainsSpot = findE4BiomeInteriorSpot(gen, "plains", 64, 80, 0.0);
+        int plainsH = gen.computeHeight(plainsSpot[0], plainsSpot[1]);
+        float plainsYaw = yawTowardBiomeCenter(gen, "plains", plainsSpot[0], plainsSpot[1], 64);
+
+        int[] forestClearSpot = findE4ForestSpot(gen, eco, "forest", true);
+        int forestClearH = gen.computeHeight(forestClearSpot[0], forestClearSpot[1]);
+        float forestClearYaw = yawTowardHigherClearing(gen, eco, "forest", forestClearSpot[0], forestClearSpot[1], false);
+
+        int[] forestIntSpot = findE4ForestSpot(gen, eco, "forest", false);
+        int forestIntH = gen.computeHeight(forestIntSpot[0], forestIntSpot[1]);
+        float forestIntYaw = yawTowardHigherClearing(gen, eco, "forest", forestIntSpot[0], forestIntSpot[1], false);
+
+        int[] stormSpot = findE4ForestSpot(gen, eco, "stormwood", false);
+        int stormH = gen.computeHeight(stormSpot[0], stormSpot[1]);
+        float stormYaw = yawTowardBiomeCenter(gen, "stormwood", stormSpot[0], stormSpot[1], 48);
+
+        int[] valleySpot = findE4BiomeInteriorSpot(gen, "lantern_valley", 64, 92, 0.0);
+        int valleyH = gen.computeHeight(valleySpot[0], valleySpot[1]);
+        float valleyYaw = yawTowardBiomeCenter(gen, "lantern_valley", valleySpot[0], valleySpot[1], 48);
+
+        int[] moorSpot = findE4BiomeInteriorSpot(gen, "static_moor", 76, 110, 0.0);
+        int moorH = gen.computeHeight(moorSpot[0], moorSpot[1]);
+        float moorYaw = yawTowardBiomeCenter(gen, "static_moor", moorSpot[0], moorSpot[1], 48);
+
+        int[] tarnSpot = findE4BiomeInteriorSpot(gen, "mirror_tarn", 66, 128, 0.0);
+        int tarnH = gen.computeHeight(tarnSpot[0], tarnSpot[1]);
+        float tarnYaw = yawTowardBiomeCenter(gen, "mirror_tarn", tarnSpot[0], tarnSpot[1], 40);
+
+        int[] skyPeak = findE3BiomeSpot(gen, "mountains", 150, 225, 1250, 1250);
+        int[] skyBase = findHigherOrLowerLook(gen, skyPeak[0], skyPeak[1], true, 120);
+        int skyBaseH = gen.computeHeight(skyBase[0], skyBase[1]);
+        float skyYaw = yawToward(skyPeak[0] - skyBase[0], skyPeak[1] - skyBase[1]);
+
+        int[] coastSpot = findE4BiomeInteriorSpot(gen, "driftcoast", 64, 72, 0.0);
+        int coastH = gen.computeHeight(coastSpot[0], coastSpot[1]);
+        float coastYaw = yawTowardBiomeCenter(gen, "driftcoast", coastSpot[0], coastSpot[1], 48);
+
+        int[] oceanSpot = findE4BiomeInteriorSpot(gen, "ocean", 40, 60, 0.0);
+        float oceanYaw = yawTowardBiomeCenter(gen, "driftcoast", oceanSpot[0], oceanSpot[1], 64);
+
+        int[] desertSpot = findE4BiomeInteriorSpot(gen, "desert", 64, 92, 0.0);
+        int desertH = gen.computeHeight(desertSpot[0], desertSpot[1]);
+        float desertYaw = yawTowardBiomeCenter(gen, "desert", desertSpot[0], desertSpot[1], 48);
+
+        int edgeX = 2400, edgeZ = 1250;
+        int edgeH = gen.computeHeight(edgeX, edgeZ);
+        float edgeYaw = yawToward(99, 60);
+
+        return List.of(
+            new Viewpoint("v5_01_dawnfield_plains", "V5 Dawnfield broad plains (Y=" + plainsH + ")",
+                plainsSpot[0] + 0.5f, plainsH + 14.0f, plainsSpot[1] + 0.5f, plainsYaw, 10.0f, 5200.0),
+            new Viewpoint("v5_02_bloomgrove_clearing", "V5 Bloomgrove clearing (Y=" + forestClearH + ")",
+                forestClearSpot[0] + 0.5f, forestClearH + 7.5f, forestClearSpot[1] + 0.5f, forestClearYaw, 8.0f, 5400.0),
+            new Viewpoint("v5_03_bloomgrove_interior", "V5 Bloomgrove interior (Y=" + forestIntH + ")",
+                forestIntSpot[0] + 0.5f, forestIntH + 3.5f, forestIntSpot[1] + 0.5f, forestIntYaw, 6.0f, 4800.0),
+            new Viewpoint("v5_04_stormwood", "V5 Stormwood stronghold (Y=" + stormH + ")",
+                stormSpot[0] + 0.5f, stormH + 22.0f, stormSpot[1] + 0.5f, stormYaw, 18.0f, 5100.0),
+            new Viewpoint("v5_05_lantern_valley", "V5 Lantern Valley groves & meadow (Y=" + valleyH + ")",
+                valleySpot[0] + 0.5f, valleyH + 11.0f, valleySpot[1] + 0.5f, valleyYaw, 10.0f, 5600.0),
+            new Viewpoint("v5_06_static_moor", "V5 Static Moor upland plateau (Y=" + moorH + ")",
+                moorSpot[0] + 0.5f, moorH + 14.0f, moorSpot[1] + 0.5f, moorYaw, 12.0f, 5200.0),
+            new Viewpoint("v5_07_mirror_tarn", "V5 Mirror Tarn cold basin (Y=" + tarnH + ")",
+                tarnSpot[0] + 0.5f, tarnH + 14.0f, tarnSpot[1] + 0.5f, tarnYaw, 12.0f, 4900.0),
+            new Viewpoint("v5_08_skyreach_timberline", "V5 Skyreach timberline & alpine peak (Y=" + skyBaseH + ")",
+                skyBase[0] + 0.5f, Math.max(skyBaseH, 88) + 28.0f, skyBase[1] + 0.5f, skyYaw, 4.0f, 4700.0),
+            new Viewpoint("v5_09_driftcoast", "V5 Driftcoast coastal belt (Y=" + coastH + ")",
+                coastSpot[0] + 0.5f, Math.max(coastH, TerrainGenerator.SEA_LEVEL + 4) + 10.0f, coastSpot[1] + 0.5f, coastYaw, 10.0f, 5800.0),
+            new Viewpoint("v5_10_ocean", "V5 Ocean expanse & distant shore",
+                oceanSpot[0] + 0.5f, TerrainGenerator.SEA_LEVEL + 24.0f, oceanSpot[1] + 0.5f, oceanYaw, 14.0f, 5300.0),
+            new Viewpoint("v5_11_desert", "V5 Arid Dunes coherent desert (Y=" + desertH + ")",
+                desertSpot[0] + 0.5f, desertH + 14.0f, desertSpot[1] + 0.5f, desertYaw, 12.0f, 5500.0),
+            new Viewpoint("v5_12_world_edge", "V5 Finite-world eastern border ridge (Y=" + edgeH + ")",
+                edgeX + 0.5f, Math.max(edgeH, 92) + 24.0f, edgeZ + 0.5f, edgeYaw, 10.0f, 5000.0)
         );
     }
 

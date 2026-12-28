@@ -44,11 +44,11 @@ public class HybridTerrainV5ConfigTest {
         assert WorldConfiguration.ECOLOGY_GENERATION_VERSION == 4;
         assert WorldConfiguration.HYBRID_TERRAIN_GENERATION_VERSION == 5;
         assert WorldConfiguration.DEFAULT_GENERATION_VERSION == 1 : "Legacy default must stay V1";
-        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 4
-            : "CURRENT_GENERATION_VERSION must remain V4 until V5 formulas are integrated in Phase 2";
+        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 5
+            : "CURRENT_GENERATION_VERSION must be V5 after Phase 2 integration";
 
         assert WorldConfiguration.createDefault(PRIMARY_SEED).generationVersion() == 1;
-        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 4;
+        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 5;
         assert WorldConfiguration.createWithGenerationVersion(PRIMARY_SEED, 1).generationVersion() == 1;
         assert WorldConfiguration.createWithGenerationVersion(PRIMARY_SEED, 2).generationVersion() == 2;
         assert WorldConfiguration.createWithGenerationVersion(PRIMARY_SEED, 3).generationVersion() == 3;
@@ -67,11 +67,15 @@ public class HybridTerrainV5ConfigTest {
         HybridTerrainV5Config cfg = HybridTerrainV5Config.CAL_FINAL_UPL;
         assert cfg != null;
 
-        // Regional climate fields
+        // Regional climate fields (reconciled CAL_FINAL_UPL frequencies)
         ClimateConfig cl = cfg.climate();
-        assert cl.temperatureWavelength() == 1100.0;
-        assert cl.moistureWavelength() == 1100.0;
-        assert cl.continentalnessWavelength() == 1100.0;
+        assert cl.baseWavelength() == 1100.0;
+        assert cl.temperatureFrequencyMultiplier() == 1.0;
+        assert cl.moistureFrequencyMultiplier() == 1.12;
+        assert cl.continentalnessFrequencyMultiplier() == 0.85;
+        assert Math.abs(cl.temperatureWavelength() - 1100.0) < 1e-9;
+        assert Math.abs(cl.moistureWavelength() - (1100.0 / 1.12)) < 1e-9;
+        assert Math.abs(cl.continentalnessWavelength() - (1100.0 / 0.85)) < 1e-9;
         assert cl.detailWeight() == 0.0;
 
         // Terrain foundation
@@ -116,11 +120,12 @@ public class HybridTerrainV5ConfigTest {
         expectIllegalArg(() -> new HybridTerrainV5Config(ClimateConfig.DEFAULT, null, BiomeScoringConfig.DEFAULT));
         expectIllegalArg(() -> new HybridTerrainV5Config(ClimateConfig.DEFAULT, TerrainEnvelopeConfig.DEFAULT, null));
 
-        expectIllegalArg(() -> new ClimateConfig(0.0, 1100.0, 1100.0, 0.0));
-        expectIllegalArg(() -> new ClimateConfig(1100.0, -50.0, 1100.0, 0.0));
-        expectIllegalArg(() -> new ClimateConfig(1100.0, 1100.0, Double.NaN, 0.0));
-        expectIllegalArg(() -> new ClimateConfig(1100.0, 1100.0, 1100.0, -0.1));
-        expectIllegalArg(() -> new ClimateConfig(1100.0, 1100.0, 1100.0, 1.1));
+        expectIllegalArg(() -> new ClimateConfig(0.0, 1.0, 1.12, 0.85, 0.0));
+        expectIllegalArg(() -> new ClimateConfig(1100.0, -1.0, 1.12, 0.85, 0.0));
+        expectIllegalArg(() -> new ClimateConfig(1100.0, 1.0, Double.NaN, 0.85, 0.0));
+        expectIllegalArg(() -> new ClimateConfig(1100.0, 1.0, 1.12, 0.0, 0.0));
+        expectIllegalArg(() -> new ClimateConfig(1100.0, 1.0, 1.12, 0.85, -0.1));
+        expectIllegalArg(() -> new ClimateConfig(1100.0, 1.0, 1.12, 0.85, 1.1));
 
         expectIllegalArg(() -> new TerrainEnvelopeConfig(0.59, 0.11, -0.22, 0.32, 28, 48, 62, 28, 18, 36, 2, 64, 54, -0.58));
         expectIllegalArg(() -> new TerrainEnvelopeConfig(0.11, 0.59, 0.32, -0.22, 28, 48, 62, 28, 18, 36, 2, 64, 54, -0.58));

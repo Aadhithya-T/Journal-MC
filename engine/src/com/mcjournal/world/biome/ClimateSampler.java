@@ -2,6 +2,7 @@ package com.mcjournal.world.biome;
 
 import com.mcjournal.noise.NoiseConfig;
 import com.mcjournal.noise.NoiseGenerator;
+import com.mcjournal.world.terrain.HybridTerrainV5Config;
 
 /**
  * Thread-safe, deterministic climate sampler.
@@ -18,11 +19,25 @@ public class ClimateSampler {
     private final NoiseGenerator contBaseNoise;
     private final NoiseGenerator contDetailNoise;
 
+    private final boolean hybridV5;
+    private final double v5TempFreq;
+    private final double v5MoistFreq;
+    private final double v5ContFreq;
+    private final double v5DetailWeight;
+
     public ClimateSampler(long seed) {
-        this(seed, NoiseConfig.DEFAULT);
+        this(seed, NoiseConfig.DEFAULT, null);
     }
 
     public ClimateSampler(long seed, NoiseConfig noiseConfig) {
+        this(seed, noiseConfig, null);
+    }
+
+    /**
+     * Creates a climate sampler optionally configured with V5 macro-climate wavelengths.
+     * When {@code v5Climate} is {@code null}, behavior is bit-identical to frozen V1–V4 sampling.
+     */
+    public ClimateSampler(long seed, NoiseConfig noiseConfig, HybridTerrainV5Config.ClimateConfig v5Climate) {
         NoiseConfig cfg = (noiseConfig != null) ? noiseConfig : NoiseConfig.DEFAULT;
         this.tempBaseNoise = cfg.createGenerator(seed + 101L);
         this.tempDetailNoise = cfg.createGenerator(seed + 102L);
@@ -30,6 +45,20 @@ public class ClimateSampler {
         this.moistDetailNoise = cfg.createGenerator(seed + 202L);
         this.contBaseNoise = cfg.createGenerator(seed + 301L);
         this.contDetailNoise = cfg.createGenerator(seed + 302L);
+
+        if (v5Climate != null) {
+            this.hybridV5 = true;
+            this.v5TempFreq = v5Climate.temperatureFrequency();
+            this.v5MoistFreq = v5Climate.moistureFrequency();
+            this.v5ContFreq = v5Climate.continentalnessFrequency();
+            this.v5DetailWeight = v5Climate.detailWeight();
+        } else {
+            this.hybridV5 = false;
+            this.v5TempFreq = 0.0;
+            this.v5MoistFreq = 0.0;
+            this.v5ContFreq = 0.0;
+            this.v5DetailWeight = 0.0;
+        }
     }
 
     /**
@@ -37,6 +66,20 @@ public class ClimateSampler {
      * Output values are strictly within [-1.0, 1.0].
      */
     public ClimateParameters sample(int wx, int wz) {
+        if (hybridV5) {
+            double temp = tempBaseNoise.noise2D(wx * v5TempFreq, wz * v5TempFreq);
+            double moist = moistBaseNoise.noise2D(wx * v5MoistFreq, wz * v5MoistFreq);
+            double cont = contBaseNoise.noise2D(wx * v5ContFreq, wz * v5ContFreq);
+            if (v5DetailWeight > 0.0) {
+                double baseW = 1.0 - v5DetailWeight;
+                temp = temp * baseW + tempDetailNoise.noise2D(wx * 0.0050, wz * 0.0050) * v5DetailWeight;
+                moist = moist * baseW + moistDetailNoise.noise2D(wx * 0.0060, wz * 0.0060) * v5DetailWeight;
+                cont = cont * baseW + contDetailNoise.noise2D(wx * 0.0040, wz * 0.0040) * v5DetailWeight;
+            }
+            return new ClimateParameters(temp, moist, cont);
+        }
+
+        // Frozen V1–V4 climate sampling
         // Temperature: large climate zones (~650 blocks) + detail variation
         double tempBase = tempBaseNoise.noise2D(wx * 0.0015, wz * 0.0015);
         double tempDetail = tempDetailNoise.noise2D(wx * 0.0050, wz * 0.0050);

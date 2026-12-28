@@ -5,10 +5,9 @@ package com.mcjournal.world.terrain;
  * (Hybrid Regional Climate, Rebalanced Terrain Envelope, and Smooth Continuous Biome Scoring),
  * capturing the simulation-validated {@code CAL_FINAL_UPL} baseline.
  *
- * <p><strong>V5 Phase 1 scope:</strong> This class defines data structures and parameter
- * invariants only. It intentionally performs no noise sampling, terrain calculation,
- * biome scoring, or chunk generation, leaving V1–V4 generation completely frozen until
- * V5 Phase 2 integrates these parameters.</p>
+ * <p><strong>V5 Phase 2 integration:</strong> Authoritative, immutable parameter source for
+ * generation version 5 ({@code ClimateSampler}, {@code RegionalTerrainV3}, and {@code BiomeSampler}).
+ * V1–V4 generation paths never instantiate or read this configuration.</p>
  *
  * <p>All nested records are immutable, stateless, and safe to share across threads.</p>
  */
@@ -23,8 +22,9 @@ public record HybridTerrainV5Config(
      *
      * <p>Notes:</p>
      * <ul>
-     *   <li>Macro-climate wavelengths are all {@code 1100.0} blocks with {@code detailWeight = 0.0}
-     *       (no high-frequency local climate noise in primary biome selection).</li>
+     *   <li>Macro-climate uses base wavelength {@code 1100.0} blocks with reconciled simulation
+     *       frequency multipliers ({@code temp = 1.0 -> 1100.0}, {@code moist = 1.12 -> ~982.14},
+     *       {@code cont = 0.85 -> ~1294.12}) and {@code detailWeight = 0.0}.</li>
      *   <li>Biome classification uses pre-river elevation; rivers continue carving post-river height.</li>
      *   <li>Driftcoast uses zero-extra-neighbor continuous continentalness/elevation scoring only
      *       (no proximity neighbor probing).</li>
@@ -46,20 +46,51 @@ public record HybridTerrainV5Config(
 
     /**
      * Macro-scale regional climate field parameters.
+     *
+     * <p>Matches the exact sampling math used in {@code V5FinalCalibrationSim}:
+     * {@code bf = 1.0 / baseWavelength}, multiplied per channel by the channel frequency multiplier.
+     * Reconciled defaults ({@code 1.0 / 1.12 / 0.85}) correspond to effective wavelengths of
+     * {@code 1100.0}, {@code ~982.14}, and {@code ~1294.12} blocks.</p>
      */
     public record ClimateConfig(
-        double temperatureWavelength,
-        double moistureWavelength,
-        double continentalnessWavelength,
+        double baseWavelength,
+        double temperatureFrequencyMultiplier,
+        double moistureFrequencyMultiplier,
+        double continentalnessFrequencyMultiplier,
         double detailWeight
     ) {
-        public static final ClimateConfig DEFAULT = new ClimateConfig(1100.0, 1100.0, 1100.0, 0.0);
+        public static final ClimateConfig DEFAULT = new ClimateConfig(1100.0, 1.0, 1.12, 0.85, 0.0);
 
         public ClimateConfig {
-            requirePositiveFinite(temperatureWavelength, "temperatureWavelength");
-            requirePositiveFinite(moistureWavelength, "moistureWavelength");
-            requirePositiveFinite(continentalnessWavelength, "continentalnessWavelength");
+            requirePositiveFinite(baseWavelength, "baseWavelength");
+            requirePositiveFinite(temperatureFrequencyMultiplier, "temperatureFrequencyMultiplier");
+            requirePositiveFinite(moistureFrequencyMultiplier, "moistureFrequencyMultiplier");
+            requirePositiveFinite(continentalnessFrequencyMultiplier, "continentalnessFrequencyMultiplier");
             requireInRange(detailWeight, 0.0, 1.0, "detailWeight");
+        }
+
+        public double temperatureFrequency() {
+            return (1.0 / baseWavelength) * temperatureFrequencyMultiplier;
+        }
+
+        public double moistureFrequency() {
+            return (1.0 / baseWavelength) * moistureFrequencyMultiplier;
+        }
+
+        public double continentalnessFrequency() {
+            return (1.0 / baseWavelength) * continentalnessFrequencyMultiplier;
+        }
+
+        public double temperatureWavelength() {
+            return baseWavelength / temperatureFrequencyMultiplier;
+        }
+
+        public double moistureWavelength() {
+            return baseWavelength / moistureFrequencyMultiplier;
+        }
+
+        public double continentalnessWavelength() {
+            return baseWavelength / continentalnessFrequencyMultiplier;
         }
     }
 

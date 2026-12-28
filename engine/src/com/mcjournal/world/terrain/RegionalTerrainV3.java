@@ -55,11 +55,27 @@ public final class RegionalTerrainV3 {
     private final NoiseGenerator boundaryFbmNoise;
     private final NoiseGenerator boundaryRidgeNoise;
 
+    private final boolean hybridV5;
+    private final double macroLow;
+    private final double macroHigh;
+    private final double oceanMaskLow;
+    private final double oceanMaskHigh;
+    private final double foothillsAmp;
+    private final double massifBulkAmp;
+    private final double ridgePrimaryAmp;
+    private final double ridgeSpurAmp;
+    private final double ridgeCragAmp;
+    private final double valleyAmp;
+    private final double coastalLiftAmp;
+    private final double coastalLiftStartY;
+    private final double coastalLiftEndY;
+
     /**
      * Diagnostic breakdown of terrain elevation components at a single column.
      */
     public record SampleDetail(
         double rawHeight,
+        double preRiverRawHeight,
         double regionalMassif,
         double foothillLift,
         double massifBulk,
@@ -69,10 +85,66 @@ public final class RegionalTerrainV3 {
         double riverChannelDistance,
         double riverStrength,
         boolean insideRiverChannel
-    ) {}
+    ) {
+        public SampleDetail(
+            double rawHeight,
+            double regionalMassif,
+            double foothillLift,
+            double massifBulk,
+            double ridgeLift,
+            double valleyDepth,
+            double passMultiplier,
+            double riverChannelDistance,
+            double riverStrength,
+            boolean insideRiverChannel
+        ) {
+            this(rawHeight, rawHeight, regionalMassif, foothillLift, massifBulk, ridgeLift, valleyDepth,
+                passMultiplier, riverChannelDistance, riverStrength, insideRiverChannel);
+        }
+    }
 
     public RegionalTerrainV3(long seed, WorldBounds bounds, NoiseConfig surfaceNoiseConfig) {
+        this(seed, bounds, surfaceNoiseConfig, null);
+    }
+
+    /**
+     * Creates a regional terrain model optionally configured with V5 terrain envelope parameters.
+     * When {@code v5Terrain} is {@code null}, behavior is bit-identical to frozen V3/V4 generation.
+     */
+    public RegionalTerrainV3(long seed, WorldBounds bounds, NoiseConfig surfaceNoiseConfig,
+                             HybridTerrainV5Config.TerrainEnvelopeConfig v5Terrain) {
         this.bounds = (bounds != null) ? bounds : WorldBounds.DEFAULT;
+        if (v5Terrain != null) {
+            this.hybridV5 = true;
+            this.macroLow = v5Terrain.macroEnvelopeLow();
+            this.macroHigh = v5Terrain.macroEnvelopeHigh();
+            this.oceanMaskLow = v5Terrain.oceanMaskLow();
+            this.oceanMaskHigh = v5Terrain.oceanMaskHigh();
+            this.foothillsAmp = v5Terrain.foothillsAmplitude();
+            this.massifBulkAmp = v5Terrain.massifBulkAmplitude();
+            this.ridgePrimaryAmp = v5Terrain.ridgePrimaryAmplitude();
+            this.ridgeSpurAmp = v5Terrain.ridgeSpurAmplitude();
+            this.ridgeCragAmp = v5Terrain.ridgeCragAmplitude();
+            this.valleyAmp = v5Terrain.valleyAmplitude();
+            this.coastalLiftAmp = v5Terrain.coastalFloorLiftAmplitude();
+            this.coastalLiftStartY = v5Terrain.coastalFloorLiftStartY();
+            this.coastalLiftEndY = v5Terrain.coastalFloorLiftEndY();
+        } else {
+            this.hybridV5 = false;
+            this.macroLow = -0.08;
+            this.macroHigh = 0.56;
+            this.oceanMaskLow = -0.62;
+            this.oceanMaskHigh = 0.25;
+            this.foothillsAmp = 30.0;
+            this.massifBulkAmp = 46.0;
+            this.ridgePrimaryAmp = 56.0;
+            this.ridgeSpurAmp = 26.0;
+            this.ridgeCragAmp = 16.0;
+            this.valleyAmp = 36.0;
+            this.coastalLiftAmp = 0.0;
+            this.coastalLiftStartY = 64.0;
+            this.coastalLiftEndY = 54.0;
+        }
         NoiseConfig base = (surfaceNoiseConfig != null) ? surfaceNoiseConfig : defaultSurfaceNoiseConfig();
         NoiseConfig fbm4 = deriveLayerConfig(base, NoiseConfig.FractalType.FBM, 4);
         NoiseConfig fbm3 = deriveLayerConfig(base, NoiseConfig.FractalType.FBM, 3);
@@ -165,6 +237,9 @@ public final class RegionalTerrainV3 {
         // 1. Soft biome base foundation (keeps oceans/plains/deserts/forests grounded without biome-border cliffs)
         double rawBase = params.baseHeight();
         double baseHeight = (rawBase <= 70.0) ? rawBase : 70.0 + (rawBase - 70.0) * 0.45;
+        if (hybridV5 && rawBase < coastalLiftStartY) {
+            baseHeight += coastalLiftAmp * smoothstep(coastalLiftStartY, coastalLiftEndY, rawBase);
+        }
         double cappedVar = Math.min(params.heightVariation(), 14.0);
         double cappedRough = Math.min(params.roughness(), 2.0);
 
@@ -177,9 +252,9 @@ public final class RegionalTerrainV3 {
         double v = wz + rangeWarpZ.noise2D(wx * 0.00075, wz * 0.00075) * 95.0;
 
         double macroRaw = rangeMacroNoise.noise2D(u * 0.00080, v * 0.00080);
-        double macroEnvelope = smoothstep(-0.08, 0.56, macroRaw);
+        double macroEnvelope = smoothstep(macroLow, macroHigh, macroRaw);
 
-        double oceanMask = smoothstep(-0.62, 0.25, climate.continentalness());
+        double oceanMask = smoothstep(oceanMaskLow, oceanMaskHigh, climate.continentalness());
         double regionalMassif = 0.0;
         if (macroEnvelope > 0.001 && oceanMask > 0.001) {
             double spineRaw = rangeSpineNoise.noise2D(u * 0.00090 + 17.3, v * 0.00090 - 29.7);
@@ -192,9 +267,9 @@ public final class RegionalTerrainV3 {
 
         // 3. Gradual foothills, broad massif bulk, connected ridges, peaks, passes, and valleys
         if (regionalMassif > 0.001) {
-            double foothills = smoothstep(0.01, 0.50, regionalMassif) * 30.0;
+            double foothills = smoothstep(0.01, 0.50, regionalMassif) * foothillsAmp;
             double massifCore = smoothstep(0.16, 0.90, regionalMassif);
-            double massifBulk = Math.pow(massifCore, 1.38) * 46.0;
+            double massifBulk = Math.pow(massifCore, 1.38) * massifBulkAmp;
 
             double ridgeLift = 0.0;
             double valleyDepth = 0.0;
@@ -211,12 +286,12 @@ public final class RegionalTerrainV3 {
                 double peakMod = 0.62 + 0.78 * clamp01(peakIrregularityNoise.noise2D(u * 0.0028, v * 0.0028) * 0.5 + 0.5);
                 double cragDetail = detailNoise.noise2D(u * 0.022 + 19.0, v * 0.022 - 31.0) * 5.0;
 
-                ridgeLift = massifCore * (passMultiplier * peakMod * (r1 * 56.0 + r2 * 26.0 + r3 * 16.0) + cragDetail);
+                ridgeLift = massifCore * (passMultiplier * peakMod * (r1 * ridgePrimaryAmp + r2 * ridgeSpurAmp + r3 * ridgeCragAmp) + cragDetail);
 
                 // U-shaped glacial valleys and interior basins
                 double vRaw = Math.abs(valleyNoise.noise2D((u - 113.0) * 0.00145, (v + 67.0) * 0.00145));
                 double valleyMask = 1.0 - smoothstep(0.0, 0.30, vRaw);
-                valleyDepth = valleyMask * valleyMask * smoothstep(0.18, 0.76, regionalMassif) * 36.0;
+                valleyDepth = valleyMask * valleyMask * smoothstep(0.18, 0.76, regionalMassif) * valleyAmp;
             }
 
             height += foothills + massifBulk + ridgeLift - valleyDepth;
@@ -283,6 +358,9 @@ public final class RegionalTerrainV3 {
     public SampleDetail sampleDetail(int wx, int wz, BiomeSampler.BlendedTerrainParams params, ClimateParameters climate) {
         double rawBase = params.baseHeight();
         double baseHeight = (rawBase <= 70.0) ? rawBase : 70.0 + (rawBase - 70.0) * 0.45;
+        if (hybridV5 && rawBase < coastalLiftStartY) {
+            baseHeight += coastalLiftAmp * smoothstep(coastalLiftStartY, coastalLiftEndY, rawBase);
+        }
         double cappedVar = Math.min(params.heightVariation(), 14.0);
         double cappedRough = Math.min(params.roughness(), 2.0);
         double height = baseHeight
@@ -291,8 +369,8 @@ public final class RegionalTerrainV3 {
 
         double u = wx + rangeWarpX.noise2D(wx * 0.00075, wz * 0.00075) * 95.0;
         double v = wz + rangeWarpZ.noise2D(wx * 0.00075, wz * 0.00075) * 95.0;
-        double macroEnvelope = smoothstep(-0.08, 0.56, rangeMacroNoise.noise2D(u * 0.00080, v * 0.00080));
-        double oceanMask = smoothstep(-0.62, 0.25, climate.continentalness());
+        double macroEnvelope = smoothstep(macroLow, macroHigh, rangeMacroNoise.noise2D(u * 0.00080, v * 0.00080));
+        double oceanMask = smoothstep(oceanMaskLow, oceanMaskHigh, climate.continentalness());
 
         double regionalMassif = 0.0;
         if (macroEnvelope > 0.001 && oceanMask > 0.001) {
@@ -309,9 +387,9 @@ public final class RegionalTerrainV3 {
         double passMultiplier = 1.0;
 
         if (regionalMassif > 0.001) {
-            foothills = smoothstep(0.01, 0.50, regionalMassif) * 30.0;
+            foothills = smoothstep(0.01, 0.50, regionalMassif) * foothillsAmp;
             double massifCore = smoothstep(0.16, 0.90, regionalMassif);
-            massifBulk = Math.pow(massifCore, 1.38) * 46.0;
+            massifBulk = Math.pow(massifCore, 1.38) * massifBulkAmp;
 
             if (massifCore > 0.001) {
                 double passRaw = Math.abs(passNoise.noise2D(u * 0.0015 - 83.1, v * 0.0015 + 41.7));
@@ -323,15 +401,16 @@ public final class RegionalTerrainV3 {
                 double r3 = Math.pow(clamp01(1.0 - smoothAbs(ridgeCragNoise.noise2D((u - 37.0) * 0.0068, (v + 89.0) * 0.0068), 0.050)), 1.35);
                 double peakMod = 0.62 + 0.78 * clamp01(peakIrregularityNoise.noise2D(u * 0.0028, v * 0.0028) * 0.5 + 0.5);
                 double cragDetail = detailNoise.noise2D(u * 0.022 + 19.0, v * 0.022 - 31.0) * 5.0;
-                ridgeLift = massifCore * (passMultiplier * peakMod * (r1 * 56.0 + r2 * 26.0 + r3 * 16.0) + cragDetail);
+                ridgeLift = massifCore * (passMultiplier * peakMod * (r1 * ridgePrimaryAmp + r2 * ridgeSpurAmp + r3 * ridgeCragAmp) + cragDetail);
 
                 double vRaw = Math.abs(valleyNoise.noise2D((u - 113.0) * 0.00145, (v + 67.0) * 0.00145));
                 double valleyMask = 1.0 - smoothstep(0.0, 0.30, vRaw);
-                valleyDepth = valleyMask * valleyMask * smoothstep(0.18, 0.76, regionalMassif) * 36.0;
+                valleyDepth = valleyMask * valleyMask * smoothstep(0.18, 0.76, regionalMassif) * valleyAmp;
             }
             height += foothills + massifBulk + ridgeLift - valleyDepth;
         }
 
+        double preRiverRaw = height;
         double edgeDist = bounds.isBounded() ? bounds.distanceToEdge(wx, wz) : Double.MAX_VALUE;
         double riverDist = Double.POSITIVE_INFINITY;
         double riverStrength = 0.0;
@@ -379,14 +458,19 @@ public final class RegionalTerrainV3 {
             double bRidge = 1.0 - smoothAbs(boundaryRidgeNoise.noise2D(wx * 0.0034 + 19.0, wz * 0.0034 - 27.0), 0.07);
             double edgeTarget = 98.0 + bFbm * 28.0 + Math.pow(clamp01(bRidge), 1.4) * 32.0;
             height = lerp(height, edgeTarget, t * 0.82) + t * 14.0;
+            preRiverRaw = lerp(preRiverRaw, edgeTarget, t * 0.82) + t * 14.0;
         }
 
         if (height > SOFT_CEILING_START) {
             height = SOFT_CEILING_START + SOFT_CEILING_SPAN * Math.tanh((height - SOFT_CEILING_START) / SOFT_CEILING_SPAN);
         }
+        if (preRiverRaw > SOFT_CEILING_START) {
+            preRiverRaw = SOFT_CEILING_START + SOFT_CEILING_SPAN * Math.tanh((preRiverRaw - SOFT_CEILING_START) / SOFT_CEILING_SPAN);
+        }
 
         return new SampleDetail(
             Math.clamp(height, MIN_HEIGHT, MAX_HEIGHT),
+            Math.clamp(preRiverRaw, MIN_HEIGHT, MAX_HEIGHT),
             regionalMassif, foothills, massifBulk, ridgeLift, valleyDepth, passMultiplier,
             riverDist, riverStrength, insideRiverChannel
         );

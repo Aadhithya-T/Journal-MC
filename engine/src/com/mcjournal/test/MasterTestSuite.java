@@ -85,6 +85,9 @@ public class MasterTestSuite {
         // V5 Phase 1: Hybrid Generation Version Gate & CAL_FINAL_UPL Config Foundation
         runSuite("V5 Phase 1: Hybrid V5 Config & Version Gate", () -> HybridTerrainV5ConfigTest.main(new String[0]));
 
+        // V5 Phase 2: Hybrid Terrain & Biome Integration
+        runSuite("V5 Phase 2: Hybrid V5 Integration", () -> HybridTerrainV5IntegrationTest.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 
