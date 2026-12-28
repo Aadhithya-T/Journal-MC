@@ -76,6 +76,9 @@ public class MasterTestSuite {
         // E3: Biome Diversity & Natural Elevation Ecology
         runSuite("E3: Biome Diversity & Natural Elevation Ecology", () -> BiomeEcologyV3Test.main(new String[0]));
 
+        // E4 Phase 1: Pure Ecological Flora Model & Generation Version Gate
+        runSuite("E4 Phase 1: FloraEcologyModel & V4 Version Gate", () -> FloraEcologyModelTest.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 

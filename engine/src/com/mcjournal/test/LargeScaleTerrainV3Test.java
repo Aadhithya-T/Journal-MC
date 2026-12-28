@@ -86,15 +86,16 @@ public class LargeScaleTerrainV3Test {
         return hex.toString();
     }
 
-    // 1. V1/V2 generation parity + new-world version = 3 + independent noise configs + ChunkGenerator seam
+    // 1. V1/V2 generation parity + new-world version = 4 + independent noise configs + ChunkGenerator seam
     private static void testV1V2ParityAndSeams() throws Exception {
-        System.out.print("[E2-01] V1/V2 parity, CURRENT_GENERATION_VERSION=3, noise & ChunkGenerator seams... ");
+        System.out.print("[E2-01] V1/V2 parity, generationVersion constants, noise & ChunkGenerator seams... ");
 
         assert WorldConfiguration.LEGACY_GENERATION_VERSION == 1;
         assert WorldConfiguration.VEGETATION_GENERATION_VERSION == 2;
         assert WorldConfiguration.TERRAIN_GENERATION_VERSION == 3;
-        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 3 : "New worlds must use generationVersion 3";
-        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 3;
+        assert WorldConfiguration.ECOLOGY_GENERATION_VERSION == 4;
+        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 4 : "New worlds must use generationVersion 4";
+        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 4;
         assert WorldConfiguration.createDefault(PRIMARY_SEED).generationVersion() == 1;
 
         TerrainGenerator genV1 = new TerrainGenerator(PRIMARY_SEED, v1Bounds(PRIMARY_SEED));
