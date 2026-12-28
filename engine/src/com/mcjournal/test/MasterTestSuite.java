@@ -79,6 +79,9 @@ public class MasterTestSuite {
         // E4 Phase 1: Pure Ecological Flora Model & Generation Version Gate
         runSuite("E4 Phase 1: FloraEcologyModel & V4 Version Gate", () -> FloraEcologyModelTest.main(new String[0]));
 
+        // E4 Phase 2: Ecological Flora & Altitude-Aware Vegetation Integration (V4)
+        runSuite("E4 Phase 2: Ecological Flora V4 Integration", () -> EcologicalFloraV4Test.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 

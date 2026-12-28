@@ -216,8 +216,8 @@ public final class FloraEcologyModel {
             1,
             1,
             0.72,
-            0.25,
-            0.35,
+            0.45,
+            0.55,
             0.35,
             0.25
         );
@@ -281,8 +281,8 @@ public final class FloraEcologyModel {
             0.0055,
             0.0032,
             38.0,
-            0.45,
-            1.25,
+            0.50,
+            1.75,
             0.016,
             0.009,
             16.0,
@@ -320,14 +320,14 @@ public final class FloraEcologyModel {
             }
             return switch (biomeId) {
                 case "desert", "ocean" -> 1.0;
-                case "driftcoast" -> 0.62;
-                case "mirror_tarn" -> 0.58;
-                case "mountains" -> 0.56;
-                case "static_moor" -> 0.52;
-                case "plains" -> 0.48;
-                case "lantern_valley" -> 0.38;
-                case "forest" -> 0.32;
-                case "stormwood" -> 0.22;
+                case "driftcoast" -> 0.50;
+                case "mirror_tarn" -> 0.48;
+                case "mountains" -> 0.46;
+                case "static_moor" -> 0.48;
+                case "plains" -> 0.44;
+                case "lantern_valley" -> 0.39;
+                case "forest" -> 0.34;
+                case "stormwood" -> 0.24;
                 default -> defaultClearingThreshold;
             };
         }

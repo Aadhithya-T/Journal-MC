@@ -17,6 +17,7 @@ import com.mcjournal.world.biome.ClimateParameters;
 import com.mcjournal.world.biome.ClimateSampler;
 import com.mcjournal.world.structure.StructurePlacementManager;
 import com.mcjournal.world.structure.StructureRegistry;
+import com.mcjournal.world.terrain.FloraEcologyModel;
 import com.mcjournal.world.terrain.RegionalTerrainV3;
 import com.mcjournal.world.terrain.TerrainModifierPipeline;
 
@@ -41,6 +42,7 @@ public class TerrainGenerator {
     private static final int TREE_PRIORITY_SOIL = 0;
     private static final int TREE_PRIORITY_LEAF = 1;
     private static final int TREE_PRIORITY_LOG = 2;
+    private static final int TREE_PRIORITY_SOIL_V4 = 3;
     private static final int HEIGHT_CACHE_PADDING = MAX_TREE_RADIUS + 1;
     private static final int HEIGHT_CACHE_SPAN = Chunk.SIZE + HEIGHT_CACHE_PADDING * 2;
     private static final int UNSET_HEIGHT = Integer.MIN_VALUE;
@@ -99,6 +101,8 @@ public class TerrainGenerator {
     private final TerrainModifierPipeline modifierPipeline;
     private final StructurePlacementManager structureManager;
     private final RegionalTerrainV3 regionalTerrainV3;
+    private final boolean ecologyV4;
+    private final FloraEcologyModel floraEcologyModel;
 
     // Multi-octave terrain and feature noise generators
     private final NoiseGenerator baseNoise;
@@ -224,6 +228,10 @@ public class TerrainGenerator {
         StructureRegistry structReg = (structureRegistry != null) ? structureRegistry : new StructureRegistry();
         this.structureManager = new StructurePlacementManager(seed, this.bounds, this, structReg);
         this.regionalTerrainV3 = isV3 ? new RegionalTerrainV3(seed, this.bounds, this.surfaceNoiseConfig) : null;
+        this.ecologyV4 = this.generationVersion >= WorldConfiguration.ECOLOGY_GENERATION_VERSION;
+        this.floraEcologyModel = this.ecologyV4
+            ? new FloraEcologyModel(seed, this.surfaceNoiseConfig, FloraEcologyModel.EcologyParameters.DEFAULT)
+            : null;
 
         this.baseNoise = this.surfaceNoiseConfig.createGenerator(seed);
         this.detailNoise = this.surfaceNoiseConfig.createGenerator(seed + 1337L);
@@ -257,6 +265,10 @@ public class TerrainGenerator {
 
     public RegionalTerrainV3 getRegionalTerrainV3() {
         return regionalTerrainV3;
+    }
+
+    public FloraEcologyModel getFloraEcologyModel() {
+        return floraEcologyModel;
     }
 
     /**
@@ -385,6 +397,11 @@ public class TerrainGenerator {
         int maxLx = bounds.getValidLocalBlockCountX(cx);
         int maxLz = bounds.getValidLocalBlockCountZ(cz);
         if (maxLx <= 0 || maxLz <= 0) {
+            return chunk;
+        }
+
+        if (ecologyV4) {
+            generateChunkV4(chunk, cx, cz, maxLx, maxLz);
             return chunk;
         }
 
@@ -767,6 +784,699 @@ public class TerrainGenerator {
         structureManager.generateStructureBlocks(chunk, cx, cz);
     }
 
+    /**
+     * V4 chunk generation integrating {@link FloraEcologyModel} for ecological flora,
+     * dynamic treeline tapering, forest macro-density, irregular clearings, and slope/substrate safety.
+     * Reuses per-chunk column caches so in-chunk tree roots and surface checks avoid redundant sampling.
+     */
+    private void generateChunkV4(Chunk chunk, int cx, int cz, int maxLx, int maxLz) {
+        ChunkHeightCache heightCache = new ChunkHeightCache(cx, cz);
+        ClimateParameters[] climates = new ClimateParameters[Chunk.SIZE * Chunk.SIZE];
+        Biome[] biomes = new Biome[Chunk.SIZE * Chunk.SIZE];
+        int[] heights = new int[Chunk.SIZE * Chunk.SIZE];
+        double[] regionalMassifs = new double[Chunk.SIZE * Chunk.SIZE];
+        double[] valleyDepths = new double[Chunk.SIZE * Chunk.SIZE];
+        double[] riverStrengths = new double[Chunk.SIZE * Chunk.SIZE];
+        double[] bandWarps = new double[Chunk.SIZE * Chunk.SIZE];
+        int[] slopes = new int[Chunk.SIZE * Chunk.SIZE];
+        int[] surfaceIds = new int[Chunk.SIZE * Chunk.SIZE];
+        double[] rockLines = new double[Chunk.SIZE * Chunk.SIZE];
+        double[] screeStarts = new double[Chunk.SIZE * Chunk.SIZE];
+
+        // Pass 1: single-pass climate, regional terrain detail, height, and elevation-aware biome cache
+        for (int lz = 0; lz < maxLz; lz++) {
+            for (int lx = 0; lx < maxLx; lx++) {
+                int wx = cx * Chunk.SIZE + lx;
+                int wz = cz * Chunk.SIZE + lz;
+                int colIdx = lz * Chunk.SIZE + lx;
+
+                ClimateParameters climate = climateSampler.sample(wx, wz);
+                BiomeSampler.BlendedTerrainParams params = biomeSampler.sampleBlendedParams(climate);
+                RegionalTerrainV3.SampleDetail detail = regionalTerrainV3.sampleDetail(wx, wz, params, climate);
+                int surfaceY = RegionalTerrainV3.clampHeight(modifierPipeline.applyHeightModifiers(wx, wz, detail.rawHeight()));
+
+                climates[colIdx] = climate;
+                heights[colIdx] = surfaceY;
+                regionalMassifs[colIdx] = detail.regionalMassif();
+                valleyDepths[colIdx] = detail.valleyDepth();
+                riverStrengths[colIdx] = detail.riverStrength();
+                biomes[colIdx] = modifierPipeline.applyBiomeModifiers(
+                    wx, wz, biomeSampler.getBiomeV3(wx, wz, surfaceY, detail.regionalMassif(), climate));
+                heightCache.set(wx, wz, surfaceY);
+            }
+        }
+
+        // Pass 2: bedrock, underground mantle, E3-aligned surface materials, and ecological ground flora
+        for (int lz = 0; lz < maxLz; lz++) {
+            for (int lx = 0; lx < maxLx; lx++) {
+                int wx = cx * Chunk.SIZE + lx;
+                int wz = cz * Chunk.SIZE + lz;
+                int colIdx = lz * Chunk.SIZE + lx;
+
+                ClimateParameters climate = climates[colIdx];
+                Biome biome = biomes[colIdx];
+                int surfaceY = heights[colIdx];
+                double effTemp = BiomeSampler.computeEffectiveTemperature(climate, surfaceY);
+
+                int hE = heightCache.get(wx + 1, wz);
+                int hW = heightCache.get(wx - 1, wz);
+                int hS = heightCache.get(wx, wz + 1);
+                int hN = heightCache.get(wx, wz - 1);
+                int maxSlope = Math.max(
+                    Math.max(Math.abs(surfaceY - hE), Math.abs(surfaceY - hW)),
+                    Math.max(Math.abs(surfaceY - hS), Math.abs(surfaceY - hN))
+                );
+                slopes[colIdx] = maxSlope;
+
+                double bandWarp = detailNoise.noise2D(wx * 0.024 + 131.0, wz * 0.024 - 87.0) * 10.0;
+                double strataRoll = detailNoise.noise2D(wx * 0.14 - 47.0, wz * 0.14 + 73.0);
+                double rockLine = floraEcologyModel.computeRockLine(bandWarp, effTemp);
+                double screeStart = floraEcologyModel.computeScreeStart(rockLine);
+                double snowLine = floraEcologyModel.computeSnowLine(bandWarp, effTemp);
+                bandWarps[colIdx] = bandWarp;
+                rockLines[colIdx] = rockLine;
+                screeStarts[colIdx] = screeStart;
+
+                int surfaceBlockId = biome.getSurfaceBlock().getStateId();
+                int subsurfaceBlockId = biome.getSubsurfaceBlock().getStateId();
+                int deepBlockId = biome.getDeepBlock().getStateId();
+                int underwaterBlockId = biome.getUnderwaterBlock().getStateId();
+                String biomeId = biome.getId();
+
+                boolean isMirrorTarn = "mirror_tarn".equals(biomeId);
+                boolean isDesert = "desert".equals(biomeId);
+                boolean isMountains = "mountains".equals(biomeId);
+                boolean isForest = "forest".equals(biomeId);
+                boolean isStormwood = "stormwood".equals(biomeId);
+                boolean isDriftcoast = "driftcoast".equals(biomeId);
+                boolean highGlacier = surfaceY >= snowLine + 14.0 && maxSlope <= 1
+                    && detailNoise.noise2D(wx * 0.06 + 211.0, wz * 0.06 - 157.0) > 0.36;
+                boolean snowCap = surfaceY >= snowLine && maxSlope <= 2;
+                boolean snowPatch = !snowCap && surfaceY >= snowLine - 10.0 && maxSlope <= 1
+                    && (strataRoll + (surfaceY - (snowLine - 10.0)) / 10.0) > 0.72;
+                boolean frozenTarnEdge = isMirrorTarn && surfaceY <= SEA_LEVEL + 2 && effTemp < -0.22 && strataRoll > 0.05;
+                boolean isAlpineRock = surfaceY >= rockLine || (maxSlope >= 2 && surfaceY >= 96);
+
+                // In V4, gentle Skyreach lower flanks below rockLine transition naturally to mossy/grassy timberline soil
+                // so conifers root in real soil instead of turning exposed rock cliffs into dirt pedestals.
+                boolean mountainTimberlineSoil = isMountains && !highGlacier && !snowCap && !snowPatch
+                    && !isAlpineRock && surfaceY > SEA_LEVEL + 2 && surfaceY < screeStart + 4.0 && maxSlope <= 1;
+                if (mountainTimberlineSoil) {
+                    surfaceBlockId = (strataRoll > 0.05 || climate.moisture() > 0.05) ? ID_MOSS_BLOCK : ID_GRASS;
+                    subsurfaceBlockId = ID_DIRT;
+                }
+
+                // Natural back-dune grass pockets on sheltered Driftcoast slopes above beach zone
+                if (isDriftcoast && !isAlpineRock && surfaceY >= SEA_LEVEL + 6 && maxSlope <= 1
+                        && detailNoise.noise2D(wx * 0.05 + 313.0, wz * 0.05 - 179.0) > 0.20) {
+                    surfaceBlockId = ID_GRASS;
+                    subsurfaceBlockId = ID_DIRT;
+                }
+
+                int effectiveSubsurfaceId = (highGlacier || snowCap || snowPatch || isAlpineRock)
+                    ? deepBlockId
+                    : subsurfaceBlockId;
+
+                int screeChoice = 0; // 0=biome, 1=coarse_dirt, 2=stone
+                if (!highGlacier && !snowCap && !snowPatch && !isAlpineRock && !isDesert && surfaceY >= screeStart && surfaceY > SEA_LEVEL + 2) {
+                    double t = (surfaceY - screeStart) / Math.max(1.0, rockLine - screeStart);
+                    double mix = t + strataRoll * 0.48;
+                    if (mix > 0.85) {
+                        screeChoice = 2;
+                        effectiveSubsurfaceId = deepBlockId;
+                    } else if (mix > 0.42) {
+                        screeChoice = 1;
+                        effectiveSubsurfaceId = ID_COARSE_DIRT;
+                    }
+                }
+
+                // Bedrock floor
+                chunk.setStateId(lx, 0, lz, ID_BEDROCK);
+                long colHash = ((long) wx * 341873128712L + (long) wz * 132897987541L) ^ seed;
+                for (int by = 1; by <= 3; by++) {
+                    float randFloat = (float) (((colHash ^ (by * 0x9E3779B9L)) & 0xFFFF) / 65536.0);
+                    if (randFloat < (1.0f - by * 0.28f)) {
+                        chunk.setStateId(lx, by, lz, ID_BEDROCK);
+                    }
+                }
+
+                // Underground mantle (exact V3 cave/vein generation)
+                int mantleTop = surfaceY - 4;
+                for (int y = 1; y < surfaceY; y++) {
+                    if (y <= 3 && chunk.getStateId(lx, y, lz) == ID_BEDROCK) continue;
+
+                    if (y < mantleTop) {
+                        if (y >= 5) {
+                            double c1 = caveNoise1.noise3D(wx * 0.042, y * 0.062, wz * 0.042);
+                            double c1Sq = c1 * c1;
+                            if (c1Sq < 0.016 || c1 > 0.60) {
+                                double c2 = caveNoise2.noise3D(wx * 0.042, y * 0.062, wz * 0.042);
+                                boolean isWormCave = (c1Sq + c2 * c2 < 0.016);
+                                boolean isCavern = (c1 > 0.60 && Math.abs(c2) < 0.32);
+
+                                if (isWormCave || isCavern) {
+                                    if (y <= 11 && y >= 9 && !isWormCave) {
+                                        chunk.setStateId(lx, y, lz, ID_WATER);
+                                    } else {
+                                        chunk.setStateId(lx, y, lz, ID_AIR);
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+
+                        double andesiteNoise = veinNoise1.noise2D(wx * 0.07 + 311.0, wz * 0.07 + y * 0.08 + 177.0);
+                        if (andesiteNoise > 0.72) {
+                            chunk.setStateId(lx, y, lz, ID_ANDESITE);
+                            continue;
+                        }
+                        double dioriteNoise = veinNoise2.noise2D(wx * 0.07 - 723.0, wz * 0.07 + y * 0.08 - 419.0);
+                        if (dioriteNoise > 0.72) {
+                            chunk.setStateId(lx, y, lz, ID_DIORITE);
+                            continue;
+                        }
+                        double gravelNoise = veinNoise1.noise2D(wx * 0.06 + 841.0, wz * 0.06 + y * 0.07 + 953.0);
+                        if (gravelNoise > 0.74) {
+                            chunk.setStateId(lx, y, lz, ID_GRAVEL);
+                            continue;
+                        }
+                        double cobbleNoise = veinNoise2.noise2D(wx * 0.15, wz * 0.15 + y * 0.1);
+                        if (cobbleNoise > 0.75) {
+                            chunk.setStateId(lx, y, lz, ID_COBBLESTONE);
+                        } else {
+                            chunk.setStateId(lx, y, lz, deepBlockId);
+                        }
+                    } else {
+                        if (surfaceY <= SEA_LEVEL + 1) {
+                            chunk.setStateId(lx, y, lz, underwaterBlockId);
+                        } else if ((snowCap || highGlacier) && y == surfaceY - 1 && maxSlope <= 1) {
+                            chunk.setStateId(lx, y, lz, highGlacier ? ID_PACKED_ICE : ID_SNOW);
+                        } else {
+                            chunk.setStateId(lx, y, lz, effectiveSubsurfaceId);
+                        }
+                    }
+                }
+
+                // Surface & shoreline ecology + moss under wet shaded woodland floors + V4 ground flora
+                int placedSurfaceId;
+                if (surfaceY <= SEA_LEVEL) {
+                    double riverGravel = detailNoise.noise2D(wx * 0.15 + 531.0, wz * 0.15 + 619.0);
+                    placedSurfaceId = riverGravel > 0.68 ? ID_GRAVEL : underwaterBlockId;
+                    chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
+                    boolean freezeSurface = isMirrorTarn && effTemp < -0.30 && surfaceY >= SEA_LEVEL - 2 && strataRoll > 0.25;
+                    for (int wy = surfaceY + 1; wy <= SEA_LEVEL; wy++) {
+                        chunk.setStateId(lx, wy, lz, (freezeSurface && wy == SEA_LEVEL) ? ID_PACKED_ICE : ID_WATER);
+                    }
+                } else if (surfaceY <= SEA_LEVEL + 2) {
+                    if (frozenTarnEdge) {
+                        placedSurfaceId = ID_PACKED_ICE;
+                    } else {
+                        double shorelineGravelNoise = detailNoise.noise2D(wx * 0.12 + 109.0, wz * 0.12 + 277.0);
+                        placedSurfaceId = shorelineGravelNoise > 0.65 ? ID_GRAVEL : underwaterBlockId;
+                    }
+                    chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
+                } else if (highGlacier) {
+                    placedSurfaceId = ID_PACKED_ICE;
+                    chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
+                } else if (snowCap || snowPatch) {
+                    placedSurfaceId = ID_SNOW;
+                    chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
+                } else if (isAlpineRock) {
+                    double peakRockNoise = detailNoise.noise2D(wx * 0.1, wz * 0.1);
+                    if (maxSlope <= 1 && strataRoll > 0.48 && surfaceY < rockLine + 16.0) {
+                        placedSurfaceId = ID_COARSE_DIRT;
+                    } else if (peakRockNoise > 0.65) {
+                        placedSurfaceId = ID_ANDESITE;
+                    } else if (peakRockNoise < -0.65) {
+                        placedSurfaceId = ID_DIORITE;
+                    } else {
+                        placedSurfaceId = deepBlockId;
+                    }
+                    chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
+                } else if (screeChoice == 2) {
+                    placedSurfaceId = deepBlockId;
+                    chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
+                } else if (screeChoice == 1) {
+                    placedSurfaceId = ID_COARSE_DIRT;
+                    chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
+                    placeGroundFloraV4(chunk, lx, surfaceY, lz, wx, wz, placedSurfaceId, biome,
+                        climate, maxSlope, screeStart, rockLine, valleyDepths[colIdx]);
+                } else {
+                    placedSurfaceId = surfaceBlockId;
+                    // Wet shaded woodland interiors develop natural mossy ground patches
+                    if ((isForest || isStormwood) && placedSurfaceId == ID_GRASS && maxSlope <= 1
+                            && climate.moisture() > 0.20 && surfaceY < rockLine - 8.0) {
+                        double clearingField = floraEcologyModel.sampleClearingField(wx, wz);
+                        double clearingFactor = floraEcologyModel.computeClearingFactor(clearingField, biomeId);
+                        if (clearingFactor > 0.62 && strataRoll > (isStormwood ? -0.18 : 0.22)) {
+                            placedSurfaceId = ID_MOSS_BLOCK;
+                        }
+                    }
+                    chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
+                    placeGroundFloraV4(chunk, lx, surfaceY, lz, wx, wz, placedSurfaceId, biome,
+                        climate, maxSlope, screeStart, rockLine, valleyDepths[colIdx]);
+                }
+                surfaceIds[colIdx] = placedSurfaceId;
+            }
+        }
+
+        // Pass 3: ecological cross-chunk tree generation reusing all cached in-chunk column arrays
+        generateTreesCrossChunkV4(
+            chunk, cx, cz, maxLx, maxLz, heightCache,
+            climates, biomes, heights, valleyDepths, riverStrengths,
+            bandWarps, slopes, surfaceIds, rockLines
+        );
+
+        // Pass 4: deterministic structure block generation
+        structureManager.generateStructureBlocks(chunk, cx, cz);
+    }
+
+    /**
+     * Zero-allocation surface state ID to {@link FloraEcologyModel.SurfaceMaterial} lookup.
+     */
+    private static FloraEcologyModel.SurfaceMaterial classifySurfaceId(int stateId) {
+        if (stateId == ID_GRASS) return FloraEcologyModel.SurfaceMaterial.GRASS;
+        if (stateId == ID_DIRT) return FloraEcologyModel.SurfaceMaterial.DIRT;
+        if (stateId == ID_MOSS_BLOCK) return FloraEcologyModel.SurfaceMaterial.MOSS;
+        if (stateId == ID_COARSE_DIRT) return FloraEcologyModel.SurfaceMaterial.COARSE_DIRT;
+        if (stateId == ID_SAND) return FloraEcologyModel.SurfaceMaterial.SAND;
+        if (stateId == ID_GRAVEL) return FloraEcologyModel.SurfaceMaterial.GRAVEL;
+        if (stateId == ID_SNOW) return FloraEcologyModel.SurfaceMaterial.SNOW;
+        if (stateId == ID_PACKED_ICE) return FloraEcologyModel.SurfaceMaterial.PACKED_ICE;
+        if (stateId == ID_WATER) return FloraEcologyModel.SurfaceMaterial.WATER;
+        if (stateId == ID_STONE || stateId == ID_ANDESITE || stateId == ID_DIORITE || stateId == ID_COBBLESTONE) {
+            return FloraEcologyModel.SurfaceMaterial.ROCK;
+        }
+        return FloraEcologyModel.SurfaceMaterial.OTHER;
+    }
+
+    /**
+     * Deterministically resolves the V4 surface material for an out-of-chunk coordinate so
+     * neighboring chunks agree bit-for-bit on tree root eligibility (including 2x2 Dark Oak corners).
+     */
+    private FloraEcologyModel.SurfaceMaterial resolveV4SurfaceMaterial(
+        int wx, int wz, int surfaceY, int maxSlope, Biome biome, ClimateParameters climate,
+        double bandWarp, double rockLine, double screeStart
+    ) {
+        double effTemp = BiomeSampler.computeEffectiveTemperature(climate, surfaceY);
+        double snowLine = floraEcologyModel.computeSnowLine(bandWarp, effTemp);
+        double strataRoll = detailNoise.noise2D(wx * 0.14 - 47.0, wz * 0.14 + 73.0);
+        String biomeId = biome.getId();
+        boolean isMirrorTarn = "mirror_tarn".equals(biomeId);
+        boolean isDesert = "desert".equals(biomeId);
+        boolean isMountains = "mountains".equals(biomeId);
+        boolean isDriftcoast = "driftcoast".equals(biomeId);
+
+        if (surfaceY <= SEA_LEVEL) return FloraEcologyModel.SurfaceMaterial.WATER;
+        if (surfaceY <= SEA_LEVEL + 2) {
+            boolean frozenEdge = isMirrorTarn && surfaceY <= SEA_LEVEL + 2 && effTemp < -0.22 && strataRoll > 0.05;
+            if (frozenEdge) return FloraEcologyModel.SurfaceMaterial.PACKED_ICE;
+            double shoreGravel = detailNoise.noise2D(wx * 0.12 + 109.0, wz * 0.12 + 277.0);
+            return shoreGravel > 0.65 ? FloraEcologyModel.SurfaceMaterial.GRAVEL : classifySurfaceId(biome.getUnderwaterBlock().getStateId());
+        }
+        boolean highGlacier = surfaceY >= snowLine + 14.0 && maxSlope <= 1
+            && detailNoise.noise2D(wx * 0.06 + 211.0, wz * 0.06 - 157.0) > 0.36;
+        if (highGlacier) return FloraEcologyModel.SurfaceMaterial.PACKED_ICE;
+        boolean snowCap = surfaceY >= snowLine && maxSlope <= 2;
+        boolean snowPatch = !snowCap && surfaceY >= snowLine - 10.0 && maxSlope <= 1
+            && (strataRoll + (surfaceY - (snowLine - 10.0)) / 10.0) > 0.72;
+        if (snowCap || snowPatch) return FloraEcologyModel.SurfaceMaterial.SNOW;
+        boolean isAlpineRock = surfaceY >= rockLine || (maxSlope >= 2 && surfaceY >= 96);
+        if (isAlpineRock) {
+            if (maxSlope <= 1 && strataRoll > 0.48 && surfaceY < rockLine + 16.0) {
+                return FloraEcologyModel.SurfaceMaterial.COARSE_DIRT;
+            }
+            return FloraEcologyModel.SurfaceMaterial.ROCK;
+        }
+        if (!isDesert && surfaceY >= screeStart && surfaceY > SEA_LEVEL + 2) {
+            double t = (surfaceY - screeStart) / Math.max(1.0, rockLine - screeStart);
+            double mix = t + strataRoll * 0.48;
+            if (mix > 0.85) return FloraEcologyModel.SurfaceMaterial.ROCK;
+            if (mix > 0.42) return FloraEcologyModel.SurfaceMaterial.COARSE_DIRT;
+        }
+        if (isMountains && maxSlope <= 1 && surfaceY < screeStart + 4.0) {
+            return (strataRoll > 0.05 || climate.moisture() > 0.05)
+                ? FloraEcologyModel.SurfaceMaterial.MOSS
+                : FloraEcologyModel.SurfaceMaterial.GRASS;
+        }
+        if (isDriftcoast && surfaceY >= SEA_LEVEL + 6 && maxSlope <= 1
+                && detailNoise.noise2D(wx * 0.05 + 313.0, wz * 0.05 - 179.0) > 0.20) {
+            return FloraEcologyModel.SurfaceMaterial.GRASS;
+        }
+        return classifySurfaceId(biome.getSurfaceBlock().getStateId());
+    }
+
+    /**
+     * V4 ecological ground flora placement coupled to elevation, slope, moisture,
+     * valley shelter, forest macro-density, and irregular clearing openness.
+     */
+    private void placeGroundFloraV4(
+        Chunk chunk, int lx, int surfaceY, int lz, int wx, int wz,
+        int surfaceBlockId, Biome biome, ClimateParameters climate,
+        int maxSlope, double screeStart, double rockLine, double valleyDepth
+    ) {
+        if (biome == null || biome.getFoliageDensity() <= 0.0 || biome.getGroundFloraWeights().isEmpty()) {
+            return;
+        }
+        if (surfaceY + 1 >= Chunk.HEIGHT || surfaceY <= SEA_LEVEL || surfaceY >= rockLine) {
+            return;
+        }
+        if (maxSlope > floraEcologyModel.getParameters().surfaceSlope().maxFloraSlope()) {
+            return;
+        }
+        FloraEcologyModel.SurfaceMaterial surfMat = classifySurfaceId(surfaceBlockId);
+        if (surfMat.isHostileToVegetation()) {
+            return;
+        }
+
+        String biomeId = biome.getId();
+        boolean isDesert = "desert".equals(biomeId);
+
+        double openness = 1.0;
+        double shadeFactor = 0.0;
+        double densityBoost = 1.0;
+        if (!isDesert) {
+            double clearingField = floraEcologyModel.sampleClearingField(wx, wz);
+            double clearingFactor = floraEcologyModel.computeClearingFactor(clearingField, biomeId);
+            double macroDensity = floraEcologyModel.sampleForestMacroDensity(wx, wz);
+            openness = 1.0 - clearingFactor;
+            double treePotential = Math.min(1.0, biome.getTreeDensity() / 0.55);
+            shadeFactor = Math.clamp(clearingFactor * treePotential * (macroDensity / 1.05), 0.0, 1.0);
+            double valleyT = Math.clamp((valleyDepth - 2.0) / 16.0, 0.0, 1.0);
+            densityBoost = (0.78 + 0.36 * openness + 0.24 * valleyT) * (0.85 + 0.25 * Math.clamp(climate.moisture() * 0.5 + 0.5, 0.0, 1.0));
+        }
+
+        double patchNoise = baseNoise.noise2D(wx * 0.065 + 401.0, wz * 0.065 - 219.0);
+        double microNoise = detailNoise.noise2D(wx * 0.24 - 97.0, wz * 0.24 + 513.0);
+        double patchFactor = Math.clamp(patchNoise * 0.72 + microNoise * 0.35 + 0.50, 0.0, 1.0);
+        double effectiveDensity = Math.min(0.88, biome.getFoliageDensity() * densityBoost * 1.42);
+        double patchThreshold = 1.0 - effectiveDensity;
+        if (patchFactor <= patchThreshold) {
+            return;
+        }
+
+        // Drifting 4x4 pockets (65%) blended with per-column variation (35%)
+        int clusterX = Math.floorDiv(wx, 4);
+        int clusterZ = Math.floorDiv(wz, 4);
+        double clusterRoll = unitFromSeed(mix64(seed ^ (clusterX * 0x7F4A7C159E3779B9L) ^ (clusterZ * 0x2545F4914F6CDD1DL)));
+        double localRoll = unitFromSeed(mix64(seed ^ (wx * 0x9E3779B97F4A7C15L) ^ (wz * 0xBF58476D1CE4E5B9L) ^ 0x3C6EF372FE94F82AL));
+        double blendRoll = unitFromSeed(mix64(seed ^ (wx * 0xA0761D6478BD642FL) ^ (wz * 0xE7037ED1A0B428DBL)));
+        double floraRoll = (blendRoll < 0.65) ? clusterRoll : localRoll;
+
+        // Zero-allocation ecology-modulated ground flora selection
+        List<Biome.WeightedFlora> weights = biome.getGroundFloraWeights();
+        double moisture01 = Math.clamp(climate.moisture() * 0.5 + 0.5, 0.0, 1.0);
+        double totalWeight = 0.0;
+        for (int i = 0; i < weights.size(); i++) {
+            Biome.WeightedFlora entry = weights.get(i);
+            int id = entry.state().getStateId();
+            double mod = floraWeightModifierV4(id, openness, shadeFactor, moisture01, surfaceY, maxSlope, surfMat, screeStart, rockLine);
+            totalWeight += entry.weight() * mod;
+        }
+        if (totalWeight <= 0.0) {
+            return;
+        }
+        double target = floraRoll * totalWeight;
+        double acc = 0.0;
+        int chosenId = -1;
+        for (int i = 0; i < weights.size(); i++) {
+            Biome.WeightedFlora entry = weights.get(i);
+            int id = entry.state().getStateId();
+            double mod = floraWeightModifierV4(id, openness, shadeFactor, moisture01, surfaceY, maxSlope, surfMat, screeStart, rockLine);
+            double w = entry.weight() * mod;
+            if (w <= 0.0) continue;
+            chosenId = id;
+            acc += w;
+            if (target < acc) break;
+        }
+        if (chosenId < 0) {
+            return;
+        }
+
+        boolean isFern = (chosenId == ID_FERN);
+        boolean isDeadBush = (chosenId == ID_DEAD_BUSH);
+        double elevSuit = floraEcologyModel.computeFloraSurfaceAndSlopeSuitability(
+            surfMat, surfaceY, maxSlope, screeStart, rockLine, isFern, isDeadBush);
+        if (elevSuit <= 0.0) {
+            return;
+        }
+
+        double baseKeep;
+        if (isDeadBush) {
+            baseKeep = 0.28;
+        } else if (chosenId == ID_TALL_GRASS) {
+            baseKeep = 0.44 + 0.24 * openness;
+        } else if (isFern) {
+            baseKeep = 0.36 + 0.34 * Math.max(shadeFactor, moisture01 * 0.55);
+        } else {
+            // Wildflowers concentrate in sunlit meadows, clearings, and woodland edges
+            baseKeep = 0.20 + 0.42 * openness;
+        }
+        double keepChance = baseKeep * elevSuit;
+        double keepRoll = unitFromSeed(mix64(seed ^ (wx * 0x94D049BB133111EBL) ^ (wz * 0x517CC1B727220A95L) ^ 0x4F1BBCDCL));
+        if (keepRoll > keepChance) {
+            return;
+        }
+
+        chunk.setStateId(lx, surfaceY + 1, lz, chosenId);
+    }
+
+    private double floraWeightModifierV4(
+        int floraId, double openness, double shadeFactor, double moisture01,
+        int surfaceY, int maxSlope, FloraEcologyModel.SurfaceMaterial surfMat,
+        double screeStart, double rockLine
+    ) {
+        boolean isFern = (floraId == ID_FERN);
+        boolean isDeadBush = (floraId == ID_DEAD_BUSH);
+        double suit = floraEcologyModel.computeFloraSurfaceAndSlopeSuitability(
+            surfMat, surfaceY, maxSlope, screeStart, rockLine, isFern, isDeadBush);
+        if (suit <= 0.0) {
+            return 0.0;
+        }
+        double ecoMod;
+        if (isDeadBush) {
+            ecoMod = 1.0;
+        } else if (isFern) {
+            // Ferns thrive under moist, sheltered, shaded canopies and persist higher on cool slopes
+            ecoMod = 0.35 + 1.15 * shadeFactor + 0.35 * moisture01;
+        } else if (floraId == ID_TALL_GRASS) {
+            ecoMod = 0.55 + 0.65 * openness;
+        } else {
+            // Meadow wildflowers strongly favor open clearings, valleys, and woodland edges
+            ecoMod = 0.28 + 1.22 * openness;
+        }
+        return suit * ecoMod;
+    }
+
+    /**
+     * V4 deterministic cross-chunk tree generation integrated with {@link FloraEcologyModel}.
+     * Preserves {@code TREE_CELL_SIZE = 7} and {@code MAX_TREE_RADIUS = 6}, reuses cached
+     * in-chunk column arrays, and guarantees bit-for-bit agreement across chunk borders.
+     */
+    private void generateTreesCrossChunkV4(
+        Chunk chunk, int cx, int cz, int maxLx, int maxLz, ChunkHeightCache heightCache,
+        ClimateParameters[] climates, Biome[] biomes, int[] heights, double[] valleyDepths,
+        double[] riverStrengths, double[] bandWarps, int[] slopes, int[] surfaceIds, double[] rockLines
+    ) {
+        int chunkMinX = cx * Chunk.SIZE;
+        int chunkMinZ = cz * Chunk.SIZE;
+        int chunkMaxX = chunkMinX + maxLx - 1;
+        int chunkMaxZ = chunkMinZ + maxLz - 1;
+
+        int minCellX = Math.floorDiv(chunkMinX - MAX_TREE_RADIUS, TREE_CELL_SIZE);
+        int maxCellX = Math.floorDiv(chunkMaxX + MAX_TREE_RADIUS, TREE_CELL_SIZE);
+        int minCellZ = Math.floorDiv(chunkMinZ - MAX_TREE_RADIUS, TREE_CELL_SIZE);
+        int maxCellZ = Math.floorDiv(chunkMaxZ + MAX_TREE_RADIUS, TREE_CELL_SIZE);
+        int jitterSpan = TREE_CELL_SIZE - 2; // Wider natural jitter while preventing trunk overlaps
+
+        for (int cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
+            for (int cellX = minCellX; cellX <= maxCellX; cellX++) {
+                long cellSeed = mix64(seed ^ (cellX * 0x9E3779B97F4A7C15L) ^ (cellZ * 0xBF58476D1CE4E5B9L) ^ 0x6C8E9CF570932BD5L);
+                int rootWx = cellX * TREE_CELL_SIZE + Math.floorMod((int) cellSeed, jitterSpan);
+                int rootWz = cellZ * TREE_CELL_SIZE + Math.floorMod((int) (cellSeed >>> 16), jitterSpan);
+
+                if (rootWx + MAX_TREE_RADIUS < chunkMinX || rootWx - MAX_TREE_RADIUS > chunkMaxX
+                        || rootWz + MAX_TREE_RADIUS < chunkMinZ || rootWz - MAX_TREE_RADIUS > chunkMaxZ) {
+                    continue;
+                }
+                if (!bounds.isValidHorizontal(rootWx, rootWz)) {
+                    continue;
+                }
+
+                // Reuse cached in-chunk column data; compute lazily for neighbor halo roots
+                int localX = rootWx - chunkMinX;
+                int localZ = rootWz - chunkMinZ;
+                boolean inChunk = localX >= 0 && localX < maxLx && localZ >= 0 && localZ < maxLz;
+
+                ClimateParameters climate;
+                Biome rootBiome;
+                int rootY;
+                int maxSlope;
+                double bandWarp;
+                double rockLine;
+                double valleyDepth;
+                double riverStrength;
+                FloraEcologyModel.SurfaceMaterial surfMat;
+
+                if (inChunk) {
+                    int colIdx = localZ * Chunk.SIZE + localX;
+                    climate = climates[colIdx];
+                    rootBiome = biomes[colIdx];
+                    rootY = heights[colIdx];
+                    maxSlope = slopes[colIdx];
+                    bandWarp = bandWarps[colIdx];
+                    rockLine = rockLines[colIdx];
+                    valleyDepth = valleyDepths[colIdx];
+                    riverStrength = riverStrengths[colIdx];
+                    surfMat = classifySurfaceId(surfaceIds[colIdx]);
+                } else {
+                    climate = climateSampler.sample(rootWx, rootWz);
+                    BiomeSampler.BlendedTerrainParams bParams = biomeSampler.sampleBlendedParams(climate);
+                    RegionalTerrainV3.SampleDetail detail = regionalTerrainV3.sampleDetail(rootWx, rootWz, bParams, climate);
+                    rootY = RegionalTerrainV3.clampHeight(modifierPipeline.applyHeightModifiers(rootWx, rootWz, detail.rawHeight()));
+                    heightCache.set(rootWx, rootWz, rootY);
+                    rootBiome = modifierPipeline.applyBiomeModifiers(
+                        rootWx, rootWz, biomeSampler.getBiomeV3(rootWx, rootWz, rootY, detail.regionalMassif(), climate));
+                    int hE = heightCache.get(rootWx + 1, rootWz);
+                    int hW = heightCache.get(rootWx - 1, rootWz);
+                    int hS = heightCache.get(rootWx, rootWz + 1);
+                    int hN = heightCache.get(rootWx, rootWz - 1);
+                    maxSlope = Math.max(
+                        Math.max(Math.abs(rootY - hE), Math.abs(rootY - hW)),
+                        Math.max(Math.abs(rootY - hS), Math.abs(rootY - hN))
+                    );
+                    bandWarp = detailNoise.noise2D(rootWx * 0.024 + 131.0, rootWz * 0.024 - 87.0) * 10.0;
+                    double effTempHalo = BiomeSampler.computeEffectiveTemperature(climate, rootY);
+                    rockLine = floraEcologyModel.computeRockLine(bandWarp, effTempHalo);
+                    valleyDepth = detail.valleyDepth();
+                    riverStrength = detail.riverStrength();
+                    surfMat = resolveV4SurfaceMaterial(rootWx, rootWz, rootY, maxSlope, rootBiome, climate,
+                        bandWarp, rockLine, floraEcologyModel.computeScreeStart(rockLine));
+                }
+
+                if (rootBiome == null || rootBiome.getTreeDensity() <= 0.0 || rootBiome.getTreeSpeciesWeights().isEmpty()) {
+                    continue;
+                }
+                if (surfMat.isHostileToVegetation() || rootY < SEA_LEVEL + 3 || rootY >= rockLine) {
+                    continue;
+                }
+
+                double effTemp = BiomeSampler.computeEffectiveTemperature(climate, rootY);
+                double treeLine = floraEcologyModel.computeTreeLine(bandWarp, climate.temperature(), climate.moisture(), effTemp);
+                double altFactor = floraEcologyModel.computeTreeAltitudeSuitability(rootY, treeLine);
+                if (altFactor <= 0.0) {
+                    continue;
+                }
+
+                String biomeId = rootBiome.getId();
+                double clearingField = floraEcologyModel.sampleClearingField(rootWx, rootWz);
+                double clearingFactor = floraEcologyModel.computeClearingFactor(clearingField, biomeId);
+                if (clearingFactor <= 0.0) {
+                    continue;
+                }
+
+                // Deterministic species selection using grove coherence + elevation-adjusted biome weights
+                int treeSeed = (int) (mix64(cellSeed ^ 0x13198A2E03707344L) & 0x7FFFFFFFL);
+                double warpX = detailNoise.noise2D(rootWx * 0.02 + 71.0, rootWz * 0.02 - 43.0) * 18.0;
+                double warpZ = detailNoise.noise2D(rootWx * 0.02 - 29.0, rootWz * 0.02 + 91.0) * 18.0;
+                int gx = Math.floorDiv((int) Math.floor(rootWx + warpX), 48);
+                int gz = Math.floorDiv((int) Math.floor(rootWz + warpZ), 48);
+                double groveRoll = unitFromSeed(mix64(seed ^ (gx * 0x517CC1B727220A95L) ^ (gz * 0x94D049BB133111EBL)));
+                double localRoll = unitFromSeed(mix64(((long) treeSeed) ^ (rootWx * 0x9E3779B97F4A7C15L) ^ (rootWz * 0xBF58476D1CE4E5B9L)));
+                double blendRoll = unitFromSeed(mix64(((long) treeSeed) ^ 0xD6E8FEB86659FD93L ^ (rootWx * 31L + rootWz * 17L)));
+                double finalRoll = (blendRoll < 0.62) ? groveRoll : localRoll;
+
+                Biome.TreeSpecies species = floraEcologyModel.selectElevationAdjustedSpecies(rootBiome, rootY, treeLine, finalRoll);
+                if (species == null) {
+                    continue;
+                }
+
+                double envSuit = floraEcologyModel.computeEnvironmentalSuitability(
+                    biomeId, surfMat, rootY, maxSlope, rockLine, treeLine, valleyDepth, riverStrength, species);
+                if (envSuit <= 0.0) {
+                    continue;
+                }
+
+                double macroDensity = floraEcologyModel.sampleForestMacroDensity(rootWx, rootWz);
+                double effectiveDensity = Math.clamp(
+                    rootBiome.getTreeDensity() * envSuit * macroDensity * clearingFactor, 0.0, 1.0);
+                double spawnRoll = unitFromSeed(mix64(cellSeed ^ 0x243F6A8885A308D3L));
+                if (spawnRoll >= effectiveDensity) {
+                    continue;
+                }
+
+                // Strict multi-column soil & slope validation for 2x2 Dark Oak roots
+                TreeType type = TreeType.fromBiomeSpecies(species);
+                if (type == TreeType.DARK_OAK && !isValidDarkOakFootprintV4(
+                        rootWx, rootWz, rootY, chunkMinX, chunkMinZ, maxLx, maxLz,
+                        heightCache, climates, biomes, heights, bandWarps, slopes, surfaceIds, rockLines)) {
+                    continue;
+                }
+
+                // Wind-stunted conifer form on Static Moor, scree, and upper alpine timberline
+                boolean stunted = (type == TreeType.SPRUCE) && (
+                    "static_moor".equals(biomeId)
+                        || "mirror_tarn".equals(biomeId)
+                        || surfMat == FloraEcologyModel.SurfaceMaterial.COARSE_DIRT
+                        || rootY >= treeLine - 18.0
+                );
+
+                placeOrganicTreeV2(chunk, chunkMinX, chunkMinZ, maxLx, maxLz,
+                    rootWx, rootY, rootWz, type, treeSeed, true, heightCache, TREE_PRIORITY_SOIL_V4, stunted);
+            }
+        }
+    }
+
+    private boolean isValidDarkOakFootprintV4(
+        int rootWx, int rootWz, int rootY, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
+        ChunkHeightCache heightCache, ClimateParameters[] climates, Biome[] biomes, int[] heights,
+        double[] bandWarps, int[] slopes, int[] surfaceIds, double[] rockLines
+    ) {
+        int minH = rootY;
+        int maxH = rootY;
+        int maxCornerDiff = floraEcologyModel.getParameters().surfaceSlope().maxDarkOakSlope();
+        for (int oz = 0; oz <= 1; oz++) {
+            for (int ox = 0; ox <= 1; ox++) {
+                if (ox == 0 && oz == 0) continue;
+                int wx = rootWx + ox;
+                int wz = rootWz + oz;
+                if (!bounds.isValidHorizontal(wx, wz)) {
+                    return false;
+                }
+                int lx = wx - chunkMinX;
+                int lz = wz - chunkMinZ;
+                int h;
+                FloraEcologyModel.SurfaceMaterial mat;
+                if (lx >= 0 && lx < maxLx && lz >= 0 && lz < maxLz) {
+                    int idx = lz * Chunk.SIZE + lx;
+                    h = heights[idx];
+                    mat = classifySurfaceId(surfaceIds[idx]);
+                } else {
+                    ClimateParameters c = climateSampler.sample(wx, wz);
+                    BiomeSampler.BlendedTerrainParams bp = biomeSampler.sampleBlendedParams(c);
+                    RegionalTerrainV3.SampleDetail d = regionalTerrainV3.sampleDetail(wx, wz, bp, c);
+                    h = RegionalTerrainV3.clampHeight(modifierPipeline.applyHeightModifiers(wx, wz, d.rawHeight()));
+                    heightCache.set(wx, wz, h);
+                    Biome b = modifierPipeline.applyBiomeModifiers(wx, wz, biomeSampler.getBiomeV3(wx, wz, h, d.regionalMassif(), c));
+                    int s = Math.max(
+                        Math.max(Math.abs(h - heightCache.get(wx + 1, wz)), Math.abs(h - heightCache.get(wx - 1, wz))),
+                        Math.max(Math.abs(h - heightCache.get(wx, wz + 1)), Math.abs(h - heightCache.get(wx, wz - 1)))
+                    );
+                    double bw = detailNoise.noise2D(wx * 0.024 + 131.0, wz * 0.024 - 87.0) * 10.0;
+                    double et = BiomeSampler.computeEffectiveTemperature(c, h);
+                    double rl = floraEcologyModel.computeRockLine(bw, et);
+                    mat = resolveV4SurfaceMaterial(wx, wz, h, s, b, c, bw, rl, floraEcologyModel.computeScreeStart(rl));
+                }
+                if (h < SEA_LEVEL + 3 || !mat.isRichSoil()) {
+                    return false;
+                }
+                minH = Math.min(minH, h);
+                maxH = Math.max(maxH, h);
+            }
+        }
+        return (maxH - minH) <= maxCornerDiff;
+    }
+
     private void generateTreesLegacyV1(Chunk chunk, int cx, int cz, int maxLx, int maxLz) {
         int seedHash = Math.abs((cx * 31 + cz) ^ (int) (seed & 0x7FFFFFFF));
         int sampleWx = cx * 16 + 8;
@@ -1026,22 +1736,30 @@ public class TerrainGenerator {
     private void placeOrganicTreeV2(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
                                     int rootWx, int rootY, int rootWz, TreeType type, int treeSeed,
                                     boolean groundDarkOakCorners, ChunkHeightCache heightCache) {
+        placeOrganicTreeV2(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, type, treeSeed,
+            groundDarkOakCorners, heightCache, TREE_PRIORITY_SOIL, false);
+    }
+
+    private void placeOrganicTreeV2(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
+                                    int rootWx, int rootY, int rootWz, TreeType type, int treeSeed,
+                                    boolean groundDarkOakCorners, ChunkHeightCache heightCache,
+                                    int soilPriority, boolean stunted) {
         long rng = mix64(((long) treeSeed) ^ (rootWx * 0x9E3779B97F4A7C15L) ^ (rootWz * 0xBF58476D1CE4E5B9L) ^ (type.ordinal() * 0x94D049BB133111EBL));
         int rot = Math.floorMod((int) rng, 4);
 
         switch (type) {
-            case DARK_OAK -> buildOrganicDarkOak(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot, groundDarkOakCorners, heightCache);
-            case SPRUCE -> buildOrganicSpruce(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot);
-            case BIRCH -> buildOrganicBirch(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot);
-            case OAK -> buildOrganicOak(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot);
+            case DARK_OAK -> buildOrganicDarkOak(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot, groundDarkOakCorners, heightCache, soilPriority);
+            case SPRUCE -> buildOrganicSpruce(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot, soilPriority, stunted);
+            case BIRCH -> buildOrganicBirch(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot, soilPriority);
+            case OAK -> buildOrganicOak(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot, soilPriority);
         }
     }
 
     private void buildOrganicOak(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
-                                 int rootWx, int rootY, int rootWz, long rng, int rot) {
+                                 int rootWx, int rootY, int rootWz, long rng, int rot, int soilPriority) {
         // Trunk height 4..6 -> total crown height 6..8 (organic woodland variety)
         int trunkHeight = 4 + Math.floorMod((int) (rng >>> 4), 3);
-        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, ID_DIRT, TREE_PRIORITY_SOIL);
+        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, ID_DIRT, soilPriority);
         for (int y = 1; y <= trunkHeight; y++) {
             placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY + y, rootWz, ID_OAK_LOG, TREE_PRIORITY_LOG);
         }
@@ -1111,10 +1829,10 @@ public class TerrainGenerator {
     }
 
     private void buildOrganicBirch(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
-                                   int rootWx, int rootY, int rootWz, long rng, int rot) {
+                                   int rootWx, int rootY, int rootWz, long rng, int rot, int soilPriority) {
         // Tall slender pale trunk (5..7 blocks) -> total crown height 7..9 (distinctly narrower than oak)
         int trunkHeight = 5 + Math.floorMod((int) (rng >>> 4), 3);
-        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, ID_DIRT, TREE_PRIORITY_SOIL);
+        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, ID_DIRT, soilPriority);
         for (int y = 1; y <= trunkHeight; y++) {
             placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY + y, rootWz, ID_BIRCH_LOG, TREE_PRIORITY_LOG);
         }
@@ -1159,19 +1877,23 @@ public class TerrainGenerator {
     }
 
     private void buildOrganicSpruce(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
-                                    int rootWx, int rootY, int rootWz, long rng, int rot) {
-        // Tallest species: trunk 11..14 blocks + pointed spire (total 13..16+ blocks tall)
-        int trunkHeight = 11 + Math.floorMod((int) (rng >>> 4), 4);
-        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, ID_DIRT, TREE_PRIORITY_SOIL);
+                                    int rootWx, int rootY, int rootWz, long rng, int rot, int soilPriority, boolean stunted) {
+        // Tallest species: trunk 11..14 blocks + pointed spire (7..9 when wind-stunted on moors/timberline)
+        int trunkHeight = stunted
+            ? 7 + Math.floorMod((int) (rng >>> 4), 3)
+            : 11 + Math.floorMod((int) (rng >>> 4), 4);
+        placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, ID_DIRT, soilPriority);
         for (int y = 1; y <= trunkHeight; y++) {
             placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY + y, rootWz, ID_SPRUCE_LOG, TREE_PRIORITY_LOG);
         }
 
         int topY = rootY + trunkHeight;
-        // Varied bare lower trunk height (2..4 clear blocks)
-        int bareHeight = 2 + Math.floorMod((int) (rng >>> 8), 3);
+        // Varied bare lower trunk height (2..4 clear blocks, 1..2 when stunted)
+        int bareHeight = stunted
+            ? 1 + Math.floorMod((int) (rng >>> 8), 2)
+            : 2 + Math.floorMod((int) (rng >>> 8), 3);
         int foliageStartY = rootY + bareHeight + 1;
-        int foliageSpan = Math.max(5, topY - foliageStartY + 1);
+        int foliageSpan = Math.max(stunted ? 4 : 5, topY - foliageStartY + 1);
 
         for (int y = foliageStartY; y <= topY + 2; y++) {
             if (y == topY + 2) {
@@ -1195,7 +1917,7 @@ public class TerrainGenerator {
             int phase = (heightFromBottom + (rot & 1)) % 2;
             int radius;
             if (progress < 0.25) {
-                radius = (phase == 0) ? 3 : 2;
+                radius = (phase == 0) ? (stunted ? 2 : 3) : 2;
             } else if (progress < 0.55) {
                 radius = (phase == 0) ? 2 : 1;
             } else if (progress < 0.85) {
@@ -1247,7 +1969,7 @@ public class TerrainGenerator {
 
     private void buildOrganicDarkOak(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
                                      int rootWx, int rootY, int rootWz, long rng, int rot,
-                                     boolean groundCorners, ChunkHeightCache heightCache) {
+                                     boolean groundCorners, ChunkHeightCache heightCache, int soilPriority) {
         // Thick 2x2 Axis.Y trunk (height 6..8) -> total height 8..11 (wide, dense umbrella shorter than spruce)
         int trunkHeight = 6 + Math.floorMod((int) (rng >>> 4), 3);
         int topY = rootY + trunkHeight;
@@ -1260,7 +1982,7 @@ public class TerrainGenerator {
                     ? ((heightCache != null) ? heightCache.get(colWx, colWz) : computeHeight(colWx, colWz))
                     : rootY;
                 int baseSoilY = groundCorners ? Math.min(rootY, colHeight) : rootY;
-                placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, colWx, baseSoilY, colWz, ID_DIRT, TREE_PRIORITY_SOIL);
+                placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, colWx, baseSoilY, colWz, ID_DIRT, soilPriority);
                 for (int y = baseSoilY + 1; y <= topY; y++) {
                     placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, colWx, y, colWz, ID_DARK_OAK_LOG, TREE_PRIORITY_LOG);
                 }
@@ -1373,6 +2095,11 @@ public class TerrainGenerator {
                     || existingId == ID_MOSS_BLOCK || existingId == ID_COARSE_DIRT
                     || existingId == ID_STONE || existingId == ID_ANDESITE || existingId == ID_DIORITE) {
                 chunk.setStateId(lx, y, lz, stateId);
+            }
+        } else if (priority == TREE_PRIORITY_SOIL_V4) {
+            // Preserve moss, coarse dirt, sand, and exposed rock — only convert grass under trunk to dirt
+            if (existingId == ID_GRASS) {
+                chunk.setStateId(lx, y, lz, ID_DIRT);
             }
         } else if (priority == TREE_PRIORITY_LOG) {
             if (existingId == ID_AIR || BlockStateRegistry.getStateById(existingId).isPlant()

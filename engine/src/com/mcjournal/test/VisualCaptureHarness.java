@@ -115,6 +115,7 @@ public class VisualCaptureHarness {
         boolean v2Suite = false;
         boolean v3Suite = false;
         boolean e3Suite = false;
+        boolean e4Suite = false;
         int genVersion = WorldConfiguration.CURRENT_GENERATION_VERSION;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
@@ -158,6 +159,8 @@ public class VisualCaptureHarness {
                 v3Suite = true;
             } else if ("--e3-suite".equalsIgnoreCase(arg)) {
                 e3Suite = true;
+            } else if ("--e4-suite".equalsIgnoreCase(arg)) {
+                e4Suite = true;
             } else if ("--gen-version".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 genVersion = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -291,11 +294,12 @@ public class VisualCaptureHarness {
             + "(den=" + RenderingConfig.m8ParticleDensity + ")"
             + " | genVersion=" + genVersion
             + " | benchRuns=" + benchRuns
-            + (e3Suite ? " | suite=E3" : v3Suite ? " | suite=V3" : v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (e4Suite ? " | suite=E4" : e3Suite ? " | suite=E3" : v3Suite ? " | suite=V3" : v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = e3Suite ? resolveE3Viewpoints()
+        List<Viewpoint> viewpoints = e4Suite ? resolveE4Viewpoints()
+            : e3Suite ? resolveE3Viewpoints()
             : v3Suite ? resolveV3Viewpoints()
             : v2Suite ? resolveV2Viewpoints()
             : v1Suite ? resolveV1Viewpoints()
@@ -1193,6 +1197,182 @@ public class VisualCaptureHarness {
             new Viewpoint("e3_06_driftcoast", "Driftcoast sandy coastal transition zone (Y=" + coastH + ")",
                 coastSpot[0] + 0.5f, Math.max(coastH, TerrainGenerator.SEA_LEVEL) + 14.0f, coastSpot[1] + 0.5f, 160.0f, 14.0f, 5800.0)
         );
+    }
+
+    /**
+     * E4 Phase 2 canonical viewpoints (V4 generationVersion=4):
+     * Dawnfield meadow, Bloomgrove interior & clearing, Stormwood, Lantern Valley,
+     * Static Moor, Mirror Tarn, Skyreach timberline/alpine transition, and Driftcoast.
+     */
+    private static List<Viewpoint> resolveE4Viewpoints() {
+        WorldBounds v4Bounds = new WorldBounds(
+            WorldConfiguration.createWithGenerationVersion(SEED, WorldConfiguration.ECOLOGY_GENERATION_VERSION));
+        TerrainGenerator gen = new TerrainGenerator(SEED, v4Bounds);
+        com.mcjournal.world.terrain.FloraEcologyModel eco = gen.getFloraEcologyModel();
+
+        int[] plainsSpot = findE4BiomeInteriorSpot(gen, "plains", 66, 82, 0.0);
+        int plainsH = gen.computeHeight(plainsSpot[0], plainsSpot[1]);
+        float plainsYaw = yawTowardBiomeCenter(gen, "plains", plainsSpot[0], plainsSpot[1], 48);
+
+        int[] forestClearSpot = findE4ForestSpot(gen, eco, "forest", true);
+        int forestClearH = gen.computeHeight(forestClearSpot[0], forestClearSpot[1]);
+        float forestClearYaw = yawTowardHigherClearing(gen, eco, "forest", forestClearSpot[0], forestClearSpot[1], false);
+
+        int[] forestIntSpot = findE4ForestSpot(gen, eco, "forest", false);
+        int forestIntH = gen.computeHeight(forestIntSpot[0], forestIntSpot[1]);
+        float forestIntYaw = yawTowardHigherClearing(gen, eco, "forest", forestIntSpot[0], forestIntSpot[1], false);
+
+        int[] stormSpot = findE4ForestSpot(gen, eco, "stormwood", false);
+        int stormH = gen.computeHeight(stormSpot[0], stormSpot[1]);
+        float stormYaw = yawTowardBiomeCenter(gen, "stormwood", stormSpot[0], stormSpot[1], 40);
+
+        int[] valleySpot = findE4BiomeInteriorSpot(gen, "lantern_valley", 66, 92, 0.0);
+        int valleyH = gen.computeHeight(valleySpot[0], valleySpot[1]);
+        float valleyYaw = yawTowardBiomeCenter(gen, "lantern_valley", valleySpot[0], valleySpot[1], 40);
+
+        int[] moorSpot = findE4BiomeInteriorSpot(gen, "static_moor", 74, 108, 0.0);
+        int moorH = gen.computeHeight(moorSpot[0], moorSpot[1]);
+        float moorYaw = yawTowardBiomeCenter(gen, "static_moor", moorSpot[0], moorSpot[1], 48);
+
+        int[] tarnSpot = findE4BiomeInteriorSpot(gen, "mirror_tarn", 66, 118, 0.0);
+        int tarnH = gen.computeHeight(tarnSpot[0], tarnSpot[1]);
+        float tarnYaw = yawTowardBiomeCenter(gen, "mirror_tarn", tarnSpot[0], tarnSpot[1], 48);
+
+        // Stand well back in open air looking across the timberline slope toward the scree & snow peak
+        int[] skyPeak = findE3BiomeSpot(gen, "mountains", 155, 220, 1250, 1250);
+        int[] skyBase = findHigherOrLowerLook(gen, skyPeak[0], skyPeak[1], true, 120);
+        int skyBaseH = gen.computeHeight(skyBase[0], skyBase[1]);
+        float skyYaw = yawToward(skyPeak[0] - skyBase[0], skyPeak[1] - skyBase[1]);
+
+        int[] coastSpot = findE4BiomeInteriorSpot(gen, "driftcoast", 67, 78, 0.0);
+        int coastH = gen.computeHeight(coastSpot[0], coastSpot[1]);
+        float coastYaw = yawTowardBiomeCenter(gen, "driftcoast", coastSpot[0], coastSpot[1], 48);
+
+        return List.of(
+            new Viewpoint("e4_01_dawnfield_meadow", "Dawnfield open meadow & scattered oak/birch copses (Y=" + plainsH + ")",
+                plainsSpot[0] + 0.5f, plainsH + 7.5f, plainsSpot[1] + 0.5f, plainsYaw, 8.0f, 5200.0),
+            new Viewpoint("e4_02_bloomgrove_clearing", "Bloomgrove irregular glade/clearing with wildflowers (Y=" + forestClearH + ")",
+                forestClearSpot[0] + 0.5f, forestClearH + 6.5f, forestClearSpot[1] + 0.5f, forestClearYaw, 8.0f, 5400.0),
+            new Viewpoint("e4_03_bloomgrove_interior", "Bloomgrove dense canopy interior & shaded fern floor (Y=" + forestIntH + ")",
+                forestIntSpot[0] + 0.5f, forestIntH + 3.2f, forestIntSpot[1] + 0.5f, forestIntYaw, 6.0f, 4800.0),
+            new Viewpoint("e4_04_stormwood", "Stormwood dense cool spruce/dark-oak woodland & moss (Y=" + stormH + ")",
+                stormSpot[0] + 0.5f, stormH + 22.0f, stormSpot[1] + 0.5f, stormYaw, 18.0f, 5100.0),
+            new Viewpoint("e4_05_lantern_valley", "Lantern Valley sheltered groves & wildflower meadows (Y=" + valleyH + ")",
+                valleySpot[0] + 0.5f, valleyH + 9.0f, valleySpot[1] + 0.5f, valleyYaw, 10.0f, 5600.0),
+            new Viewpoint("e4_06_static_moor", "Static Moor sparse stunted woodland & mossy uplands (Y=" + moorH + ")",
+                moorSpot[0] + 0.5f, moorH + 10.0f, moorSpot[1] + 0.5f, moorYaw, 10.0f, 5200.0),
+            new Viewpoint("e4_07_mirror_tarn", "Mirror Tarn sparse cold-basin vegetation (Y=" + tarnH + ")",
+                tarnSpot[0] + 0.5f, tarnH + 12.0f, tarnSpot[1] + 0.5f, tarnYaw, 10.0f, 4900.0),
+            new Viewpoint("e4_08_skyreach_timberline", "Skyreach spruce timberline tapering into scree & snow (Y=" + skyBaseH + ")",
+                skyBase[0] + 0.5f, Math.max(skyBaseH, 86) + 28.0f, skyBase[1] + 0.5f, skyYaw, 4.0f, 4700.0),
+            new Viewpoint("e4_09_driftcoast", "Driftcoast wind-exposed back-dune vegetation (Y=" + coastH + ")",
+                coastSpot[0] + 0.5f, Math.max(coastH, TerrainGenerator.SEA_LEVEL + 4) + 8.5f, coastSpot[1] + 0.5f, coastYaw, 10.0f, 5800.0)
+        );
+    }
+
+    private static int[] findE4BiomeInteriorSpot(TerrainGenerator gen, String biomeId, int minY, int maxY, double unused) {
+        int bestX = 1250, bestZ = 1250;
+        double bestScore = -Double.MAX_VALUE;
+        for (int wx = 360; wx <= 2140; wx += 32) {
+            for (int wz = 360; wz <= 2140; wz += 32) {
+                if (!biomeId.equals(gen.resolveBiomeAt(wx, wz).getId())) continue;
+                int h = gen.computeHeight(wx, wz);
+                if (h < minY || h > maxY) continue;
+                int neighbors = 0;
+                int maxSlope = 0;
+                for (int dz = -32; dz <= 32; dz += 16) {
+                    for (int dx = -32; dx <= 32; dx += 16) {
+                        if (biomeId.equals(gen.resolveBiomeAt(wx + dx, wz + dz).getId())) neighbors++;
+                        if (Math.abs(dx) + Math.abs(dz) == 16) {
+                            maxSlope = Math.max(maxSlope, Math.abs(h - gen.computeHeight(wx + dx, wz + dz)));
+                        }
+                    }
+                }
+                double score = neighbors * 100.0 - maxSlope * 8.0 - Math.hypot(wx - 1250, wz - 1250) * 0.02;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestX = wx;
+                    bestZ = wz;
+                }
+            }
+        }
+        return new int[]{bestX, bestZ};
+    }
+
+    private static float yawTowardBiomeCenter(TerrainGenerator gen, String biomeId, int x0, int z0, int dist) {
+        int bestDx = 1, bestDz = 0;
+        int bestScore = Integer.MIN_VALUE;
+        for (int a = 0; a < 16; a++) {
+            double ang = a * (Math.PI * 2.0 / 16.0);
+            int score = 0;
+            for (int s = 16; s <= dist; s += 16) {
+                int tx = Math.clamp((int) Math.round(x0 + Math.cos(ang) * s), 260, 2240);
+                int tz = Math.clamp((int) Math.round(z0 + Math.sin(ang) * s), 260, 2240);
+                if (biomeId.equals(gen.resolveBiomeAt(tx, tz).getId())) score += 10;
+                if (gen.computeHeight(tx, tz) > TerrainGenerator.SEA_LEVEL + 2) score += 2;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestDx = (int) Math.round(Math.cos(ang) * dist);
+                bestDz = (int) Math.round(Math.sin(ang) * dist);
+            }
+        }
+        return yawToward(bestDx, bestDz);
+    }
+
+    private static float yawTowardHigherClearing(TerrainGenerator gen, com.mcjournal.world.terrain.FloraEcologyModel eco,
+                                                 String biomeId, int x0, int z0, boolean wantClearing) {
+        int bestDx = 1, bestDz = 0;
+        double bestScore = -Double.MAX_VALUE;
+        for (int a = 0; a < 16; a++) {
+            double ang = a * (Math.PI * 2.0 / 16.0);
+            double score = 0;
+            for (int s = 12; s <= 36; s += 12) {
+                int tx = Math.clamp((int) Math.round(x0 + Math.cos(ang) * s), 260, 2240);
+                int tz = Math.clamp((int) Math.round(z0 + Math.sin(ang) * s), 260, 2240);
+                if (biomeId.equals(gen.resolveBiomeAt(tx, tz).getId())) score += 5.0;
+                if (gen.computeHeight(tx, tz) >= TerrainGenerator.SEA_LEVEL + 3) score += 2.0;
+                double cf = eco.computeClearingFactor(tx, tz, biomeId);
+                score += wantClearing ? (1.0 - cf) : cf;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestDx = (int) Math.round(Math.cos(ang) * 32);
+                bestDz = (int) Math.round(Math.sin(ang) * 32);
+            }
+        }
+        return yawToward(bestDx, bestDz);
+    }
+
+    private static int[] findE4ForestSpot(TerrainGenerator gen, com.mcjournal.world.terrain.FloraEcologyModel eco,
+                                          String biomeId, boolean wantClearing) {
+        int bestX = 1250, bestZ = 1250;
+        double bestScore = -Double.MAX_VALUE;
+        for (int wx = 360; wx <= 2140; wx += 24) {
+            for (int wz = 360; wz <= 2140; wz += 24) {
+                if (!biomeId.equals(gen.resolveBiomeAt(wx, wz).getId())) continue;
+                int h = gen.computeHeight(wx, wz);
+                if (h < TerrainGenerator.SEA_LEVEL + 5 || h > 98) continue;
+                double cf = eco.computeClearingFactor(wx, wz, biomeId);
+                if (wantClearing && cf > 0.22) continue;
+                if (!wantClearing && cf < 0.85) continue;
+                int matchingNeighbors = 0;
+                for (int dz = -24; dz <= 24; dz += 12) {
+                    for (int dx = -24; dx <= 24; dx += 12) {
+                        if (biomeId.equals(gen.resolveBiomeAt(wx + dx, wz + dz).getId())) matchingNeighbors++;
+                    }
+                }
+                double md = eco.sampleForestMacroDensity(wx, wz);
+                double score = matchingNeighbors * 20.0 + (wantClearing ? (1.0 - cf) * 30.0 : cf * md * 30.0)
+                    - Math.hypot(wx - 1250, wz - 1250) * 0.02;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestX = wx;
+                    bestZ = wz;
+                }
+            }
+        }
+        return new int[]{bestX, bestZ};
     }
 
     private static int[] findE3BiomeSpot(TerrainGenerator gen, String biomeId, int minY, int maxY, int prefX, int prefZ) {
