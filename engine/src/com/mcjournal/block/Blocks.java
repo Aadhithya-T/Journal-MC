@@ -90,6 +90,19 @@ public final class Blocks {
     public static final BlockType DEAD_BUSH = register(new BlockType.Builder("dead_bush", (byte) 26)
             .name("Dead Bush").color("#8a6239").plant(true).build());
 
+    // E3 Ecological surface blocks (IDs >= 27; appended last so existing stateIds remain frozen)
+    public static final BlockType SNOW = register(new BlockType.Builder("snow", (byte) 27)
+            .name("Snow").color("#eef3f8").hardness(0.2f).build());
+
+    public static final BlockType PACKED_ICE = register(new BlockType.Builder("packed_ice", (byte) 28)
+            .name("Packed Ice").color("#90bee4").hardness(0.5f).build());
+
+    public static final BlockType MOSS_BLOCK = register(new BlockType.Builder("moss_block", (byte) 29)
+            .name("Moss Block").color("#5c8048").hardness(0.3f).build());
+
+    public static final BlockType COARSE_DIRT = register(new BlockType.Builder("coarse_dirt", (byte) 30)
+            .name("Coarse Dirt").color("#7a5c44").hardness(0.5f).build());
+
     static {
         // Eagerly trigger BlockStateRegistry so default states are bound on class load
         BlockStateRegistry.getTotalStates();

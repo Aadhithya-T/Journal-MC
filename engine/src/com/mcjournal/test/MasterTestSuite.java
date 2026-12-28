@@ -73,6 +73,9 @@ public class MasterTestSuite {
         // E2: Large-Scale Terrain & Mountain Generation (Generation Version 3)
         runSuite("E2: Large-Scale Terrain & Mountain Generation (V3)", () -> LargeScaleTerrainV3Test.main(new String[0]));
 
+        // E3: Biome Diversity & Natural Elevation Ecology
+        runSuite("E3: Biome Diversity & Natural Elevation Ecology", () -> BiomeEcologyV3Test.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 

@@ -90,7 +90,7 @@ public class MaterialAtlasLoaderTest {
         try {
             MaterialAtlasLoader.LoadReport report = MaterialAtlasLoader.applyOverrides(modified, GRID, fixturesDir);
             int expectedTotal = MaterialAtlasLoader.DEFAULT_SLOT_FILES.size();
-            assert expectedTotal == 30 : "Expected 30 active atlas override mappings, got " + expectedTotal;
+            assert expectedTotal == 34 : "Expected 34 active atlas override mappings (30 V2 + 4 E3), got " + expectedTotal;
             assert report.loadedSlots().size() == 6 : "Expected 6 loaded fixture slots, got " + report.summary();
             assert report.fallbackSlots().size() == expectedTotal - 6 : "Expected " + (expectedTotal - 6) + " fallbacks, got " + report.summary();
             assert !report.hasRejections() : "Expected 0 rejections, got " + report.rejectedSlots();
@@ -102,7 +102,7 @@ public class MaterialAtlasLoaderTest {
             }
 
             // Un-overridden slots (including new dedicated birch_log_top slot 16) must stay bit-for-bit identical
-            int[] untouchedSlots = {4, 5, 6, 9, 11, 15, 16, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
+            int[] untouchedSlots = {4, 5, 6, 9, 11, 15, 16, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36};
             for (int slot : untouchedSlots) {
                 assert slotBytesEqual(baseline, modified, slot) : "Untouched slot " + slot + " was corrupted";
             }

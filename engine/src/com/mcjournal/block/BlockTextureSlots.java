@@ -54,6 +54,12 @@ public final class BlockTextureSlots {
     public static final int OXEYE_DAISY = 31;
     public static final int DEAD_BUSH = 32;
 
+    // E3 Ecological terrain & alpine materials (slots >= 33; 0..32 strictly preserved)
+    public static final int SNOW = 33;
+    public static final int PACKED_ICE = 34;
+    public static final int MOSS_BLOCK = 35;
+    public static final int COARSE_DIRT = 36;
+
     /**
      * Explicit per-block face-to-slot descriptor.
      *
@@ -143,6 +149,10 @@ public final class BlockTextureSlots {
         files.put(CORNFLOWER, "cornflower.png");
         files.put(OXEYE_DAISY, "oxeye_daisy.png");
         files.put(DEAD_BUSH, "dead_bush.png");
+        files.put(SNOW, "snow.png");
+        files.put(PACKED_ICE, "packed_ice.png");
+        files.put(MOSS_BLOCK, "moss_block.png");
+        files.put(COARSE_DIRT, "coarse_dirt.png");
         SLOT_FILENAMES = Collections.unmodifiableMap(files);
 
         Map<Integer, FaceMapping> mappings = new LinkedHashMap<>();
@@ -171,6 +181,10 @@ public final class BlockTextureSlots {
         registerMapping(mappings, 24, FaceMapping.all(CORNFLOWER));                              // Cornflower
         registerMapping(mappings, 25, FaceMapping.all(OXEYE_DAISY));                             // Oxeye Daisy
         registerMapping(mappings, 26, FaceMapping.all(DEAD_BUSH));                               // Dead Bush
+        registerMapping(mappings, 27, FaceMapping.all(SNOW));                                      // Snow
+        registerMapping(mappings, 28, FaceMapping.all(PACKED_ICE));                                // Packed Ice
+        registerMapping(mappings, 29, FaceMapping.all(MOSS_BLOCK));                                // Moss Block
+        registerMapping(mappings, 30, FaceMapping.all(COARSE_DIRT));                               // Coarse Dirt
         BLOCK_FACE_MAPPINGS = Collections.unmodifiableMap(mappings);
     }
 

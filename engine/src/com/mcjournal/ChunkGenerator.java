@@ -3,7 +3,6 @@ package com.mcjournal;
 import com.mcjournal.block.BlockState;
 import com.mcjournal.noise.NoiseConfig;
 import com.mcjournal.world.WorldBounds;
-import com.mcjournal.world.biome.BiomeRegistry;
 import com.mcjournal.world.structure.StructureRegistry;
 import com.mcjournal.world.terrain.TerrainModifierPipeline;
 
@@ -44,7 +43,7 @@ public class ChunkGenerator {
             new TerrainGenerator(
                 seed,
                 (bounds != null) ? bounds : WorldBounds.DEFAULT,
-                BiomeRegistry.createDefaultRegistry(),
+                null,
                 TerrainModifierPipeline.empty(),
                 new StructureRegistry(),
                 surfaceNoiseConfig,

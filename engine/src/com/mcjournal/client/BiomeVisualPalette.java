@@ -76,52 +76,97 @@ public final class BiomeVisualPalette {
         }
     }
 
-    private static final Map<String, TintSet> PALETTES = Map.of(
-        // Warm sunlit meadow green, crisp airy horizon, clear turquoise-azure rivers
-        "plains", new TintSet(
+    private static final Map<String, TintSet> PALETTES = Map.ofEntries(
+        // Warm sunlit meadow green, crisp airy horizon, clear turquoise-azure rivers (Dawnfield / plains)
+        Map.entry("plains", new TintSet(
             1.05f, 1.02f, 0.91f,
             1.03f, 1.02f, 0.93f,
             0.95f, 1.04f, 1.05f,
             1.01f, 1.01f, 0.98f,
             1.00f, 1.01f, 1.02f,
             1.02f, 1.00f, 0.98f
-        ),
-        // Deeper cool woodland moss & shaded emerald canopies, serene jade-blue streams
-        "forest", new TintSet(
+        )),
+        // Deeper cool woodland moss & shaded emerald canopies, serene jade-blue streams (Bloomgrove / forest)
+        Map.entry("forest", new TintSet(
             0.84f, 1.04f, 0.89f,
             0.83f, 1.03f, 0.91f,
             0.79f, 0.98f, 0.96f,
             0.91f, 0.98f, 0.96f,
             0.94f, 0.98f, 1.00f,
             0.96f, 0.97f, 0.98f
-        ),
-        // Crisp alpine sage grass, cool frosted spruce, brisk slate-blue highland water & haze
-        "mountains", new TintSet(
+        )),
+        // Crisp alpine sage grass, cool frosted spruce, brisk slate-blue highland water & haze (Skyreach / mountains)
+        Map.entry("mountains", new TintSet(
             0.88f, 0.96f, 0.98f,
             0.81f, 0.95f, 1.04f,
             0.85f, 0.96f, 1.13f,
             0.93f, 0.97f, 1.08f,
             0.90f, 0.96f, 1.08f,
             0.95f, 0.97f, 1.04f
-        ),
+        )),
         // Sun-baked arid golden-olive dry grass/sage, sunlit oasis water, warm dusty-gold haze
-        "desert", new TintSet(
+        Map.entry("desert", new TintSet(
             1.21f, 1.04f, 0.72f,
             1.16f, 1.02f, 0.74f,
             0.92f, 1.13f, 0.94f,
             1.12f, 1.02f, 0.86f,
             1.06f, 1.00f, 0.90f,
             1.10f, 1.02f, 0.90f
-        ),
+        )),
         // Fresh coastal seagrass & deeper marine sapphire-cobalt water with sea-mist horizon
-        "ocean", new TintSet(
+        Map.entry("ocean", new TintSet(
             0.90f, 1.04f, 1.00f,
             0.92f, 1.03f, 1.00f,
             0.81f, 0.94f, 1.15f,
             0.94f, 1.00f, 1.08f,
             0.96f, 1.00f, 1.06f,
             0.98f, 1.00f, 1.04f
-        )
+        )),
+        // E3: Driftcoast — cool salty sea-oats tint, pale teal coastal water, misty marine horizon
+        Map.entry("driftcoast", new TintSet(
+            0.96f, 1.00f, 0.94f,
+            0.94f, 1.01f, 0.95f,
+            0.86f, 1.02f, 1.10f,
+            0.96f, 1.00f, 1.04f,
+            0.96f, 1.00f, 1.04f,
+            0.99f, 1.00f, 1.02f
+        )),
+        // E3: Static Moor — muted heather-olive upland grass, moody slate-peat water, cool damp haze
+        Map.entry("static_moor", new TintSet(
+            0.91f, 0.96f, 0.88f,
+            0.86f, 0.94f, 0.92f,
+            0.82f, 0.93f, 1.04f,
+            0.92f, 0.95f, 1.03f,
+            0.91f, 0.95f, 1.03f,
+            0.94f, 0.96f, 1.01f
+        )),
+        // E3: Stormwood — deep cool rain-soaked spruce & emerald foliage, slate-jade streams, brooding mist
+        Map.entry("stormwood", new TintSet(
+            0.78f, 0.98f, 0.90f,
+            0.76f, 0.96f, 0.93f,
+            0.76f, 0.93f, 1.03f,
+            0.88f, 0.94f, 1.01f,
+            0.88f, 0.93f, 1.02f,
+            0.91f, 0.94f, 1.00f
+        )),
+        // E3: Lantern Valley — lush warm golden-emerald meadows, clear turquoise rivers, soft sunlit haze
+        Map.entry("lantern_valley", new TintSet(
+            1.02f, 1.08f, 0.88f,
+            1.00f, 1.07f, 0.90f,
+            0.88f, 1.06f, 1.04f,
+            1.03f, 1.02f, 0.94f,
+            1.02f, 1.01f, 0.97f,
+            1.05f, 1.02f, 0.95f
+        )),
+        // E3: Mirror Tarn — crisp alpine silver-sage, icy cerulean tarn water, bright frosty high-altitude sky
+        Map.entry("mirror_tarn", new TintSet(
+            0.86f, 0.97f, 1.02f,
+            0.82f, 0.96f, 1.06f,
+            0.82f, 1.00f, 1.18f,
+            0.93f, 0.98f, 1.10f,
+            0.92f, 0.98f, 1.11f,
+            0.95f, 0.98f, 1.06f
+        ))
     );
 
     private BiomeVisualPalette() {}

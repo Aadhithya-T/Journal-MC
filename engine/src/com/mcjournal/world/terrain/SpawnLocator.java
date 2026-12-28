@@ -143,7 +143,8 @@ public final class SpawnLocator {
         SpawnPosition bestFallback = null;
         double bestScore = Double.MAX_VALUE;
 
-        // Spiral search outward from (1250, 1250)
+        // 1. Spiral search outward from (1250, 1250) within radius 64 (exact legacy/V1/V2 search order)
+        boolean isV3 = generator.getRegionalTerrainV3() != null;
         for (int r = 0; r <= maxRadius; r++) {
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
@@ -153,10 +154,20 @@ public final class SpawnLocator {
                     int wz = centerZ + dz;
 
                     int surfaceY = generator.computeHeight(wx, wz);
+                    // In V3, skip extreme alpine peaks and submerged columns when searching for natural starting ground
+                    if (isV3 && (surfaceY < TerrainGenerator.SEA_LEVEL + 2 || surfaceY > 112)) {
+                        continue;
+                    }
                     int spawnY = surfaceY + 1; // Stand directly on top of surface block
 
                     // Full validation of actual generated blocks, clearance, slope and bounds
                     if (isSafeSpawnPosition(generator, bounds, wx, spawnY, wz, accessor)) {
+                        if (isV3) {
+                            String bid = generator.resolveBiomeAt(wx, wz).getId();
+                            if ("ocean".equals(bid) || "mirror_tarn".equals(bid)) {
+                                continue;
+                            }
+                        }
                         return new SpawnPosition(wx, spawnY, wz);
                     }
 
@@ -175,6 +186,31 @@ public final class SpawnLocator {
                         if (penalty < bestScore) {
                             bestScore = penalty;
                             bestFallback = new SpawnPosition(wx, spawnY, wz);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Expanded V3 ecological search (up to 448 blocks out) when center lands on ocean, deep tarn, or high massif
+        if (isV3) {
+            for (int r = maxRadius + 8; r <= 448; r += 8) {
+                for (int dx = -r; dx <= r; dx += 8) {
+                    for (int dz = -r; dz <= r; dz += 8) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                        int wx = centerX + dx;
+                        int wz = centerZ + dz;
+                        if (!bounds.isValidHorizontal(wx, wz)) continue;
+                        int surfaceY = generator.computeHeight(wx, wz);
+                        if (surfaceY < TerrainGenerator.SEA_LEVEL + 2 || surfaceY > 110) continue;
+                        String bid = generator.resolveBiomeAt(wx, wz).getId();
+                        if ("ocean".equals(bid) || "mirror_tarn".equals(bid) || "mountains".equals(bid)) continue;
+                        int spawnY = surfaceY + 1;
+                        if (isSafeSpawnPosition(generator, bounds, wx, spawnY, wz, accessor)) {
+                            return new SpawnPosition(wx, spawnY, wz);
+                        }
+                        if (chunkCache.size() > 64) {
+                            chunkCache.clear(); // Bound temporary memory during expanded search
                         }
                     }
                 }

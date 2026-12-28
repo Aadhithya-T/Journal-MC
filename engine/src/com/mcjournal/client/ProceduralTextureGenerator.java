@@ -87,6 +87,10 @@ public class ProceduralTextureGenerator {
             case BlockTextureSlots.CORNFLOWER -> generateCornflower(tile);
             case BlockTextureSlots.OXEYE_DAISY -> generateOxeyeDaisy(tile);
             case BlockTextureSlots.DEAD_BUSH -> generateDeadBush(tile);
+            case BlockTextureSlots.SNOW -> generateSnow(tile);
+            case BlockTextureSlots.PACKED_ICE -> generatePackedIce(tile);
+            case BlockTextureSlots.MOSS_BLOCK -> generateMossBlock(tile);
+            case BlockTextureSlots.COARSE_DIRT -> generateCoarseDirt(tile);
             default -> fillSolid(tile, 0, 0, 0, 0);
         }
 
@@ -1468,6 +1472,92 @@ public class ProceduralTextureGenerator {
             int b = (i > length - 3) ? 50 : 38;
             setPixel(tile, px, py, r, g, b, 255);
             setPixel(tile, px, py + 1, Math.min(255, r + 10), Math.min(255, g + 14), Math.min(255, b + 6), 255);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // E3 Ecological Terrain Blocks (slots 33..36, unified 32x32 seamless art)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Slot 33 — Crisp powdery alpine snow (cool off-white, B >= G >= R so green-mask == 0).
+     */
+    private static void generateSnow(byte[] tile) {
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int drift = smoothField(ax, ay, ART_RES, 13001);
+                int grain = hashWrap(ax, ay, ART_RES, 13007) % 100;
+                int sparkle = (grain > 95) ? 6 : 0;
+                int wave = (int) Math.round(Math.sin((ax + ay * 0.4) * (Math.PI * 2.0 / ART_RES)) * 3.0);
+                int shade = (drift - 50) / 7 + wave + sparkle;
+                int r = Math.clamp(234 + shade, 214, 248);
+                int g = Math.clamp(240 + shade, 222, 252);
+                int b = Math.clamp(247 + shade, 232, 255);
+                setArtTexel(tile, ax, ay, r, g, b, 255);
+            }
+        }
+    }
+
+    /**
+     * Slot 34 — Solid glacial packed ice (faceted frost planes, B > G > R so green-mask == 0).
+     */
+    private static void generatePackedIce(byte[] tile) {
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int facet = smoothField(ax, ay, ART_RES, 14009);
+                int broad = smoothField(ax / 2, ay / 2, ART_RES / 2, 14011);
+                int vein = Math.abs(wrap(ax + ay * 2, ART_RES) - ART_RES / 2);
+                int streak = (vein <= 1 && (hashWrap(ax, ay, ART_RES, 14029) % 5) < 3) ? 16 : 0;
+                int fracture = (Math.abs((ax * 3 - ay * 2) % ART_RES - 12) == 0 && (facet > 52)) ? -14 : 0;
+                int delta = (facet - 50) / 4 + (broad - 50) / 5 + streak + fracture;
+                int r = Math.clamp(138 + delta, 108, 196);
+                int g = Math.clamp(186 + delta, 152, 228);
+                int b = Math.clamp(224 + delta, 192, 250);
+                setArtTexel(tile, ax, ay, r, g, b, 255);
+            }
+        }
+    }
+
+    /**
+     * Slot 35 — Damp highland moss & peat ground cover (organic soft tufts, harmonizes with biome tint).
+     */
+    private static void generateMossBlock(byte[] tile) {
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int tuft = smoothField(ax, ay, ART_RES, 15013);
+                int clump = smoothField(ax / 2, ay / 2, ART_RES / 2, 15017);
+                int fine = hashWrap(ax, ay, ART_RES, 15031) % 100;
+                int shade = (tuft - 50) / 4 + (clump - 50) / 4 + ((fine > 82) ? 8 : (fine < 14 ? -8 : 0));
+                int r = Math.clamp(92 + shade, 64, 128);
+                int g = Math.clamp(126 + (int) (shade * 1.15), 90, 166);
+                int b = Math.clamp(68 + (int) (shade * 0.7), 44, 100);
+                setArtTexel(tile, ax, ay, r, g, b, 255);
+            }
+        }
+    }
+
+    /**
+     * Slot 36 — Rocky coarse dirt scree/talus soil (dry earth + grey pebbles, R > G > B so green-mask == 0).
+     */
+    private static void generateCoarseDirt(byte[] tile) {
+        for (int ay = 0; ay < ART_RES; ay++) {
+            for (int ax = 0; ax < ART_RES; ax++) {
+                int base = smoothField(ax, ay, ART_RES, 16001);
+                int h = hashWrap(ax, ay, ART_RES, 16007) % 100;
+                int shade = (base - 50) / 4;
+                if (h > 84) {
+                    // Embedded pale-neutral stone grit/pebble
+                    int p = 112 + (h - 84) * 2 + shade / 2;
+                    setArtTexel(tile, ax, ay, p, p - 2, p - 4, 255);
+                } else if (h < 12) {
+                    // Darker dry clod recess
+                    setArtTexel(tile, ax, ay, Math.clamp(86 + shade, 64, 110),
+                        Math.clamp(64 + shade, 48, 86), Math.clamp(46 + shade, 32, 68), 255);
+                } else {
+                    setArtTexel(tile, ax, ay, Math.clamp(124 + shade, 96, 152),
+                        Math.clamp(94 + shade, 70, 122), Math.clamp(68 + shade, 48, 96), 255);
+                }
+            }
         }
     }
 }

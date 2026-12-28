@@ -114,6 +114,7 @@ public class VisualCaptureHarness {
         boolean v1Suite = false;
         boolean v2Suite = false;
         boolean v3Suite = false;
+        boolean e3Suite = false;
         int genVersion = WorldConfiguration.CURRENT_GENERATION_VERSION;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
@@ -155,6 +156,8 @@ public class VisualCaptureHarness {
                 v2Suite = true;
             } else if ("--v3-suite".equalsIgnoreCase(arg)) {
                 v3Suite = true;
+            } else if ("--e3-suite".equalsIgnoreCase(arg)) {
+                e3Suite = true;
             } else if ("--gen-version".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 genVersion = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -288,11 +291,12 @@ public class VisualCaptureHarness {
             + "(den=" + RenderingConfig.m8ParticleDensity + ")"
             + " | genVersion=" + genVersion
             + " | benchRuns=" + benchRuns
-            + (v3Suite ? " | suite=V3" : v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (e3Suite ? " | suite=E3" : v3Suite ? " | suite=V3" : v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = v3Suite ? resolveV3Viewpoints()
+        List<Viewpoint> viewpoints = e3Suite ? resolveE3Viewpoints()
+            : v3Suite ? resolveV3Viewpoints()
             : v2Suite ? resolveV2Viewpoints()
             : v1Suite ? resolveV1Viewpoints()
             : m8Suite ? resolveM8Viewpoints()
@@ -1139,6 +1143,92 @@ public class VisualCaptureHarness {
             new Viewpoint("v3_06_aerial_overview", "High aerial overview of mountain massif & breadth",
                 vistaX + 0.5f, Math.max(peakH + 58.0f, 224.0f), vistaZ + 0.5f, rangeYaw, 26.0f, 4800.0)
         );
+    }
+
+    /**
+     * Discovers representative E3 biome & elevation-ecology viewpoints (seed 20261223):
+     * Skyreach snowline/peaks, Mirror Tarn alpine glacier basin, Static Moor/Stormwood uplands,
+     * Lantern Valley meadow, Driftcoast shoreline, and Dawnfield/Bloomgrove lowlands.
+     */
+    private static List<Viewpoint> resolveE3Viewpoints() {
+        WorldBounds v3Bounds = new WorldBounds(
+            WorldConfiguration.createWithGenerationVersion(SEED, WorldConfiguration.TERRAIN_GENERATION_VERSION));
+        TerrainGenerator gen = new TerrainGenerator(SEED, v3Bounds);
+
+        int[] skySpot = findE3BiomeSpot(gen, "mountains", 160, 230, 1250, 1250);
+        int skyH = gen.computeHeight(skySpot[0], skySpot[1]);
+        int[] skyLook = findHigherOrLowerLook(gen, skySpot[0], skySpot[1], true, 64);
+
+        int[] tarnSpot = findE3BiomeSpot(gen, "mirror_tarn", 60, 185, 1250, 1250);
+        int tarnH = gen.computeHeight(tarnSpot[0], tarnSpot[1]);
+
+        int[] moorSpot = findE3BiomeSpot(gen, "static_moor", 74, 124, 1250, 1250);
+        int moorH = gen.computeHeight(moorSpot[0], moorSpot[1]);
+
+        int[] stormSpot = findE3BiomeSpot(gen, "stormwood", 68, 120, 1250, 1250);
+        int stormH = gen.computeHeight(stormSpot[0], stormSpot[1]);
+
+        int[] valleySpot = findE3BiomeSpot(gen, "lantern_valley", 64, 96, 1250, 1250);
+        int valleyH = gen.computeHeight(valleySpot[0], valleySpot[1]);
+
+        int[] coastSpot = findE3BiomeSpot(gen, "driftcoast", 62, 76, 1250, 1250);
+        int coastH = gen.computeHeight(coastSpot[0], coastSpot[1]);
+
+        // Stand on the open lower vantage looking uphill toward the snow-capped Skyreach peak
+        float skyCamX = skyLook[0] + (skyLook[0] - skySpot[0]) * 0.45f;
+        float skyCamZ = skyLook[1] + (skyLook[1] - skySpot[1]) * 0.45f;
+        float skyYaw = yawToward(skySpot[0] - skyCamX, skySpot[1] - skyCamZ);
+
+        return List.of(
+            new Viewpoint("e3_01_skyreach_snowline", "Skyreach snow-capped peak, scree band & rock ribs (Y=" + skyH + ")",
+                skyCamX + 0.5f, Math.max(skyH - 22.0f, 130.0f), skyCamZ + 0.5f, skyYaw, -6.0f, 4600.0),
+            new Viewpoint("e3_02_mirror_tarn", "Mirror Tarn cold alpine basin & glacial surface (Y=" + tarnH + ")",
+                tarnSpot[0] + 0.5f, tarnH + 22.0f, tarnSpot[1] + 0.5f, 35.0f, 16.0f, 4800.0),
+            new Viewpoint("e3_03_static_moor", "Static Moor mossy windswept uplands & coarse dirt (Y=" + moorH + ")",
+                moorSpot[0] + 0.5f, moorH + 12.0f, moorSpot[1] + 0.5f, 120.0f, 12.0f, 5200.0),
+            new Viewpoint("e3_04_stormwood", "Stormwood cool misty spruce & dark-oak woodland (Y=" + stormH + ")",
+                stormSpot[0] + 0.5f, stormH + 15.0f, stormSpot[1] + 0.5f, 210.0f, 14.0f, 5400.0),
+            new Viewpoint("e3_05_lantern_valley", "Lantern Valley warm sheltered meadows & groves (Y=" + valleyH + ")",
+                valleySpot[0] + 0.5f, valleyH + 12.0f, valleySpot[1] + 0.5f, 45.0f, 10.0f, 5600.0),
+            new Viewpoint("e3_06_driftcoast", "Driftcoast sandy coastal transition zone (Y=" + coastH + ")",
+                coastSpot[0] + 0.5f, Math.max(coastH, TerrainGenerator.SEA_LEVEL) + 14.0f, coastSpot[1] + 0.5f, 160.0f, 14.0f, 5800.0)
+        );
+    }
+
+    private static int[] findE3BiomeSpot(TerrainGenerator gen, String biomeId, int minY, int maxY, int prefX, int prefZ) {
+        int bestX = prefX, bestZ = prefZ;
+        double bestScore = Double.MAX_VALUE;
+        for (int wx = 320; wx <= 2180; wx += 24) {
+            for (int wz = 320; wz <= 2180; wz += 24) {
+                if (!biomeId.equals(gen.resolveBiomeAt(wx, wz).getId())) continue;
+                int h = gen.computeHeight(wx, wz);
+                if (h < minY || h > maxY) continue;
+                double score = Math.hypot(wx - prefX, wz - prefZ) * 0.25 + (biomeId.equals("mountains") ? (230 - h) * 8.0 : Math.abs(h - (minY + maxY) * 0.5));
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestX = wx;
+                    bestZ = wz;
+                }
+            }
+        }
+        return new int[]{bestX, bestZ};
+    }
+
+    private static int[] findHigherOrLowerLook(TerrainGenerator gen, int cx, int cz, boolean lookLower, int dist) {
+        int bestX = cx + dist, bestZ = cz;
+        int bestH = lookLower ? Integer.MAX_VALUE : Integer.MIN_VALUE;
+        for (int a = 0; a < 16; a++) {
+            double ang = a * (Math.PI * 2.0 / 16.0);
+            int tx = Math.clamp((int) Math.round(cx + Math.cos(ang) * dist), 260, 2240);
+            int tz = Math.clamp((int) Math.round(cz + Math.sin(ang) * dist), 260, 2240);
+            int h = gen.computeHeight(tx, tz);
+            if ((lookLower && h < bestH) || (!lookLower && h > bestH)) {
+                bestH = h;
+                bestX = tx;
+                bestZ = tz;
+            }
+        }
+        return new int[]{bestX, bestZ};
     }
 
     /**

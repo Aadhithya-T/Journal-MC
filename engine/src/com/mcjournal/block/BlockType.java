@@ -131,6 +131,10 @@ public class BlockType {
             case 24 -> Blocks.CORNFLOWER;
             case 25 -> Blocks.OXEYE_DAISY;
             case 26 -> Blocks.DEAD_BUSH;
+            case 27 -> Blocks.SNOW;
+            case 28 -> Blocks.PACKED_ICE;
+            case 29 -> Blocks.MOSS_BLOCK;
+            case 30 -> Blocks.COARSE_DIRT;
             default -> Blocks.AIR;
         };
     }

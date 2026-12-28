@@ -129,6 +129,11 @@ public class BlockTextureIdentityTest {
         expectedLegacyIds.put(Blocks.CORNFLOWER, 24);
         expectedLegacyIds.put(Blocks.OXEYE_DAISY, 25);
         expectedLegacyIds.put(Blocks.DEAD_BUSH, 26);
+        // E3 ecological surface blocks (strictly IDs >= 27)
+        expectedLegacyIds.put(Blocks.SNOW, 27);
+        expectedLegacyIds.put(Blocks.PACKED_ICE, 28);
+        expectedLegacyIds.put(Blocks.MOSS_BLOCK, 29);
+        expectedLegacyIds.put(Blocks.COARSE_DIRT, 30);
 
         assert Blocks.getAll().size() == expectedLegacyIds.size()
             : "Unexpected block count change: " + Blocks.getAll().size();
@@ -172,6 +177,11 @@ public class BlockTextureIdentityTest {
         assert Blocks.CORNFLOWER.getTextureSlot(Blocks.CORNFLOWER.getDefaultState(), 0) == 30;
         assert Blocks.OXEYE_DAISY.getTextureSlot(Blocks.OXEYE_DAISY.getDefaultState(), 0) == 31;
         assert Blocks.DEAD_BUSH.getTextureSlot(Blocks.DEAD_BUSH.getDefaultState(), 0) == 32;
+        // E3 ecological surface slots (strictly >= 33)
+        assert Blocks.SNOW.getTextureSlot(Blocks.SNOW.getDefaultState(), 0) == 33;
+        assert Blocks.PACKED_ICE.getTextureSlot(Blocks.PACKED_ICE.getDefaultState(), 0) == 34;
+        assert Blocks.MOSS_BLOCK.getTextureSlot(Blocks.MOSS_BLOCK.getDefaultState(), 0) == 35;
+        assert Blocks.COARSE_DIRT.getTextureSlot(Blocks.COARSE_DIRT.getDefaultState(), 0) == 36;
 
         // Every block's display tile stays aligned with its face mapping
         for (BlockType block : Blocks.getAll()) {
@@ -188,7 +198,7 @@ public class BlockTextureIdentityTest {
         assert errors.isEmpty() : "Mapping validation failed: " + errors;
         assert MaterialAtlasLoader.DEFAULT_SLOT_FILES == BlockTextureSlots.SLOT_FILENAMES
             : "MaterialAtlasLoader.DEFAULT_SLOT_FILES must delegate directly to BlockTextureSlots.SLOT_FILENAMES";
-        assert BlockTextureSlots.SLOT_FILENAMES.size() == 30 : "Expected 30 active override filenames";
+        assert BlockTextureSlots.SLOT_FILENAMES.size() == 34 : "Expected 34 active override filenames (30 V2 + 4 E3)";
 
         // Confirm validator catches a missing mapping when given a synthetic unmapped block
         BlockType unmapped = new BlockType.Builder("test_unmapped", (byte) 99).name("Unmapped").build();
