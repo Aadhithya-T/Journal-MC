@@ -13,9 +13,11 @@ import com.mcjournal.world.WorldConfiguration;
 import com.mcjournal.world.biome.Biome;
 import com.mcjournal.world.biome.BiomeRegistry;
 import com.mcjournal.world.biome.BiomeSampler;
+import com.mcjournal.world.biome.ClimateParameters;
 import com.mcjournal.world.biome.ClimateSampler;
 import com.mcjournal.world.structure.StructurePlacementManager;
 import com.mcjournal.world.structure.StructureRegistry;
+import com.mcjournal.world.terrain.RegionalTerrainV3;
 import com.mcjournal.world.terrain.TerrainModifierPipeline;
 
 /**
@@ -39,16 +41,64 @@ public class TerrainGenerator {
     private static final int TREE_PRIORITY_SOIL = 0;
     private static final int TREE_PRIORITY_LEAF = 1;
     private static final int TREE_PRIORITY_LOG = 2;
+    private static final int HEIGHT_CACHE_PADDING = MAX_TREE_RADIUS + 1;
+    private static final int HEIGHT_CACHE_SPAN = Chunk.SIZE + HEIGHT_CACHE_PADDING * 2;
+    private static final int UNSET_HEIGHT = Integer.MIN_VALUE;
+
+    /**
+     * Per-chunk, zero-contention height cache used during V3 chunk generation.
+     * Caches chunk interior heights [0..15, 0..15] and lazily memoizes neighbor halo heights
+     * queried by cross-chunk tree slope checks and Dark Oak footprint checks.
+     */
+    private final class ChunkHeightCache {
+        private final int originX;
+        private final int originZ;
+        private final int[] heights;
+
+        ChunkHeightCache(int cx, int cz) {
+            this.originX = cx * Chunk.SIZE - HEIGHT_CACHE_PADDING;
+            this.originZ = cz * Chunk.SIZE - HEIGHT_CACHE_PADDING;
+            this.heights = new int[HEIGHT_CACHE_SPAN * HEIGHT_CACHE_SPAN];
+            Arrays.fill(this.heights, UNSET_HEIGHT);
+        }
+
+        void set(int wx, int wz, int height) {
+            int ix = wx - originX;
+            int iz = wz - originZ;
+            if (ix >= 0 && ix < HEIGHT_CACHE_SPAN && iz >= 0 && iz < HEIGHT_CACHE_SPAN) {
+                heights[iz * HEIGHT_CACHE_SPAN + ix] = height;
+            }
+        }
+
+        int get(int wx, int wz) {
+            int ix = wx - originX;
+            int iz = wz - originZ;
+            if (ix >= 0 && ix < HEIGHT_CACHE_SPAN && iz >= 0 && iz < HEIGHT_CACHE_SPAN) {
+                int idx = iz * HEIGHT_CACHE_SPAN + ix;
+                int cached = heights[idx];
+                if (cached != UNSET_HEIGHT) {
+                    return cached;
+                }
+                int computed = computeHeight(wx, wz);
+                heights[idx] = computed;
+                return computed;
+            }
+            return computeHeight(wx, wz);
+        }
+    }
 
     private final long seed;
     private final int generationVersion;
     private final NoiseConfig noiseConfig;
+    private final NoiseConfig surfaceNoiseConfig;
+    private final NoiseConfig undergroundNoiseConfig;
     private final WorldBounds bounds;
     private final BiomeRegistry biomeRegistry;
     private final ClimateSampler climateSampler;
     private final BiomeSampler biomeSampler;
     private final TerrainModifierPipeline modifierPipeline;
     private final StructurePlacementManager structureManager;
+    private final RegionalTerrainV3 regionalTerrainV3;
 
     // Multi-octave terrain and feature noise generators
     private final NoiseGenerator baseNoise;
@@ -57,6 +107,8 @@ public class TerrainGenerator {
     private final NoiseGenerator boundaryNoise;
     private final NoiseGenerator caveNoise1;
     private final NoiseGenerator caveNoise2;
+    private final NoiseGenerator veinNoise1;
+    private final NoiseGenerator veinNoise2;
 
     private static final int ID_AIR = Blocks.AIR.getDefaultState().getStateId();
     private static final int ID_BEDROCK = Blocks.BEDROCK.getDefaultState().getStateId();
@@ -129,29 +181,52 @@ public class TerrainGenerator {
 
     public TerrainGenerator(long seed, WorldBounds bounds, BiomeRegistry biomeRegistry,
                             TerrainModifierPipeline pipeline, StructureRegistry structureRegistry) {
-        this(seed, bounds, biomeRegistry, pipeline, structureRegistry, NoiseConfig.DEFAULT);
+        this(seed, bounds, biomeRegistry, pipeline, structureRegistry, null, null);
     }
 
     public TerrainGenerator(long seed, WorldBounds bounds, BiomeRegistry biomeRegistry,
                             TerrainModifierPipeline pipeline, StructureRegistry structureRegistry,
                             NoiseConfig noiseConfig) {
+        this(seed, bounds, biomeRegistry, pipeline, structureRegistry, noiseConfig, noiseConfig);
+    }
+
+    /**
+     * Full configuration constructor supporting independent surface and underground noise layers.
+     * For V1/V2, null configs default to {@link NoiseConfig#DEFAULT} (frozen Simplex parity).
+     * For V3, null configs default to FastNoise Lite surface/underground profiles.
+     */
+    public TerrainGenerator(long seed, WorldBounds bounds, BiomeRegistry biomeRegistry,
+                            TerrainModifierPipeline pipeline, StructureRegistry structureRegistry,
+                            NoiseConfig surfaceNoiseConfig, NoiseConfig undergroundNoiseConfig) {
         this.seed = seed;
-        this.noiseConfig = (noiseConfig != null) ? noiseConfig : NoiseConfig.DEFAULT;
         this.bounds = (bounds != null) ? bounds : WorldBounds.DEFAULT;
         this.generationVersion = this.bounds.getConfig().generationVersion();
+        boolean isV3 = this.generationVersion >= WorldConfiguration.TERRAIN_GENERATION_VERSION;
+
+        this.surfaceNoiseConfig = (surfaceNoiseConfig != null)
+            ? surfaceNoiseConfig
+            : (isV3 ? RegionalTerrainV3.defaultSurfaceNoiseConfig() : NoiseConfig.DEFAULT);
+        this.undergroundNoiseConfig = (undergroundNoiseConfig != null)
+            ? undergroundNoiseConfig
+            : (isV3 ? RegionalTerrainV3.defaultUndergroundNoiseConfig() : NoiseConfig.DEFAULT);
+        this.noiseConfig = this.surfaceNoiseConfig;
+
         this.biomeRegistry = (biomeRegistry != null) ? biomeRegistry : BiomeRegistry.createDefaultRegistry();
-        this.climateSampler = new ClimateSampler(seed, this.noiseConfig);
+        this.climateSampler = new ClimateSampler(seed, this.surfaceNoiseConfig);
         this.biomeSampler = new BiomeSampler(this.biomeRegistry, this.climateSampler);
         this.modifierPipeline = (pipeline != null) ? pipeline : TerrainModifierPipeline.empty();
         StructureRegistry structReg = (structureRegistry != null) ? structureRegistry : new StructureRegistry();
         this.structureManager = new StructurePlacementManager(seed, this.bounds, this, structReg);
+        this.regionalTerrainV3 = isV3 ? new RegionalTerrainV3(seed, this.bounds, this.surfaceNoiseConfig) : null;
 
-        this.baseNoise = this.noiseConfig.createGenerator(seed);
-        this.detailNoise = this.noiseConfig.createGenerator(seed + 1337L);
-        this.mountainNoise = this.noiseConfig.createGenerator(seed + 9999L);
-        this.boundaryNoise = this.noiseConfig.createGenerator(seed + 5555L);
-        this.caveNoise1 = this.noiseConfig.createGenerator(seed + 4242L);
-        this.caveNoise2 = this.noiseConfig.createGenerator(seed + 8484L);
+        this.baseNoise = this.surfaceNoiseConfig.createGenerator(seed);
+        this.detailNoise = this.surfaceNoiseConfig.createGenerator(seed + 1337L);
+        this.mountainNoise = this.surfaceNoiseConfig.createGenerator(seed + 9999L);
+        this.boundaryNoise = this.surfaceNoiseConfig.createGenerator(seed + 5555L);
+        this.caveNoise1 = this.undergroundNoiseConfig.createGenerator(seed + 4242L);
+        this.caveNoise2 = this.undergroundNoiseConfig.createGenerator(seed + 8484L);
+        this.veinNoise1 = this.undergroundNoiseConfig.createGenerator(seed + 1337L);
+        this.veinNoise2 = this.undergroundNoiseConfig.createGenerator(seed + 7117L);
     }
 
     public long getSeed() {
@@ -164,6 +239,30 @@ public class TerrainGenerator {
 
     public NoiseConfig getNoiseConfig() {
         return noiseConfig;
+    }
+
+    public NoiseConfig getSurfaceNoiseConfig() {
+        return surfaceNoiseConfig;
+    }
+
+    public NoiseConfig getUndergroundNoiseConfig() {
+        return undergroundNoiseConfig;
+    }
+
+    public RegionalTerrainV3 getRegionalTerrainV3() {
+        return regionalTerrainV3;
+    }
+
+    /**
+     * Returns detailed V3 elevation component breakdown at (wx, wz), or {@code null} for V1/V2 worlds.
+     */
+    public RegionalTerrainV3.SampleDetail sampleDetailV3(int wx, int wz) {
+        if (regionalTerrainV3 == null) {
+            return null;
+        }
+        ClimateParameters climate = climateSampler.sample(wx, wz);
+        BiomeSampler.BlendedTerrainParams params = biomeSampler.sampleBlendedParams(climate);
+        return regionalTerrainV3.sampleDetail(wx, wz, params, climate);
     }
 
     public WorldBounds getWorldBounds() {
@@ -200,6 +299,15 @@ public class TerrainGenerator {
      * 5. Authored terrain modifiers pipeline
      */
     public int computeHeight(int wx, int wz) {
+        if (regionalTerrainV3 != null) {
+            ClimateParameters climate = climateSampler.sample(wx, wz);
+            BiomeSampler.BlendedTerrainParams params = biomeSampler.sampleBlendedParams(climate);
+            double height = regionalTerrainV3.computeRawHeight(wx, wz, params, climate);
+            height = modifierPipeline.applyHeightModifiers(wx, wz, height);
+            return RegionalTerrainV3.clampHeight(height);
+        }
+
+        // Frozen V1/V2 terrain height formula
         // 1. Sample blended biome characteristics
         BiomeSampler.BlendedTerrainParams params = biomeSampler.sampleBlendedParams(wx, wz);
         double baseHeight = params.baseHeight();
@@ -274,7 +382,12 @@ public class TerrainGenerator {
             return chunk;
         }
 
-        // Column-level generation
+        if (regionalTerrainV3 != null) {
+            generateChunkV3(chunk, cx, cz, maxLx, maxLz);
+            return chunk;
+        }
+
+        // Frozen V1/V2 column-level generation
         for (int lz = 0; lz < maxLz; lz++) {
             for (int lx = 0; lx < maxLx; lx++) {
                 int wx = cx * 16 + lx;
@@ -423,6 +536,135 @@ public class TerrainGenerator {
         return chunk;
     }
 
+    /**
+     * V3 chunk generation using a per-chunk height cache, single-pass climate sampling,
+     * independent underground noise generators, and mathematically exact cave short-circuiting.
+     */
+    private void generateChunkV3(Chunk chunk, int cx, int cz, int maxLx, int maxLz) {
+        ChunkHeightCache heightCache = new ChunkHeightCache(cx, cz);
+
+        for (int lz = 0; lz < maxLz; lz++) {
+            for (int lx = 0; lx < maxLx; lx++) {
+                int wx = cx * Chunk.SIZE + lx;
+                int wz = cz * Chunk.SIZE + lz;
+
+                // 1. Single-pass climate, biome, and height sampling (cached for tree pass)
+                ClimateParameters climate = climateSampler.sample(wx, wz);
+                BiomeSampler.BlendedTerrainParams params = biomeSampler.sampleBlendedParams(climate);
+                Biome biome = modifierPipeline.applyBiomeModifiers(wx, wz, params.primaryBiome());
+
+                double rawHeight = regionalTerrainV3.computeRawHeight(wx, wz, params, climate);
+                int surfaceY = RegionalTerrainV3.clampHeight(modifierPipeline.applyHeightModifiers(wx, wz, rawHeight));
+                heightCache.set(wx, wz, surfaceY);
+
+                int surfaceBlockId = biome.getSurfaceBlock().getStateId();
+                int subsurfaceBlockId = biome.getSubsurfaceBlock().getStateId();
+                int deepBlockId = biome.getDeepBlock().getStateId();
+                int underwaterBlockId = biome.getUnderwaterBlock().getStateId();
+                boolean isAlpineRock = surfaceY > 118 || (surfaceY > 102 && "mountains".equals(biome.getId()));
+                int effectiveSubsurfaceId = isAlpineRock ? deepBlockId : subsurfaceBlockId;
+
+                // 2. Bedrock floor (Y=0 guaranteed; bumps Y=1..3 deterministic from column hash)
+                chunk.setStateId(lx, 0, lz, ID_BEDROCK);
+                long colHash = ((long) wx * 341873128712L + (long) wz * 132897987541L) ^ seed;
+                for (int by = 1; by <= 3; by++) {
+                    float randFloat = (float) (((colHash ^ (by * 0x9E3779B9L)) & 0xFFFF) / 65536.0);
+                    if (randFloat < (1.0f - by * 0.28f)) {
+                        chunk.setStateId(lx, by, lz, ID_BEDROCK);
+                    }
+                }
+
+                // 3. Underground mantle (independent undergroundNoiseConfig + exact cave short-circuit)
+                int mantleTop = surfaceY - 4;
+                for (int y = 1; y < surfaceY; y++) {
+                    if (y <= 3 && chunk.getStateId(lx, y, lz) == ID_BEDROCK) continue;
+
+                    if (y < mantleTop) {
+                        if (y >= 5) {
+                            double c1 = caveNoise1.noise3D(wx * 0.042, y * 0.062, wz * 0.042);
+                            double c1Sq = c1 * c1;
+                            // Short-circuit caveNoise2 when neither worm cave (c1^2+c2^2<0.016) nor cavern (c1>0.60) is possible
+                            if (c1Sq < 0.016 || c1 > 0.60) {
+                                double c2 = caveNoise2.noise3D(wx * 0.042, y * 0.062, wz * 0.042);
+                                boolean isWormCave = (c1Sq + c2 * c2 < 0.016);
+                                boolean isCavern = (c1 > 0.60 && Math.abs(c2) < 0.32);
+
+                                if (isWormCave || isCavern) {
+                                    if (y <= 11 && y >= 9 && !isWormCave) {
+                                        chunk.setStateId(lx, y, lz, ID_WATER);
+                                    } else {
+                                        chunk.setStateId(lx, y, lz, ID_AIR);
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+
+                        // Mineral veins sampled from independent undergroundNoiseConfig
+                        double andesiteNoise = veinNoise1.noise2D(wx * 0.07 + 311.0, wz * 0.07 + y * 0.08 + 177.0);
+                        if (andesiteNoise > 0.72) {
+                            chunk.setStateId(lx, y, lz, ID_ANDESITE);
+                            continue;
+                        }
+                        double dioriteNoise = veinNoise2.noise2D(wx * 0.07 - 723.0, wz * 0.07 + y * 0.08 - 419.0);
+                        if (dioriteNoise > 0.72) {
+                            chunk.setStateId(lx, y, lz, ID_DIORITE);
+                            continue;
+                        }
+                        double gravelNoise = veinNoise1.noise2D(wx * 0.06 + 841.0, wz * 0.06 + y * 0.07 + 953.0);
+                        if (gravelNoise > 0.74) {
+                            chunk.setStateId(lx, y, lz, ID_GRAVEL);
+                            continue;
+                        }
+                        double cobbleNoise = veinNoise2.noise2D(wx * 0.15, wz * 0.15 + y * 0.1);
+                        if (cobbleNoise > 0.75) {
+                            chunk.setStateId(lx, y, lz, ID_COBBLESTONE);
+                        } else {
+                            chunk.setStateId(lx, y, lz, deepBlockId);
+                        }
+                    } else {
+                        if (surfaceY <= SEA_LEVEL + 1) {
+                            chunk.setStateId(lx, y, lz, underwaterBlockId);
+                        } else {
+                            chunk.setStateId(lx, y, lz, effectiveSubsurfaceId);
+                        }
+                    }
+                }
+
+                // 4. Surface & shoreline layering (existing blocks/textures only)
+                if (surfaceY <= SEA_LEVEL) {
+                    double riverGravel = detailNoise.noise2D(wx * 0.15 + 531.0, wz * 0.15 + 619.0);
+                    chunk.setStateId(lx, surfaceY, lz, riverGravel > 0.68 ? ID_GRAVEL : underwaterBlockId);
+                    for (int wy = surfaceY + 1; wy <= SEA_LEVEL; wy++) {
+                        chunk.setStateId(lx, wy, lz, ID_WATER);
+                    }
+                } else if (surfaceY <= SEA_LEVEL + 2) {
+                    double shorelineGravelNoise = detailNoise.noise2D(wx * 0.12 + 109.0, wz * 0.12 + 277.0);
+                    chunk.setStateId(lx, surfaceY, lz, shorelineGravelNoise > 0.65 ? ID_GRAVEL : underwaterBlockId);
+                } else if (isAlpineRock) {
+                    // High alpine peaks expose existing stone/andesite/diorite strata
+                    double peakRockNoise = detailNoise.noise2D(wx * 0.1, wz * 0.1);
+                    if (peakRockNoise > 0.65) {
+                        chunk.setStateId(lx, surfaceY, lz, ID_ANDESITE);
+                    } else if (peakRockNoise < -0.65) {
+                        chunk.setStateId(lx, surfaceY, lz, ID_DIORITE);
+                    } else {
+                        chunk.setStateId(lx, surfaceY, lz, deepBlockId);
+                    }
+                } else {
+                    chunk.setStateId(lx, surfaceY, lz, surfaceBlockId);
+                    placeGroundFloraV2(chunk, lx, surfaceY, lz, wx, wz, surfaceBlockId, biome);
+                }
+            }
+        }
+
+        // 5. Cross-chunk organic trees reusing the per-chunk height cache (no flora changes)
+        generateTreesCrossChunkV2(chunk, cx, cz, maxLx, maxLz, heightCache);
+
+        // 6. Deterministic structure block generation
+        structureManager.generateStructureBlocks(chunk, cx, cz);
+    }
+
     private void generateTreesLegacyV1(Chunk chunk, int cx, int cz, int maxLx, int maxLz) {
         int seedHash = Math.abs((cx * 31 + cz) ^ (int) (seed & 0x7FFFFFFF));
         int sampleWx = cx * 16 + 8;
@@ -550,6 +792,10 @@ public class TerrainGenerator {
      * chunks and corners agree bit-for-bit on complete trunks, branches, and canopies.
      */
     private void generateTreesCrossChunkV2(Chunk chunk, int cx, int cz, int maxLx, int maxLz) {
+        generateTreesCrossChunkV2(chunk, cx, cz, maxLx, maxLz, null);
+    }
+
+    private void generateTreesCrossChunkV2(Chunk chunk, int cx, int cz, int maxLx, int maxLz, ChunkHeightCache heightCache) {
         int chunkMinX = cx * Chunk.SIZE;
         int chunkMinZ = cz * Chunk.SIZE;
         int chunkMaxX = chunkMinX + maxLx - 1;
@@ -591,17 +837,17 @@ public class TerrainGenerator {
                     continue;
                 }
 
-                int rootY = computeHeight(rootWx, rootWz);
-                if (!isValidTreeSiteV2(rootWx, rootWz, rootY, rootBiome, type)) {
+                int rootY = (heightCache != null) ? heightCache.get(rootWx, rootWz) : computeHeight(rootWx, rootWz);
+                if (!isValidTreeSiteV2(rootWx, rootWz, rootY, rootBiome, type, heightCache)) {
                     continue;
                 }
 
-                placeOrganicTreeV2(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, type, treeSeed, true);
+                placeOrganicTreeV2(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, type, treeSeed, true, heightCache);
             }
         }
     }
 
-    private boolean isValidTreeSiteV2(int rootWx, int rootWz, int rootY, Biome rootBiome, TreeType type) {
+    private boolean isValidTreeSiteV2(int rootWx, int rootWz, int rootY, Biome rootBiome, TreeType type, ChunkHeightCache heightCache) {
         if (rootY < SEA_LEVEL + 3) {
             return false; // Reject underwater and beach sand columns
         }
@@ -627,18 +873,18 @@ public class TerrainGenerator {
                 return false;
             }
             int h00 = rootY;
-            int h10 = computeHeight(rootWx + 1, rootWz);
-            int h01 = computeHeight(rootWx, rootWz + 1);
-            int h11 = computeHeight(rootWx + 1, rootWz + 1);
+            int h10 = (heightCache != null) ? heightCache.get(rootWx + 1, rootWz) : computeHeight(rootWx + 1, rootWz);
+            int h01 = (heightCache != null) ? heightCache.get(rootWx, rootWz + 1) : computeHeight(rootWx, rootWz + 1);
+            int h11 = (heightCache != null) ? heightCache.get(rootWx + 1, rootWz + 1) : computeHeight(rootWx + 1, rootWz + 1);
             int minH = Math.min(Math.min(h00, h10), Math.min(h01, h11));
             int maxH = Math.max(Math.max(h00, h10), Math.max(h01, h11));
             return minH >= SEA_LEVEL + 3 && maxH <= 115 && (maxH - minH) <= 2;
         }
 
-        int hE = computeHeight(rootWx + 1, rootWz);
-        int hW = computeHeight(rootWx - 1, rootWz);
-        int hS = computeHeight(rootWx, rootWz + 1);
-        int hN = computeHeight(rootWx, rootWz - 1);
+        int hE = (heightCache != null) ? heightCache.get(rootWx + 1, rootWz) : computeHeight(rootWx + 1, rootWz);
+        int hW = (heightCache != null) ? heightCache.get(rootWx - 1, rootWz) : computeHeight(rootWx - 1, rootWz);
+        int hS = (heightCache != null) ? heightCache.get(rootWx, rootWz + 1) : computeHeight(rootWx, rootWz + 1);
+        int hN = (heightCache != null) ? heightCache.get(rootWx, rootWz - 1) : computeHeight(rootWx, rootWz - 1);
         int maxSlope = Math.max(
                 Math.max(Math.abs(rootY - hE), Math.abs(rootY - hW)),
                 Math.max(Math.abs(rootY - hS), Math.abs(rootY - hN))
@@ -669,17 +915,17 @@ public class TerrainGenerator {
         }
 
         int cleanSeed = seedHash & 0x7FFFFFFF;
-        placeOrganicTreeV2(chunk, cx * Chunk.SIZE, cz * Chunk.SIZE, maxLx, maxLz, wx, ty, wz, type, cleanSeed, false);
+        placeOrganicTreeV2(chunk, cx * Chunk.SIZE, cz * Chunk.SIZE, maxLx, maxLz, wx, ty, wz, type, cleanSeed, false, null);
     }
 
     private void placeOrganicTreeV2(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
                                     int rootWx, int rootY, int rootWz, TreeType type, int treeSeed,
-                                    boolean groundDarkOakCorners) {
+                                    boolean groundDarkOakCorners, ChunkHeightCache heightCache) {
         long rng = mix64(((long) treeSeed) ^ (rootWx * 0x9E3779B97F4A7C15L) ^ (rootWz * 0xBF58476D1CE4E5B9L) ^ (type.ordinal() * 0x94D049BB133111EBL));
         int rot = Math.floorMod((int) rng, 4);
 
         switch (type) {
-            case DARK_OAK -> buildOrganicDarkOak(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot, groundDarkOakCorners);
+            case DARK_OAK -> buildOrganicDarkOak(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot, groundDarkOakCorners, heightCache);
             case SPRUCE -> buildOrganicSpruce(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot);
             case BIRCH -> buildOrganicBirch(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot);
             case OAK -> buildOrganicOak(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, rootWx, rootY, rootWz, rng, rot);
@@ -896,7 +1142,7 @@ public class TerrainGenerator {
 
     private void buildOrganicDarkOak(Chunk chunk, int chunkMinX, int chunkMinZ, int maxLx, int maxLz,
                                      int rootWx, int rootY, int rootWz, long rng, int rot,
-                                     boolean groundCorners) {
+                                     boolean groundCorners, ChunkHeightCache heightCache) {
         // Thick 2x2 Axis.Y trunk (height 6..8) -> total height 8..11 (wide, dense umbrella shorter than spruce)
         int trunkHeight = 6 + Math.floorMod((int) (rng >>> 4), 3);
         int topY = rootY + trunkHeight;
@@ -905,7 +1151,10 @@ public class TerrainGenerator {
             for (int oz = 0; oz <= 1; oz++) {
                 int colWx = rootWx + ox;
                 int colWz = rootWz + oz;
-                int baseSoilY = groundCorners ? Math.min(rootY, computeHeight(colWx, colWz)) : rootY;
+                int colHeight = groundCorners
+                    ? ((heightCache != null) ? heightCache.get(colWx, colWz) : computeHeight(colWx, colWz))
+                    : rootY;
+                int baseSoilY = groundCorners ? Math.min(rootY, colHeight) : rootY;
                 placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, colWx, baseSoilY, colWz, ID_DIRT, TREE_PRIORITY_SOIL);
                 for (int y = baseSoilY + 1; y <= topY; y++) {
                     placeTreeBlock(chunk, chunkMinX, chunkMinZ, maxLx, maxLz, colWx, y, colWz, ID_DARK_OAK_LOG, TREE_PRIORITY_LOG);

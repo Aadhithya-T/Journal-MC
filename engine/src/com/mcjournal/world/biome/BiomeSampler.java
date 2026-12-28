@@ -28,7 +28,13 @@ public class BiomeSampler {
      * Determines the primary biome at world coordinates (wx, wz).
      */
     public Biome getBiome(int wx, int wz) {
-        ClimateParameters climate = climateSampler.sample(wx, wz);
+        return getBiome(climateSampler.sample(wx, wz));
+    }
+
+    /**
+     * Determines the primary biome from pre-sampled climate parameters.
+     */
+    public Biome getBiome(ClimateParameters climate) {
         Collection<Biome> biomes = registry.getAll();
         Biome best = registry.getDefaultBiome();
         double minDistance = Double.MAX_VALUE;
@@ -57,7 +63,13 @@ public class BiomeSampler {
      * inverse-distance weighting in climate space.
      */
     public BlendedTerrainParams sampleBlendedParams(int wx, int wz) {
-        ClimateParameters climate = climateSampler.sample(wx, wz);
+        return sampleBlendedParams(climateSampler.sample(wx, wz));
+    }
+
+    /**
+     * Computes smoothly blended terrain parameters from pre-sampled climate parameters.
+     */
+    public BlendedTerrainParams sampleBlendedParams(ClimateParameters climate) {
         Collection<Biome> biomes = registry.getAll();
 
         double totalWeight = 0.0;

@@ -113,6 +113,7 @@ public class VisualCaptureHarness {
         boolean m8Suite = false;
         boolean v1Suite = false;
         boolean v2Suite = false;
+        boolean v3Suite = false;
         int genVersion = WorldConfiguration.CURRENT_GENERATION_VERSION;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
@@ -152,6 +153,8 @@ public class VisualCaptureHarness {
                 v1Suite = true;
             } else if ("--v2-suite".equalsIgnoreCase(arg)) {
                 v2Suite = true;
+            } else if ("--v3-suite".equalsIgnoreCase(arg)) {
+                v3Suite = true;
             } else if ("--gen-version".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 genVersion = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -285,11 +288,12 @@ public class VisualCaptureHarness {
             + "(den=" + RenderingConfig.m8ParticleDensity + ")"
             + " | genVersion=" + genVersion
             + " | benchRuns=" + benchRuns
-            + (v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (v3Suite ? " | suite=V3" : v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = v2Suite ? resolveV2Viewpoints()
+        List<Viewpoint> viewpoints = v3Suite ? resolveV3Viewpoints()
+            : v2Suite ? resolveV2Viewpoints()
             : v1Suite ? resolveV1Viewpoints()
             : m8Suite ? resolveM8Viewpoints()
             : m7Suite ? resolveM7Viewpoints()
@@ -861,7 +865,7 @@ public class VisualCaptureHarness {
         float mtnYaw = yawToward(mtn[2] - mtn[0], mtn[3] - mtn[1]);
 
         // Deterministic canopy underside look inside V2 forest (shared coords across genVersion 1 & 2)
-        TerrainGenerator genV2 = new TerrainGenerator(SEED, new WorldBounds(WorldConfiguration.createCurrent(SEED)));
+        TerrainGenerator genV2 = new TerrainGenerator(SEED, new WorldBounds(WorldConfiguration.createWithGenerationVersion(SEED, WorldConfiguration.VEGETATION_GENERATION_VERSION)));
         int[] canopy = findDenseCanopySpot(genV2, forest[0], forest[1]);
 
         AtmosphericTimeSystem tmpTime = new AtmosphericTimeSystem();
@@ -916,7 +920,7 @@ public class VisualCaptureHarness {
         float showYaw = yawToward((sx + 5.5f) - showCamX, (sz + 1.0f) - showCamZ);
 
         // Locate a clear Birch log inside V2 forest so oak/birch shot displays both species cleanly
-        TerrainGenerator genV2 = new TerrainGenerator(SEED, new WorldBounds(WorldConfiguration.createCurrent(SEED)));
+        TerrainGenerator genV2 = new TerrainGenerator(SEED, new WorldBounds(WorldConfiguration.createWithGenerationVersion(SEED, WorldConfiguration.VEGETATION_GENERATION_VERSION)));
         int[] birchSpot = findTreeLogSpot(genV2, forest[0], forest[1], com.mcjournal.block.Blocks.BIRCH_LOG);
         int[] spruceSpot = findTreeLogSpot(genV2, forest[0], forest[1], com.mcjournal.block.Blocks.SPRUCE_LOG);
 
@@ -959,6 +963,182 @@ public class VisualCaptureHarness {
             }
         }
         return new int[]{anchorX, gen.computeHeight(anchorX, anchorZ) + 1, anchorZ};
+    }
+
+    /**
+     * Discovers canonical V3 large-scale terrain viewpoints (seed 20261223):
+     * mountain range panorama, massif summit, gradual foothills, valley/pass corridor,
+     * interior winding river, and high aerial terrain overview.
+     */
+    private static List<Viewpoint> resolveV3Viewpoints() {
+        WorldBounds v3Bounds = new WorldBounds(
+            WorldConfiguration.createWithGenerationVersion(SEED, WorldConfiguration.TERRAIN_GENERATION_VERSION));
+        TerrainGenerator gen = new TerrainGenerator(SEED, v3Bounds);
+
+        // 1. Locate highest interior massif summit (away from world borders)
+        int peakX = 1250, peakZ = 1250, peakH = -1;
+        for (int wx = 320; wx <= 2180; wx += 16) {
+            for (int wz = 320; wz <= 2180; wz += 16) {
+                int h = gen.computeHeight(wx, wz);
+                if (h > peakH) {
+                    peakH = h;
+                    peakX = wx;
+                    peakZ = wz;
+                }
+            }
+        }
+        // Refine peak within +-16 blocks
+        for (int dx = -16; dx <= 16; dx += 2) {
+            for (int dz = -16; dz <= 16; dz += 2) {
+                int h = gen.computeHeight(peakX + dx, peakZ + dz);
+                if (h > peakH) {
+                    peakH = h;
+                    peakX += dx;
+                    peakZ += dz;
+                }
+            }
+        }
+
+        // 2. Find open low-to-mid vantage ~150..200 blocks from peak for sweeping mountain range panorama
+        int vistaX = peakX + 160, vistaZ = peakZ, vistaH = Integer.MAX_VALUE;
+        for (int a = 0; a < 32; a++) {
+            double ang = a * (Math.PI * 2.0 / 32.0);
+            for (int r = 135; r <= 195; r += 20) {
+                int cx = Math.clamp((int) Math.round(peakX + Math.cos(ang) * r), 260, 2240);
+                int cz = Math.clamp((int) Math.round(peakZ + Math.sin(ang) * r), 260, 2240);
+                int h = gen.computeHeight(cx, cz);
+                if (h < vistaH) {
+                    vistaH = h;
+                    vistaX = cx;
+                    vistaZ = cz;
+                }
+            }
+        }
+        float rangeYaw = yawToward(peakX - vistaX, peakZ - vistaZ);
+        float rangeCamY = Math.max(vistaH + 28.0f, peakH - 65.0f);
+
+        // 3. Find gradual foothill transition (elevation 76..98 with clear view uphill toward peak)
+        int footX = vistaX, footZ = vistaZ, footH = vistaH;
+        double bestFootScore = Double.MAX_VALUE;
+        for (int a = 0; a < 24; a++) {
+            double ang = a * (Math.PI * 2.0 / 24.0);
+            for (int r = 150; r <= 290; r += 20) {
+                int cx = Math.clamp((int) Math.round(peakX + Math.cos(ang) * r), 260, 2240);
+                int cz = Math.clamp((int) Math.round(peakZ + Math.sin(ang) * r), 260, 2240);
+                int h = gen.computeHeight(cx, cz);
+                if (h >= 72 && h <= 100) {
+                    // Check uphill slope 40 blocks toward peak isn't blocking camera immediately
+                    int aheadX = (int) Math.round(cx + (peakX - cx) * (35.0 / r));
+                    int aheadZ = (int) Math.round(cz + (peakZ - cz) * (35.0 / r));
+                    if (gen.computeHeight(aheadX, aheadZ) - h > 16) continue;
+                    double score = Math.abs(h - 84.0);
+                    if (score < bestFootScore) {
+                        bestFootScore = score;
+                        footX = cx;
+                        footZ = cz;
+                        footH = h;
+                    }
+                }
+            }
+        }
+        float footYaw = yawToward(peakX - footX, peakZ - footZ);
+
+        // 4. Find interior valley/pass within mountain massif (aiming along the valley corridor)
+        int valX = peakX, valZ = peakZ, valH = peakH;
+        double bestValScore = -1.0;
+        for (int wx = 320; wx <= 2180; wx += 24) {
+            for (int wz = 320; wz <= 2180; wz += 24) {
+                var d = gen.sampleDetailV3(wx, wz);
+                if (d.regionalMassif() >= 0.45 && (d.valleyDepth() >= 16.0 || d.passMultiplier() <= 0.58)) {
+                    double score = d.valleyDepth() + (1.0 - d.passMultiplier()) * 40.0;
+                    if (score > bestValScore) {
+                        bestValScore = score;
+                        valX = wx;
+                        valZ = wz;
+                        valH = gen.computeHeight(wx, wz);
+                    }
+                }
+            }
+        }
+        // Aim valley camera toward a clear corridor ~60 blocks out where terrain stays low while flanks rise
+        int lookValX = valX + 60, lookValZ = valZ, bestCorridorH = Integer.MAX_VALUE;
+        for (int a = 0; a < 16; a++) {
+            double ang = a * (Math.PI * 2.0 / 16.0);
+            int tx = Math.clamp((int) Math.round(valX + Math.cos(ang) * 56.0), 260, 2240);
+            int tz = Math.clamp((int) Math.round(valZ + Math.sin(ang) * 56.0), 260, 2240);
+            int h = gen.computeHeight(tx, tz);
+            if (h < bestCorridorH) {
+                bestCorridorH = h;
+                lookValX = tx;
+                lookValZ = tz;
+            }
+        }
+        float valYaw = yawToward(lookValX - valX, lookValZ - valZ);
+
+        // 5. Find scenic INLAND river channel (strictly non-ocean biome with dry grassy banks on BOTH sides)
+        int rivX = 1250, rivZ = 1250;
+        double bestRivScore = Double.MAX_VALUE;
+        for (int wx = 320; wx <= 2180; wx += 16) {
+            for (int wz = 320; wz <= 2180; wz += 16) {
+                var climate = gen.getClimateSampler().sample(wx, wz);
+                if (climate.continentalness() < 0.08) continue;
+                var biome = gen.getBiomeSampler().getBiome(climate);
+                if ("ocean".equals(biome.getId())) continue;
+                var d = gen.sampleDetailV3(wx, wz);
+                if (!d.insideRiverChannel() || d.riverStrength() < 0.70) continue;
+                if (gen.computeHeight(wx, wz) > TerrainGenerator.SEA_LEVEL - 3) continue;
+
+                // Confirm dry banks (>= SEA_LEVEL + 2) exist on opposite sides within 28 blocks
+                int drySides = 0;
+                int[][] card = {{26, 0}, {-26, 0}, {0, 26}, {0, -26}};
+                for (int[] c : card) {
+                    if (gen.computeHeight(wx + c[0], wz + c[1]) >= TerrainGenerator.SEA_LEVEL + 2) {
+                        drySides++;
+                    }
+                }
+                if (drySides < 2) continue;
+
+                double score = d.riverChannelDistance() * 1000.0 + Math.abs(drySides - 2) * 5.0;
+                if (score < bestRivScore) {
+                    bestRivScore = score;
+                    rivX = wx;
+                    rivZ = wz;
+                }
+            }
+        }
+        // Orient river camera downstream along neighboring river channel column
+        int rivNextX = rivX + 24, rivNextZ = rivZ;
+        for (int a = 0; a < 24; a++) {
+            double ang = a * (Math.PI * 2.0 / 24.0);
+            int tx = Math.clamp((int) Math.round(rivX + Math.cos(ang) * 40.0), 300, 2200);
+            int tz = Math.clamp((int) Math.round(rivZ + Math.sin(ang) * 40.0), 300, 2200);
+            if (gen.computeHeight(tx, tz) <= TerrainGenerator.SEA_LEVEL - 2 && gen.sampleDetailV3(tx, tz).insideRiverChannel()) {
+                rivNextX = tx;
+                rivNextZ = tz;
+                break;
+            }
+        }
+        float rivYaw = yawToward(rivNextX - rivX, rivNextZ - rivZ);
+
+        // 6. Summit flank overlook looking slightly across connected ridge & valley
+        float summitCamX = peakX + (float) Math.cos(Math.toRadians(rangeYaw + 110.0)) * 92.0f;
+        float summitCamZ = peakZ + (float) Math.sin(Math.toRadians(rangeYaw + 110.0)) * 92.0f;
+        float summitYaw = yawToward(peakX - summitCamX, peakZ - summitCamZ);
+
+        return List.of(
+            new Viewpoint("v3_01_mountain_range", "Sweeping V3 mountain range & connected ridgeline (peak Y=" + peakH + ")",
+                vistaX + 0.5f, rangeCamY, vistaZ + 0.5f, rangeYaw, 4.0f, 4600.0),
+            new Viewpoint("v3_02_massif_summit", "Broad massif summit & rocky alpine strata (peak Y=" + peakH + ")",
+                summitCamX, peakH + 12.0f, summitCamZ, summitYaw, 8.0f, 4200.0),
+            new Viewpoint("v3_03_foothills_transition", "Gradual foothills rising into upper mountain slopes",
+                footX + 0.5f, footH + 18.0f, footZ + 0.5f, footYaw, -4.0f, 5200.0),
+            new Viewpoint("v3_04_valley_pass", "Deep alpine valley & mountain pass flanked by ridges",
+                valX + 0.5f, valH + 26.0f, valZ + 0.5f, valYaw, 8.0f, 5000.0),
+            new Viewpoint("v3_05_interior_river", "Winding interior river meandering through lowlands",
+                rivX + 0.5f, TerrainGenerator.SEA_LEVEL + 18.0f, rivZ + 0.5f, rivYaw, 18.0f, 5800.0),
+            new Viewpoint("v3_06_aerial_overview", "High aerial overview of mountain massif & breadth",
+                vistaX + 0.5f, Math.max(peakH + 58.0f, 224.0f), vistaZ + 0.5f, rangeYaw, 26.0f, 4800.0)
+        );
     }
 
     /**

@@ -1,7 +1,11 @@
 package com.mcjournal;
 
 import com.mcjournal.block.BlockState;
+import com.mcjournal.noise.NoiseConfig;
 import com.mcjournal.world.WorldBounds;
+import com.mcjournal.world.biome.BiomeRegistry;
+import com.mcjournal.world.structure.StructureRegistry;
+import com.mcjournal.world.terrain.TerrainModifierPipeline;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -25,8 +29,37 @@ public class ChunkGenerator {
     }
 
     public ChunkGenerator(long seed, ChunkPersistence persistence, WorldBounds bounds) {
+        this(seed, persistence, bounds, (TerrainGenerator) null);
+    }
+
+    /**
+     * Configuration seam allowing callers to supply independent surface and underground noise configs.
+     */
+    public ChunkGenerator(long seed, ChunkPersistence persistence, WorldBounds bounds,
+                          NoiseConfig surfaceNoiseConfig, NoiseConfig undergroundNoiseConfig) {
+        this(
+            seed,
+            persistence,
+            bounds,
+            new TerrainGenerator(
+                seed,
+                (bounds != null) ? bounds : WorldBounds.DEFAULT,
+                BiomeRegistry.createDefaultRegistry(),
+                TerrainModifierPipeline.empty(),
+                new StructureRegistry(),
+                surfaceNoiseConfig,
+                undergroundNoiseConfig
+            )
+        );
+    }
+
+    /**
+     * Configuration seam allowing callers to inject a pre-configured {@link TerrainGenerator}.
+     */
+    public ChunkGenerator(long seed, ChunkPersistence persistence, WorldBounds bounds,
+                          TerrainGenerator terrainGenerator) {
         this.bounds = (bounds != null) ? bounds : WorldBounds.DEFAULT;
-        this.terrainGenerator = new TerrainGenerator(seed, this.bounds);
+        this.terrainGenerator = (terrainGenerator != null) ? terrainGenerator : new TerrainGenerator(seed, this.bounds);
         this.persistence = persistence;
     }
 

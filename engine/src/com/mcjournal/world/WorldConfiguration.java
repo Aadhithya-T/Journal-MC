@@ -27,10 +27,12 @@ public record WorldConfiguration(
     public static final int DEFAULT_HEIGHT = 256;
     /** Frozen V1 legacy terrain & vegetation version (preserves pre-V1 SHA-256 baseline and existing saves). */
     public static final int LEGACY_GENERATION_VERSION = 1;
-    /** V1 milestone organic cross-chunk vegetation & biome-weighted flora generation version. */
+    /** Frozen V2 organic cross-chunk vegetation & biome-weighted flora generation version. */
     public static final int VEGETATION_GENERATION_VERSION = 2;
+    /** V3 large-scale terrain, mountain massifs, ridgelines, valleys, passes & interior rivers. */
+    public static final int TERRAIN_GENERATION_VERSION = 3;
     /** Generation version assigned to newly created worlds. */
-    public static final int CURRENT_GENERATION_VERSION = VEGETATION_GENERATION_VERSION;
+    public static final int CURRENT_GENERATION_VERSION = TERRAIN_GENERATION_VERSION;
     /**
      * Kept at {@link #LEGACY_GENERATION_VERSION} so {@code WorldBounds.DEFAULT}, legacy migrations,
      * and existing V1 tests retain exact bit-for-bit parity with pre-V1 worlds.

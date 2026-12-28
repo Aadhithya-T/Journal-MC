@@ -70,6 +70,9 @@ public class MasterTestSuite {
         // Phase 1 (Open-Source Integration): FastNoise Lite & NoiseGenerator Abstraction
         runSuite("Integration Phase 1: FastNoise Lite & Noise Abstraction", () -> FastNoiseLiteIntegrationTest.main(new String[0]));
 
+        // E2: Large-Scale Terrain & Mountain Generation (Generation Version 3)
+        runSuite("E2: Large-Scale Terrain & Mountain Generation (V3)", () -> LargeScaleTerrainV3Test.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 

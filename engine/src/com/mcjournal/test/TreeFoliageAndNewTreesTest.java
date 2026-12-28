@@ -317,7 +317,7 @@ public class TreeFoliageAndNewTreesTest {
     }
 
     private static void testWorldGenerationTreeSpecies() {
-        TerrainGenerator gen = new TerrainGenerator(987654321L, new WorldBounds(WorldConfiguration.createCurrent(987654321L)));
+        TerrainGenerator gen = new TerrainGenerator(987654321L, new WorldBounds(WorldConfiguration.createWithGenerationVersion(987654321L, WorldConfiguration.VEGETATION_GENERATION_VERSION)));
 
         int spruceLogs = 0;
         int spruceLeaves = 0;
@@ -369,7 +369,7 @@ public class TreeFoliageAndNewTreesTest {
     }
 
     private static void testBranchAxesAndConnectivityAcrossSeeds() {
-        TerrainGenerator gen = new TerrainGenerator(20261223L, new WorldBounds(WorldConfiguration.createCurrent(20261223L)));
+        TerrainGenerator gen = new TerrainGenerator(20261223L, new WorldBounds(WorldConfiguration.createWithGenerationVersion(20261223L, WorldConfiguration.VEGETATION_GENERATION_VERSION)));
         int sawDarkOakBranchX = 0;
         int sawDarkOakBranchZ = 0;
         int sawOakBranch = 0;
@@ -502,7 +502,7 @@ public class TreeFoliageAndNewTreesTest {
 
     private static void testCrossChunkBoundaryAndCornerContinuity() throws Exception {
         long seed = 20261223L;
-        TerrainGenerator gen = new TerrainGenerator(seed, new WorldBounds(WorldConfiguration.createCurrent(seed)));
+        TerrainGenerator gen = new TerrainGenerator(seed, new WorldBounds(WorldConfiguration.createWithGenerationVersion(seed, WorldConfiguration.VEGETATION_GENERATION_VERSION)));
 
         // Pick a dense forest patch (cx=84..89, cz=78..83 — or scan around spawn for forest chunks)
         int startCx = 78, startCz = 78;
@@ -585,7 +585,7 @@ public class TreeFoliageAndNewTreesTest {
     }
 
     private static void testPartialEdgeChunkIsolation() {
-        WorldBounds bounds = new WorldBounds(WorldConfiguration.createCurrent(543216789L));
+        WorldBounds bounds = new WorldBounds(WorldConfiguration.createWithGenerationVersion(543216789L, WorldConfiguration.VEGETATION_GENERATION_VERSION));
         TerrainGenerator gen = new TerrainGenerator(543216789L, bounds);
         int[][] edgeCoords = {{156, 10}, {10, 156}, {156, 156}};
         for (int[] ec : edgeCoords) {
@@ -608,7 +608,7 @@ public class TreeFoliageAndNewTreesTest {
 
     private static void testDataDrivenBiomeSpeciesAndFloraWeights() {
         BiomeRegistry reg = BiomeRegistry.createDefaultRegistry();
-        TerrainGenerator gen = new TerrainGenerator(20261223L, new WorldBounds(WorldConfiguration.createCurrent(20261223L)));
+        TerrainGenerator gen = new TerrainGenerator(20261223L, new WorldBounds(WorldConfiguration.createWithGenerationVersion(20261223L, WorldConfiguration.VEGETATION_GENERATION_VERSION)));
 
         // Plains: ONLY Oak & Birch (zero Spruce, zero Dark Oak)
         Biome plains = reg.get("plains");
@@ -688,9 +688,9 @@ public class TreeFoliageAndNewTreesTest {
     private static void testGenerationVersionCompatibilityAndPersistence() throws Exception {
         long seed = 20261223L;
         WorldConfiguration cfgV1 = WorldConfiguration.createDefault(seed);
-        WorldConfiguration cfgV2 = WorldConfiguration.createCurrent(seed);
+        WorldConfiguration cfgV2 = WorldConfiguration.createWithGenerationVersion(seed, WorldConfiguration.VEGETATION_GENERATION_VERSION);
         assert cfgV1.generationVersion() == 1 : "Legacy default generationVersion must remain 1";
-        assert cfgV2.generationVersion() == 2 : "Current new-world generationVersion must be 2";
+        assert cfgV2.generationVersion() == 2 : "V2 vegetation generationVersion must remain 2";
 
         TerrainGenerator genV1 = new TerrainGenerator(seed, new WorldBounds(cfgV1));
         TerrainGenerator genV2 = new TerrainGenerator(seed, new WorldBounds(cfgV2));
@@ -739,7 +739,7 @@ public class TreeFoliageAndNewTreesTest {
     private static void testSpawnLocatorClearanceOnV2() {
         long[] seeds = {20261223L, 12345L, 987654321L, 8847291034L};
         for (long seed : seeds) {
-            WorldBounds bounds = new WorldBounds(WorldConfiguration.createCurrent(seed));
+            WorldBounds bounds = new WorldBounds(WorldConfiguration.createWithGenerationVersion(seed, WorldConfiguration.VEGETATION_GENERATION_VERSION));
             TerrainGenerator gen = new TerrainGenerator(seed, bounds);
             SpawnLocator.SpawnPosition sp = SpawnLocator.findSafeSpawn(gen, bounds);
             assert SpawnLocator.isSafeSpawnPosition(gen, bounds, sp.x(), sp.y(), sp.z())
@@ -750,7 +750,7 @@ public class TreeFoliageAndNewTreesTest {
 
     private static void testV2CutoutMeshingAndFoliagePacking() {
         long seed = 20261223L;
-        WorldBounds bounds = new WorldBounds(WorldConfiguration.createCurrent(seed));
+        WorldBounds bounds = new WorldBounds(WorldConfiguration.createWithGenerationVersion(seed, WorldConfiguration.VEGETATION_GENERATION_VERSION));
         ChunkManager mgr = new ChunkManager(2, seed, null, bounds);
         int forestCx = 86, forestCz = 82;
         for (int cx = 40; cx <= 110; cx += 4) {
