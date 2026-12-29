@@ -1,5 +1,6 @@
 package com.mcjournal.client;
 
+import com.mcjournal.client.fauna.FaunaRenderer;
 import com.mcjournal.client.gui.FontRenderer;
 import com.mcjournal.client.gui.GuiRenderer;
 import com.mcjournal.client.gui.HudRenderer;
@@ -52,6 +53,7 @@ public class GameRenderer {
     private final AtmosphereState atmosphereState = new AtmosphereState();
     private final PrecipitationSystem precipitationSystem = new PrecipitationSystem();
     private PrecipitationRenderer precipitationRenderer;
+    private FaunaRenderer faunaRenderer;
     private com.mcjournal.ChunkManager lastPrecipCm = null;
     private final MutableEnvironment scratchEnv = new MutableEnvironment();
     private WeatherEvalContext weatherEvalContext = WeatherEvalContext.NATURAL;
@@ -94,6 +96,10 @@ public class GameRenderer {
         PrecipitationRenderer pr = new PrecipitationRenderer();
         pr.init();
         precipitationRenderer = pr;
+
+        FaunaRenderer fr = new FaunaRenderer();
+        fr.init();
+        faunaRenderer = fr;
     }
 
     public BiomeTintMap getBiomeTintMap() {
@@ -136,6 +142,10 @@ public class GameRenderer {
 
     public PrecipitationRenderer getPrecipitationRenderer() {
         return precipitationRenderer;
+    }
+
+    public FaunaRenderer getFaunaRenderer() {
+        return faunaRenderer;
     }
 
     public void setWeatherEvalContext(WeatherEvalContext evalContext) {
@@ -413,7 +423,45 @@ public class GameRenderer {
             chunkShader.setUniform("uIsCutout", 1);
             worldSession.getItemEntityManager().render(chunkShader, camera, partialTick);
 
+            chunkShader.unbind();
+            biomeTintMap.unbind(2);
+            shadowMapRenderer.unbindDepthTexture(1);
+            atlas.bind(0);
+            atlas.unbind();
+
+            // 3.5 Render Articulated Biome Fauna & Ground Contact Shadows (before water so swimmers receive Beer-Lambert optics)
+            if (faunaRenderer != null && RenderingConfig.faunaEnabled && worldSession.getFaunaSystem() != null) {
+                double todTicks = (worldSession.getWorldClock() != null)
+                        ? worldSession.getWorldClock().getTimeOfDayTicks()
+                        : (timeSystem.getWorldTimeTicks() % 24000.0);
+                float stormInt = (sampledEnv != null) ? (float) sampledEnv.stormIntensity : 0.0f;
+                faunaRenderer.render(
+                        worldSession.getFaunaSystem(),
+                        camera,
+                        frustumCuller,
+                        partialTick,
+                        todTicks,
+                        stormInt,
+                        effectiveSunDir,
+                        chunkDirectLight,
+                        chunkSkyAmbient,
+                        chunkGroundAmbient,
+                        atmosphereState.getLightningFlash(),
+                        curFogColor,
+                        curFogStart,
+                        curFogEnd,
+                        atmosphereState.getWeatherFogScale(),
+                        RenderingConfig.m2AtmosphericFogEnabled && !isUnderwater,
+                        fogOff,
+                        RenderingConfig.exposure
+                );
+            }
+
             // 4. Render Water Geometry
+            chunkShader.bind();
+            atlas.bind(0);
+            shadowMapRenderer.bindDepthTexture(1);
+            biomeTintMap.bind(2);
             chunkShader.setUniform("uIsCutout", 0);
             chunkShader.setUniform("uIsFoliage", 0);
             chunkShader.setUniform("uIsWater", 1);
@@ -570,6 +618,10 @@ public class GameRenderer {
     }
 
     public void cleanup() {
+        if (faunaRenderer != null) {
+            faunaRenderer.cleanup();
+            faunaRenderer = null;
+        }
         if (precipitationRenderer != null) {
             precipitationRenderer.cleanup();
             precipitationRenderer = null;

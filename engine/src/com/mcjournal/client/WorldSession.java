@@ -12,6 +12,8 @@ import com.mcjournal.event.*;
 import com.mcjournal.storage.WorldStorageDirectory;
 import com.mcjournal.world.biome.Biome;
 import com.mcjournal.world.context.*;
+import com.mcjournal.world.fauna.FaunaRegistry;
+import com.mcjournal.world.fauna.FaunaSystem;
 import com.mcjournal.world.landmark.LandmarkRegistry;
 import com.mcjournal.world.landmark.WorldLandmark;
 import com.mcjournal.world.time.WorldClock;
@@ -76,6 +78,9 @@ public class WorldSession implements WorldContextProvider {
     private WorldClock worldClock = new WorldClock(6000.0);
     private com.mcjournal.world.environment.RegionalWeatherModel weatherModel;
     private com.mcjournal.world.environment.EnvironmentSampler environmentSampler;
+    private FaunaSystem faunaSystem;
+    private final com.mcjournal.world.environment.MutableEnvironment faunaScratchEnv =
+            new com.mcjournal.world.environment.MutableEnvironment();
     private Player currentPlayer;
     private WorldShutdownReport lastShutdownReport;
     private String worldCreatedAt = "";
@@ -142,6 +147,10 @@ public class WorldSession implements WorldContextProvider {
 
     public com.mcjournal.world.environment.EnvironmentSampler getEnvironmentSampler() {
         return environmentSampler;
+    }
+
+    public FaunaSystem getFaunaSystem() {
+        return faunaSystem;
     }
 
     public String getWorldId() {
@@ -438,6 +447,21 @@ public class WorldSession implements WorldContextProvider {
             }
 
             this.particleManager.clear();
+            FaunaSystem newFaunaSystem = new FaunaSystem(
+                seed,
+                FaunaRegistry.createDefaultRegistry(),
+                RenderingConfig.faunaMaxEntities,
+                RenderingConfig.faunaMinSpawnRadius,
+                RenderingConfig.faunaMaxSpawnRadius,
+                RenderingConfig.faunaDespawnRadius
+            );
+            if (storageDirectory.getFaunaFile().exists()) {
+                newFaunaSystem.loadFromJson(
+                    WorldStorageDirectory.readStringSafe(storageDirectory.getFaunaFile()),
+                    metadata.getWorldId()
+                );
+            }
+            this.faunaSystem = newFaunaSystem;
             this.chunkManager = newChunkManager;
             this.weatherModel = newWeatherModel;
             this.environmentSampler = newEnvironmentSampler;
@@ -542,6 +566,24 @@ public class WorldSession implements WorldContextProvider {
         particleManager.updateAmbient(TICK_DURATION, chunkManager,
                 player.pos.x, player.pos.y + Player.EYE_HEIGHT, player.pos.z,
                 particleManager.getLastSunDirY());
+
+        // Update Biome Fauna simulation (20 TPS pure-CPU ecology, AI, weather/time reactions)
+        if (RenderingConfig.faunaEnabled && faunaSystem != null) {
+            float stormIntensity = 0.0f;
+            float windStrength = RenderingConfig.m5WindStrength;
+            double todTicks = (worldClock != null) ? worldClock.getTimeOfDayTicks() : 6000.0;
+            int currentDay = (worldClock != null) ? (int) worldClock.getDay() : 1;
+            if (environmentSampler != null && worldClock != null) {
+                environmentSampler.sample(worldClock.getTotalTicks(),
+                        player.pos.x, player.pos.y + Player.EYE_HEIGHT, player.pos.z,
+                        chunkManager, com.mcjournal.world.environment.WeatherEvalContext.NATURAL, faunaScratchEnv);
+                stormIntensity = (float) faunaScratchEnv.stormIntensity;
+                windStrength = (float) faunaScratchEnv.outdoorWindStrength;
+            }
+            faunaSystem.update(TICK_DURATION, chunkManager,
+                    player.pos.x, player.pos.y, player.pos.z,
+                    sneak, sprint, todTicks, currentDay, stormIntensity, windStrength);
+        }
     }
 
     public void prepareRender(ChunkRenderer chunkRenderer) {
@@ -581,6 +623,15 @@ public class WorldSession implements WorldContextProvider {
                 WorldStorageDirectory.writeStringAtomic(storageDirectory.getLandmarksFile(), landmarkRegistry.toJson());
             } catch (Exception e) {
                 String msg = "Failed to write landmarks.json: " + e.getMessage();
+                errors.add(msg);
+                System.err.println("[WorldSession] ERROR: " + msg);
+            }
+        }
+        if (faunaSystem != null) {
+            try {
+                WorldStorageDirectory.writeStringAtomic(storageDirectory.getFaunaFile(), faunaSystem.toJson(wid));
+            } catch (Exception e) {
+                String msg = "Failed to write fauna.json: " + e.getMessage();
                 errors.add(msg);
                 System.err.println("[WorldSession] ERROR: " + msg);
             }
@@ -639,6 +690,10 @@ public class WorldSession implements WorldContextProvider {
         }
         environmentSampler = null;
         weatherModel = null;
+        if (faunaSystem != null) {
+            faunaSystem.clear();
+            faunaSystem = null;
+        }
         currentPlayer = null;
         prevBlockX = Integer.MIN_VALUE;
         prevBlockY = Integer.MIN_VALUE;

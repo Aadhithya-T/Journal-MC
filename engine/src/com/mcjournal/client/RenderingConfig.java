@@ -111,6 +111,22 @@ public class RenderingConfig {
     public static int e5SnowMaxParticles = 750;
 
     // ==========================================
+    // 1h. BIOME FAUNA SYSTEM
+    // ==========================================
+    /** Master toggle for biome fauna simulation & rendering. */
+    public static boolean faunaEnabled = true;
+    /** Maximum active fauna entities around the player. */
+    public static int faunaMaxEntities = 140;
+    /** Minimum distance from player for new fauna spawns (blocks). */
+    public static float faunaMinSpawnRadius = 14.0f;
+    /** Maximum distance from player for new fauna spawns (blocks). */
+    public static float faunaMaxSpawnRadius = 88.0f;
+    /** Distance beyond which fauna smoothly fade out and despawn (blocks). */
+    public static float faunaDespawnRadius = 116.0f;
+    /** Toggle soft elliptical ground contact shadows under fauna. */
+    public static boolean faunaContactShadowsEnabled = true;
+
+    // ==========================================
     // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f DAY_SUN_COLOR = new Vector3f(1.08f, 1.00f, 0.90f);
