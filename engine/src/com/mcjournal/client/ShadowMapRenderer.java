@@ -180,6 +180,11 @@ public class ShadowMapRenderer {
         if (status != GL_FRAMEBUFFER_COMPLETE) {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glBindTexture(GL_TEXTURE_2D, 0);
+            glDeleteFramebuffers(fboId);
+            glDeleteTextures(depthTextureId);
+            fboId = 0;
+            depthTextureId = 0;
+            allocatedResolution = 0;
             throw new IllegalStateException("Shadow map framebuffer incomplete: status=0x" + Integer.toHexString(status));
         }
 
@@ -203,6 +208,26 @@ public class ShadowMapRenderer {
             boolean isUnderwater,
             int restoreWidth,
             int restoreHeight) {
+        return renderShadowPass(chunkRenderer, atlas, camera, rawSunDir, curTime, isUnderwater,
+                restoreWidth, restoreHeight, RenderingConfig.m5WindStrength, 1.0f);
+    }
+
+    /**
+     * Weather-aware directional shadow pass sharing the exact {@code effectiveWindStrength}
+     * with the main chunk pass so foliage shadows stay locked to swaying leaves.
+     * Does not skip the shadow pass based on weather fade (only astronomical elevation/disabled/underwater).
+     */
+    public boolean renderShadowPass(
+            ChunkRenderer chunkRenderer,
+            TextureAtlas atlas,
+            Camera camera,
+            Vector3f rawSunDir,
+            float curTime,
+            boolean isUnderwater,
+            int restoreWidth,
+            int restoreHeight,
+            float effectiveWindStrength,
+            float shadowWeatherScale) {
 
         long t0 = System.nanoTime();
         if (!RenderingConfig.m6ShadowsEnabled || isUnderwater || chunkRenderer == null || shadowShader == null) {
@@ -212,12 +237,14 @@ public class ShadowMapRenderer {
             return false;
         }
 
-        currentShadowFade = computeShadowFade(rawSunDir.y);
-        if (currentShadowFade <= 0.001f) {
+        float astroFade = computeShadowFade(rawSunDir.y);
+        if (astroFade <= 0.001f) {
+            currentShadowFade = 0.0f;
             lastShadowChunks = 0;
             lastCpuPassMs = 0.0;
             return false;
         }
+        currentShadowFade = astroFade * Math.clamp(shadowWeatherScale, 0.0f, 1.0f);
 
         ensureAllocated(RenderingConfig.m6ShadowResolution);
 
@@ -255,7 +282,7 @@ public class ShadowMapRenderer {
         shadowShader.setUniform("uLightSpaceMatrix", lightSpaceMatrix);
         shadowShader.setUniform("uTime", curTime);
         shadowShader.setUniform("uM5FoliageEnabled", RenderingConfig.m5FoliageEnabled ? 1 : 0);
-        shadowShader.setUniform("uWindStrength", RenderingConfig.m5WindStrength);
+        shadowShader.setUniform("uWindStrength", effectiveWindStrength);
         if (atlas != null) {
             atlas.bind(0);
             shadowShader.setUniform("uAtlas", 0);
@@ -335,5 +362,7 @@ public class ShadowMapRenderer {
             fboId = 0;
         }
         allocatedResolution = 0;
+        currentShadowFade = 0.0f;
+        lastShadowChunks = 0;
     }
 }

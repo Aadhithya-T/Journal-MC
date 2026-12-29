@@ -15,6 +15,11 @@ uniform float uTime;
 uniform int uStylizedSky; // 0 = M1 baseline verbatim, 1 = M2.1 stylized sky dome
 uniform int uCloudsEnabled; // 0 = off, 1 = M2.2 analytical procedural drifting clouds
 uniform int uAtmosphericFogEnabled; // 0 = M1 fog seam ramp, 1 = M2.3 matched directional horizon glow
+// E5.2b Dynamic Atmosphere uniforms (exact M2.2 clear parity at cover=0.35, overcast=0, lightning=0)
+uniform float uCloudCover;
+uniform float uOvercast;
+uniform vec2 uCloudOffset;
+uniform float uLightningFlash;
 
 out vec4 fragColor;
 
@@ -115,7 +120,11 @@ float sampleCloudDensity(vec2 uv, vec2 wind) {
 
     float detail = fbm2Cloud(warped);
     float density = detail * (0.76 + 0.46 * macro);
-    return smoothstep(0.45, 0.64, density);
+    // At neutral uCloudCover == 0.35, coverShift == 0.0 -> exact smoothstep(0.45, 0.64, density).
+    float coverShift = (uCloudCover - 0.35) * 0.28;
+    float lowEdge = clamp(0.45 - coverShift, 0.24, 0.68);
+    float highEdge = clamp(0.64 - coverShift, lowEdge + 0.16, 0.88);
+    return smoothstep(lowEdge, highEdge, density);
 }
 
 void applyM2Clouds(inout vec3 skyColor, vec3 dir, vec3 sunDir, float dayAmt, float twilightAmt, float nightAmt) {
@@ -125,7 +134,7 @@ void applyM2Clouds(inout vec3 skyColor, vec3 dir, vec3 sunDir, float dayAmt, flo
     float horizonFade = smoothstep(0.012, 0.19, height);
     // Gentle planetary curvature keeps distant clouds arching toward the horizon cleanly
     vec2 cloudUV = dir.xz / (height + 0.16);
-    vec2 wind = vec2(uTime * 0.014, uTime * 0.006);
+    vec2 wind = uCloudOffset;
 
     float density = sampleCloudDensity(cloudUV, wind);
 
@@ -134,16 +143,19 @@ void applyM2Clouds(inout vec3 skyColor, vec3 dir, vec3 sunDir, float dayAmt, flo
     float cirrusRaw = fbm2Cloud(cirrusUV * vec2(1.5, 0.75));
     float cirrusAlpha = smoothstep(0.56, 0.80, cirrusRaw) * 0.22 * (1.0 - density * 0.75);
 
-    float totalAlpha = clamp((density * 0.86 + cirrusAlpha) * horizonFade, 0.0, 0.88);
+    float maxOpacity = mix(0.88, 0.97, clamp(uOvercast, 0.0, 1.0));
+    float totalAlpha = clamp((density * mix(0.86, 0.98, clamp(uOvercast, 0.0, 1.0)) + cirrusAlpha) * horizonFade, 0.0, maxOpacity);
     if (totalAlpha <= 0.001) return;
 
     // Single-tap directional thickness sample toward sun/moon (zero ray marching)
     vec2 lightXZ = (sunDir.y >= -0.05) ? sunDir.xz : -sunDir.xz;
     vec2 lightStep = normalize(lightXZ + vec2(1e-5, 0.0)) * 0.12;
     float towardLight = sampleCloudDensity(cloudUV + lightStep, wind);
-    float litFactor = clamp(0.58 + (density - towardLight) * 1.65, 0.0, 1.0);
-    // Soft bright rims along thinner edges
-    float edgeRim = smoothstep(0.0, 0.55, 1.0 - density) * 0.35;
+    // Soft bright rims along thinner edges (softened under heavy overcast)
+    float overcastAmt = clamp(uOvercast, 0.0, 1.0);
+    float reliefScale = mix(1.65, 0.48, overcastAmt);
+    float litFactor = clamp(0.58 + (density - towardLight) * reliefScale, 0.0, 1.0);
+    float edgeRim = smoothstep(0.0, 0.55, 1.0 - density) * 0.35 * (1.0 - overcastAmt * 0.72);
     float sunDot = dot(dir, sunDir);
     float moonDot = dot(dir, -sunDir);
     float silverLining = pow(max(sunDot, 0.0), 5.0) * smoothstep(-0.12, 0.08, sunDir.y) * edgeRim;
@@ -160,16 +172,27 @@ void applyM2Clouds(inout vec3 skyColor, vec3 dir, vec3 sunDir, float dayAmt, flo
     vec3 litCol = dayLit * dayAmt + sunsetLit * twilightAmt + nightLit * nightAmt;
     vec3 shadeCol = dayShade * dayAmt + sunsetShade * twilightAmt + nightShade * nightAmt;
 
+    // Overcast & storm decks shift smoothly to cool steel-slate undersides while preserving astronomical brightness
+    vec3 overcastLit = litCol * vec3(0.56, 0.60, 0.67);
+    vec3 overcastShade = shadeCol * vec3(0.46, 0.50, 0.58);
+    litCol = mix(litCol, overcastLit, overcastAmt * 0.82);
+    shadeCol = mix(shadeCol, overcastShade, overcastAmt * 0.82);
+
     vec3 cloudColor = mix(shadeCol, litCol, clamp(litFactor + cirrusAlpha * 0.85, 0.0, 1.0));
     cloudColor += mix(vec3(0.95, 0.88, 0.72), vec3(1.45, 0.68, 0.24), twilightAmt) * silverLining * (0.65 + 0.75 * twilightAmt);
     cloudColor += vec3(0.10, 0.14, 0.24) * moonSilver * nightAmt;
 
+    // Distant sheet-lightning illumination inside cloud bellies (zero when uLightningFlash == 0)
+    if (uLightningFlash > 0.001) {
+        cloudColor += vec3(0.55, 0.68, 0.95) * (uLightningFlash * (0.28 + 0.45 * density));
+    }
+
     // Slight atmospheric perspective tinting on clouds near the horizon
-    vec3 horizonHaze = mix(uHorizonColor, uHorizonWarmColor, pow(max(dot(normalize(dir.xz + vec2(1e-5, 0.0)), normalize(sunDir.xz + vec2(1e-5, 0.0))) * 0.5 + 0.5, 0.0), 2.2) * twilightAmt * 0.55);
+    vec3 horizonHaze = mix(uHorizonColor, uHorizonWarmColor, pow(max(dot(normalize(dir.xz + vec2(1e-5, 0.0)), normalize(sunDir.xz + vec2(1e-5, 0.0))) * 0.5 + 0.5, 0.0), 2.2) * twilightAmt * 0.55 * (1.0 - overcastAmt * 0.75));
     cloudColor = mix(horizonHaze, cloudColor, smoothstep(0.02, 0.28, height));
 
     // Subtle attenuation at night keeps stars and Milky Way clear behind wispy night clouds
-    float nightFade = mix(1.0, 0.36, nightAmt);
+    float nightFade = mix(1.0, mix(0.36, 0.82, overcastAmt), nightAmt);
     skyColor = mix(skyColor, cloudColor, totalAlpha * nightFade);
 }
 
@@ -330,7 +353,8 @@ vec3 renderM2StylizedSky(vec3 dir, vec3 sunDir) {
 
     // 3. Natural Night Sky: Subtle Milky Way Ribbon & Two-Tier Pinpoint Multi-Spectral Stars
     // Stars fade in strictly after sun dips below horizon (zero sunset stars).
-    float starFade = smoothstep(0.02, -0.22, sunElev);
+    float overcastVeil = 1.0 - clamp(uOvercast, 0.0, 1.0) * 0.90;
+    float starFade = smoothstep(0.02, -0.22, sunElev) * overcastVeil;
     if (starFade > 0.001 && height > 0.01) {
         float horizonExtinction = smoothstep(0.03, 0.24, h);
         float moonGlareFade = 1.0 - 0.82 * smoothstep(0.86, 0.99, moonDot) * smoothstep(-0.05, 0.12, moonDir.y);
@@ -358,7 +382,7 @@ vec3 renderM2StylizedSky(vec3 dir, vec3 sunDir) {
     }
 
     // 4. Stylized Sun Disc (anti-aliased voxel-friendly square with warm rim & layered corona)
-    float sunVis = smoothstep(-0.10, 0.04, sunElev);
+    float sunVis = smoothstep(-0.10, 0.04, sunElev) * (1.0 - clamp(uOvercast, 0.0, 1.0) * 0.78);
     if (sunVis > 0.001 && sunDot > 0.25) {
         float sunAngle = acos(clamp(sunDot, -1.0, 1.0));
         vec3 sunRight, sunUp;
@@ -385,7 +409,7 @@ vec3 renderM2StylizedSky(vec3 dir, vec3 sunDir) {
     }
 
     // 5. Stylized Moon Disc (anti-aliased square with subtle lunar maria & cool silvery halo)
-    float moonVis = smoothstep(-0.08, 0.08, moonDir.y) * smoothstep(0.28, -0.02, sunElev);
+    float moonVis = smoothstep(-0.08, 0.08, moonDir.y) * smoothstep(0.28, -0.02, sunElev) * (1.0 - clamp(uOvercast, 0.0, 1.0) * 0.78);
     if (moonVis > 0.001 && moonDot > 0.35) {
         float moonAngle = acos(clamp(moonDot, -1.0, 1.0));
         vec3 moonRight, moonUp;
@@ -428,6 +452,11 @@ void main() {
         float twilightAmt = smoothstep(-0.22, 0.05, sunElev) * (1.0 - smoothstep(0.08, 0.38, sunElev));
         float nightAmt = 1.0 - smoothstep(-0.22, 0.02, sunElev);
         applyM2Clouds(skyColor, dir, sunDir, dayAmt, twilightAmt, nightAmt);
+    }
+
+    // Distant sheet-lightning sky flash (strictly zero when uLightningFlash == 0)
+    if (uLightningFlash > 0.001) {
+        skyColor += vec3(0.32, 0.42, 0.68) * (uLightningFlash * smoothstep(-0.05, 0.45, dir.y));
     }
 
     // Match chunk_fragment.glsl exposure + extended Reinhard tone mapping (W = 1.8) + gamma

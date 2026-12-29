@@ -90,6 +90,27 @@ public class RenderingConfig {
     public static float m8ParticleRadius = 18.0f;
 
     // ==========================================
+    // 1f. E5.2 WEATHER & ATMOSPHERE VALIDATION SWITCH
+    // ==========================================
+    /**
+     * Temporary validation switch for comparing E5.2 dynamic atmosphere against the V5 baseline.
+     * Not intended as a permanent parallel rendering architecture.
+     */
+    public static boolean e5WeatherAtmosphereEnabled = true;
+
+    // ==========================================
+    // 1g. E5.3 PRECIPITATION PARTICLES (TUNABLE BENCHMARK TARGETS)
+    // ==========================================
+    /** Master validation toggle for E5.3 precipitation particles (false preserves exact E5.2 parity). */
+    public static boolean e5PrecipitationEnabled = true;
+    /** Initial rain/storm benchmark cap (to be tuned visually at 800/1200/1600/2400 in E5.3b). */
+    public static int e5RainMaxParticles = 1600;
+    /** Initial sleet benchmark cap. */
+    public static int e5SleetMaxParticles = 1000;
+    /** Initial snow benchmark cap. */
+    public static int e5SnowMaxParticles = 750;
+
+    // ==========================================
     // 2. DAYLIGHT BASELINE ILLUMINATION (M1 BASELINE — UNTOUCHED)
     // ==========================================
     public static final Vector3f DAY_SUN_COLOR = new Vector3f(1.08f, 1.00f, 0.90f);

@@ -117,6 +117,9 @@ public class VisualCaptureHarness {
         boolean e3Suite = false;
         boolean e4Suite = false;
         boolean v5Suite = false;
+        boolean e52bSuite = false;
+        Boolean e5WeatherOverride = null;
+        String weatherOverrideArg = null;
         int genVersion = WorldConfiguration.CURRENT_GENERATION_VERSION;
         int benchRuns = 1;
         float fixedAnimTime = 0.0f;
@@ -164,6 +167,12 @@ public class VisualCaptureHarness {
                 e4Suite = true;
             } else if ("--v5-suite".equalsIgnoreCase(arg)) {
                 v5Suite = true;
+            } else if ("--e52b-suite".equalsIgnoreCase(arg)) {
+                e52bSuite = true;
+            } else if ("--e5-weather".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                e5WeatherOverride = parseToggle(args[++i], "--e5-weather");
+            } else if ("--weather".equalsIgnoreCase(arg) && i + 1 < args.length) {
+                weatherOverrideArg = args[++i];
             } else if ("--gen-version".equalsIgnoreCase(arg) && i + 1 < args.length) {
                 genVersion = Math.max(1, Integer.parseInt(args[++i]));
             } else if ("--bench-runs".equalsIgnoreCase(arg) && i + 1 < args.length) {
@@ -221,6 +230,7 @@ public class VisualCaptureHarness {
         boolean prevM7Sky = RenderingConfig.m7SkyVisibilityEnabled;
         boolean prevM8Particles = RenderingConfig.m8AmbientParticlesEnabled;
         int prevM8Density = RenderingConfig.m8ParticleDensity;
+        boolean prevE5Weather = RenderingConfig.e5WeatherAtmosphereEnabled;
         int prevShadowRes = RenderingConfig.m6ShadowResolution;
         float prevShadowDist = RenderingConfig.m6ShadowDistance;
         float prevShadowStrength = RenderingConfig.m6ShadowStrength;
@@ -261,6 +271,9 @@ public class VisualCaptureHarness {
         if (m8DensityOverride != null) {
             RenderingConfig.m8ParticleDensity = m8DensityOverride;
         }
+        if (e5WeatherOverride != null) {
+            RenderingConfig.e5WeatherAtmosphereEnabled = e5WeatherOverride;
+        }
         if (shadowResOverride != null) {
             RenderingConfig.m6ShadowResolution = shadowResOverride;
         }
@@ -295,13 +308,16 @@ public class VisualCaptureHarness {
             + " | m7Sky=" + RenderingConfig.m7SkyVisibilityEnabled
             + " | m8Particles=" + RenderingConfig.m8AmbientParticlesEnabled
             + "(den=" + RenderingConfig.m8ParticleDensity + ")"
+            + " | e5Weather=" + RenderingConfig.e5WeatherAtmosphereEnabled
+            + (weatherOverrideArg != null ? "(" + weatherOverrideArg + ")" : "")
             + " | genVersion=" + genVersion
             + " | benchRuns=" + benchRuns
-            + (v5Suite ? " | suite=V5" : e4Suite ? " | suite=E4" : e3Suite ? " | suite=E3" : v3Suite ? " | suite=V3" : v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
+            + (e52bSuite ? " | suite=E5.2b" : v5Suite ? " | suite=V5" : e4Suite ? " | suite=E4" : e3Suite ? " | suite=E3" : v3Suite ? " | suite=V3" : v2Suite ? " | suite=V2" : v1Suite ? " | suite=V1" : m8Suite ? " | suite=M8" : m7Suite ? " | suite=M7" : m6Suite ? " | suite=M6" : m5Suite ? " | suite=M5" : m4Suite ? " | suite=M4" : " | suite=canonical"));
         System.out.println("=========================================================================");
 
         // Discover viewpoints deterministically using TerrainGenerator
-        List<Viewpoint> viewpoints = v5Suite ? resolveV5Viewpoints()
+        List<Viewpoint> viewpoints = e52bSuite ? resolveE52bViewpoints()
+            : v5Suite ? resolveV5Viewpoints()
             : e4Suite ? resolveE4Viewpoints()
             : e3Suite ? resolveE3Viewpoints()
             : v3Suite ? resolveV3Viewpoints()
@@ -416,6 +432,8 @@ public class VisualCaptureHarness {
             Map<String, BufferedImage> run1Images = new LinkedHashMap<>();
 
             for (Viewpoint vp : viewpoints) {
+                com.mcjournal.world.environment.WeatherEvalContext wCtx = resolveWeatherContext(weatherOverrideArg, vp.id, e52bSuite);
+                renderer.setWeatherEvalContext(wCtx);
                 ShotStats st = captureViewpoint(
                     vp, session, renderer, timeSystem, player, camera, screenManager, window, input, settings,
                     outDir, run1Images, benchRuns
@@ -514,6 +532,7 @@ public class VisualCaptureHarness {
             RenderingConfig.m7SkyVisibilityEnabled = prevM7Sky;
             RenderingConfig.m8AmbientParticlesEnabled = prevM8Particles;
             RenderingConfig.m8ParticleDensity = prevM8Density;
+            RenderingConfig.e5WeatherAtmosphereEnabled = prevE5Weather;
             RenderingConfig.m6ShadowResolution = prevShadowRes;
             RenderingConfig.m6ShadowDistance = prevShadowDist;
             RenderingConfig.m6ShadowStrength = prevShadowStrength;
@@ -1200,6 +1219,92 @@ public class VisualCaptureHarness {
                 valleySpot[0] + 0.5f, valleyH + 12.0f, valleySpot[1] + 0.5f, 45.0f, 10.0f, 5600.0),
             new Viewpoint("e3_06_driftcoast", "Driftcoast sandy coastal transition zone (Y=" + coastH + ")",
                 coastSpot[0] + 0.5f, Math.max(coastH, TerrainGenerator.SEA_LEVEL) + 14.0f, coastSpot[1] + 0.5f, 160.0f, 14.0f, 5800.0)
+        );
+    }
+
+    private static com.mcjournal.world.environment.WeatherEvalContext resolveWeatherContext(
+            String cliWeather, String vpId, boolean e52bSuite) {
+        String key = (cliWeather != null && !cliWeather.isBlank()) ? cliWeather.trim().toLowerCase(java.util.Locale.ROOT) : null;
+        if (key == null && e52bSuite) {
+            if (vpId.contains("_clear")) key = "clear";
+            else if (vpId.contains("_overcast")) key = "overcast";
+            else if (vpId.contains("_storm")) key = "storm";
+            else if (vpId.contains("_lightning")) key = "lightning";
+            else if (vpId.contains("_mist") || vpId.contains("valley")) key = "mist";
+            else if (vpId.contains("mountain")) key = "overcast";
+        }
+        if (key == null || "natural".equals(key)) return com.mcjournal.world.environment.WeatherEvalContext.NATURAL;
+        return switch (key) {
+            case "clear" -> com.mcjournal.world.environment.WeatherEvalContext.ofOverride(com.mcjournal.world.environment.WeatherOverride.CLEAR);
+            case "partly" -> com.mcjournal.world.environment.WeatherEvalContext.ofOverride(com.mcjournal.world.environment.WeatherOverride.PARTLY_CLOUDY);
+            case "overcast" -> com.mcjournal.world.environment.WeatherEvalContext.ofOverride(com.mcjournal.world.environment.WeatherOverride.OVERCAST);
+            case "mist" -> com.mcjournal.world.environment.WeatherEvalContext.ofOverride(com.mcjournal.world.environment.WeatherOverride.MIST);
+            case "rain" -> com.mcjournal.world.environment.WeatherEvalContext.ofOverride(com.mcjournal.world.environment.WeatherOverride.RAIN);
+            case "snow" -> com.mcjournal.world.environment.WeatherEvalContext.ofOverride(com.mcjournal.world.environment.WeatherOverride.SNOW);
+            case "storm" -> com.mcjournal.world.environment.WeatherEvalContext.ofOverride(com.mcjournal.world.environment.WeatherOverride.STORM);
+            case "lightning" -> com.mcjournal.world.environment.WeatherEvalContext.ofOverride(com.mcjournal.world.environment.WeatherOverride.LIGHTNING);
+            default -> com.mcjournal.world.environment.WeatherEvalContext.NATURAL;
+        };
+    }
+
+    /**
+     * E5.2b dynamic atmosphere verification suite (V5 world):
+     * clear, overcast, storm clouds, lightning, sunset (clear/overcast), night (clear/overcast),
+     * cave under lightning, underwater under storm, mountain haze, valley mist, and water reflection sync.
+     */
+    private static List<Viewpoint> resolveE52bViewpoints() {
+        WorldBounds v5Bounds = new WorldBounds(
+            WorldConfiguration.createWithGenerationVersion(SEED, WorldConfiguration.HYBRID_TERRAIN_GENERATION_VERSION));
+        TerrainGenerator gen = new TerrainGenerator(SEED, v5Bounds);
+
+        int[] plainsSpot = findE4BiomeInteriorSpot(gen, "plains", 64, 80, 0.0);
+        int plainsH = gen.computeHeight(plainsSpot[0], plainsSpot[1]);
+        float plainsYaw = yawTowardBiomeCenter(gen, "plains", plainsSpot[0], plainsSpot[1], 64);
+
+        int[] oceanSpot = findE4BiomeInteriorSpot(gen, "ocean", 40, 60, 0.0);
+        float oceanYaw = yawTowardBiomeCenter(gen, "driftcoast", oceanSpot[0], oceanSpot[1], 64);
+        int[] deepOceanSpot = findE4BiomeInteriorSpot(gen, "ocean", 32, TerrainGenerator.SEA_LEVEL - 8, 0.0);
+
+        int[] skyPeak = findE3BiomeSpot(gen, "mountains", 150, 225, 1250, 1250);
+        int[] skyBase = findHigherOrLowerLook(gen, skyPeak[0], skyPeak[1], true, 120);
+        int skyBaseH = gen.computeHeight(skyBase[0], skyBase[1]);
+        float skyYaw = yawToward(skyPeak[0] - skyBase[0], skyPeak[1] - skyBase[1]);
+
+        int[] valleySpot = findE4BiomeInteriorSpot(gen, "lantern_valley", 64, 92, 0.0);
+        int valleyH = gen.computeHeight(valleySpot[0], valleySpot[1]);
+        float valleyYaw = yawTowardBiomeCenter(gen, "lantern_valley", valleySpot[0], valleySpot[1], 48);
+
+        int[] deepCave = findDeepCaveSpot(gen, EngineConstants.DEFAULT_SPAWN_X, EngineConstants.DEFAULT_SPAWN_Z, 480);
+
+        return List.of(
+            new Viewpoint("e52b_01_clear_plains", "E5.2b Clear plains & sky",
+                plainsSpot[0] + 0.5f, plainsH + 10.0f, plainsSpot[1] + 0.5f, plainsYaw, -12.0f, 5200.0),
+            new Viewpoint("e52b_02_overcast_plains", "E5.2b Overcast plains & sky",
+                plainsSpot[0] + 0.5f, plainsH + 10.0f, plainsSpot[1] + 0.5f, plainsYaw, -12.0f, 5200.0),
+            new Viewpoint("e52b_03_storm_clouds", "E5.2b Storm cloud deck",
+                plainsSpot[0] + 0.5f, plainsH + 10.0f, plainsSpot[1] + 0.5f, plainsYaw, -12.0f, 5200.0),
+            new Viewpoint("e52b_04_lightning_open", "E5.2b Distant lightning flash (open)",
+                plainsSpot[0] + 0.5f, plainsH + 10.0f, plainsSpot[1] + 0.5f, plainsYaw, -12.0f, 5200.0),
+            new Viewpoint("e52b_05_sunset_clear", "E5.2b Sunset clear",
+                plainsSpot[0] + 0.5f, plainsH + 10.0f, plainsSpot[1] + 0.5f, plainsYaw, -6.0f, 12150.0),
+            new Viewpoint("e52b_06_sunset_overcast", "E5.2b Sunset overcast",
+                plainsSpot[0] + 0.5f, plainsH + 10.0f, plainsSpot[1] + 0.5f, plainsYaw, -6.0f, 12150.0),
+            new Viewpoint("e52b_07_night_clear", "E5.2b Night clear stars & Milky Way",
+                plainsSpot[0] + 0.5f, plainsH + 10.0f, plainsSpot[1] + 0.5f, plainsYaw, -18.0f, 18000.0),
+            new Viewpoint("e52b_08_night_overcast", "E5.2b Night overcast veiled sky",
+                plainsSpot[0] + 0.5f, plainsH + 10.0f, plainsSpot[1] + 0.5f, plainsYaw, -18.0f, 18000.0),
+            new Viewpoint("e52b_09_cave_lightning", "E5.2b Deep cave under lightning (must stay dark)",
+                deepCave[0] + 0.5f, deepCave[1] + 1.6f, deepCave[2] + 0.5f, deepCave[3], 4.0f, 5200.0),
+            new Viewpoint("e52b_10_underwater_storm", "E5.2b Underwater under storm (fog preserved)",
+                deepOceanSpot[0] + 0.5f, TerrainGenerator.SEA_LEVEL - 3.0f, deepOceanSpot[1] + 0.5f, oceanYaw, 6.0f, 5200.0),
+            new Viewpoint("e52b_11_mountain_haze", "E5.2b Mountain alpine haze (overcast)",
+                skyBase[0] + 0.5f, Math.max(skyBaseH, 88) + 28.0f, skyBase[1] + 0.5f, skyYaw, 4.0f, 4700.0),
+            new Viewpoint("e52b_12_valley_mist", "E5.2b Lantern Valley low mist",
+                valleySpot[0] + 0.5f, valleyH + 11.0f, valleySpot[1] + 0.5f, valleyYaw, 10.0f, 5600.0),
+            new Viewpoint("e52b_13_water_clear", "E5.2b Ocean water reflection (clear)",
+                oceanSpot[0] + 0.5f, TerrainGenerator.SEA_LEVEL + 16.0f, oceanSpot[1] + 0.5f, oceanYaw, 10.0f, 5300.0),
+            new Viewpoint("e52b_14_water_overcast", "E5.2b Ocean water reflection (overcast)",
+                oceanSpot[0] + 0.5f, TerrainGenerator.SEA_LEVEL + 16.0f, oceanSpot[1] + 0.5f, oceanYaw, 10.0f, 5300.0)
         );
     }
 
@@ -2408,6 +2513,16 @@ public class VisualCaptureHarness {
                 pm != null ? pm.getLastAmbientDrawCalls() : 0,
                 pm != null ? (pm.getLastAmbientUpdateNanos() / 1_000_000.0) : 0.0,
                 sunDir.y);
+            AtmosphereState atm = renderer.getAtmosphereState();
+            if (Math.abs(renderer.getLastMainWind() - renderer.getLastShadowWind()) > 1e-6f) {
+                throw new IllegalStateException("Main/shadow wind mismatch: main=" + renderer.getLastMainWind() + " shadow=" + renderer.getLastShadowWind());
+            }
+            if (RenderingConfig.e5WeatherAtmosphereEnabled || vp.id.startsWith("e52b_")) {
+                System.out.printf("         [E5.2b] cover=%.2f over=%.2f stm=%.2f mist=%.2f haze=%.2f fogS=%.2f wind=%.2f(sync=OK) lt=%.2f cOff=(%.3f,%.3f)%n",
+                    atm.getCloudCover(), atm.getOvercast(), atm.getStorm(), atm.getMistStrength(),
+                    atm.getMountainHaze(), atm.getWeatherFogScale(), atm.getEffectiveWindStrength(),
+                    atm.getLightningFlash(), atm.getCloudOffsetX(), atm.getCloudOffsetZ());
+            }
         }
 
         return new ShotStats(

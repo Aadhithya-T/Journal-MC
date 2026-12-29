@@ -74,6 +74,8 @@ public class WorldSession implements WorldContextProvider {
     private WorldStorageDirectory storageDirectory;
     private LandmarkRegistry landmarkRegistry;
     private WorldClock worldClock = new WorldClock(6000.0);
+    private com.mcjournal.world.environment.RegionalWeatherModel weatherModel;
+    private com.mcjournal.world.environment.EnvironmentSampler environmentSampler;
     private Player currentPlayer;
     private WorldShutdownReport lastShutdownReport;
     private String worldCreatedAt = "";
@@ -132,6 +134,14 @@ public class WorldSession implements WorldContextProvider {
 
     public WorldClock getWorldClock() {
         return worldClock;
+    }
+
+    public com.mcjournal.world.environment.RegionalWeatherModel getWeatherModel() {
+        return weatherModel;
+    }
+
+    public com.mcjournal.world.environment.EnvironmentSampler getEnvironmentSampler() {
+        return environmentSampler;
     }
 
     public String getWorldId() {
@@ -208,6 +218,19 @@ public class WorldSession implements WorldContextProvider {
                 player, camera, chunkRenderer, settings, atmosphericSystem);
     }
 
+    /**
+     * Enters a world session, initializing chunks, weather, and environment sampling.
+     *
+     * <p><strong>Precondition:</strong> Callers switching away from an already-active world on this
+     * {@code WorldSession} must invoke {@link #saveAndQuit(Player, double)} first; direct world
+     * switching without {@code saveAndQuit()} is a pre-existing unsafe path.</p>
+     *
+     * <p>If initialization fails after creating the new {@link ChunkManager},
+     * {@link com.mcjournal.world.environment.RegionalWeatherModel}, or
+     * {@link com.mcjournal.world.environment.EnvironmentSampler}, those newly created resources
+     * are shut down and discarded without attaching them to this session or disturbing any
+     * previously held session references.</p>
+     */
     public void enterWorld(File savesDir, long seed, String worldName, String biome, WorldSaveManager.SavedWorld existingSave,
                            Player player, Camera camera, ChunkRenderer chunkRenderer,
                            GameSettings settings, AtmosphericTimeSystem atmosphericSystem) {
@@ -279,134 +302,160 @@ public class WorldSession implements WorldContextProvider {
         this.blockPlacementManager.setWorldId(metadata.getWorldId());
         this.itemEntityManager.setWorldId(metadata.getWorldId());
 
-        this.chunkManager = new ChunkManager(settings.renderDistance, seed, worldDir, worldBounds);
+        ChunkManager newChunkManager = null;
+        com.mcjournal.world.environment.RegionalWeatherModel newWeatherModel = null;
+        com.mcjournal.world.environment.EnvironmentSampler newEnvironmentSampler = null;
+        boolean committed = false;
+        try {
+            newChunkManager = new ChunkManager(settings.renderDistance, seed, worldDir, worldBounds);
+            newWeatherModel = new com.mcjournal.world.environment.RegionalWeatherModel(seed);
+            newEnvironmentSampler = new com.mcjournal.world.environment.EnvironmentSampler(
+                newWeatherModel, newChunkManager.getGenerator(), worldBounds
+            );
 
-        // 1. If loading an existing save, apply all persisted voxel block changes
-        if (existingSave != null) {
-            Map<String, com.mcjournal.block.BlockState> deltas = existingSave.getBlockStateDeltas();
-            if (deltas != null && !deltas.isEmpty()) {
-                System.out.println("[WorldSession] Restoring " + deltas.size() + " modified world block states from save file...");
-                chunkManager.applyModifiedBlockStates(deltas);
-            }
-        }
-
-        // 2. Clear previous GPU meshes and synchronously load initial spawn chunk neighborhood
-        if (chunkRenderer != null) {
-            chunkRenderer.cleanup();
-        }
-        int defaultSpawnX = worldConfig.spawnX();
-        int defaultSpawnY = worldConfig.spawnY();
-        int defaultSpawnZ = worldConfig.spawnZ();
-
-        // Terrain-aware safe spawn resolution for fresh world initialization
-        if (existingSave == null) {
-            com.mcjournal.world.terrain.SpawnLocator.SpawnPosition safeSpawn =
-                com.mcjournal.world.terrain.SpawnLocator.findSafeSpawn(chunkManager.getGenerator(), worldBounds);
-            defaultSpawnX = safeSpawn.x();
-            defaultSpawnY = safeSpawn.y();
-            defaultSpawnZ = safeSpawn.z();
-        }
-
-        float targetPlayerX = (existingSave != null ? existingSave.playerX : defaultSpawnX + 0.5f);
-        float targetPlayerY = (existingSave != null ? existingSave.playerY : (float) defaultSpawnY);
-        float targetPlayerZ = (existingSave != null ? existingSave.playerZ : defaultSpawnZ + 0.5f);
-
-        // Validate spawn coordinates against world bounds using complete player AABB
-        if (!worldBounds.isPlayerAABBInsideWorld(targetPlayerX, targetPlayerY, targetPlayerZ)) {
-            targetPlayerX = defaultSpawnX;
-            targetPlayerY = defaultSpawnY;
-            targetPlayerZ = defaultSpawnZ;
-        }
-
-        int spawnCx = Math.floorDiv((int) targetPlayerX, 16);
-        int spawnCz = Math.floorDiv((int) targetPlayerZ, 16);
-        chunkManager.waitForInitialChunks(spawnCx, spawnCz, 3); // 7x7 core chunks generated & meshed
-
-        // Upload initial spawn meshes to GPU
-        if (chunkRenderer != null) {
-            ChunkPos uploadPos;
-            while ((uploadPos = chunkManager.pollPendingMeshUpload()) != null) {
-                ChunkMeshBuilder.MeshData mesh = chunkManager.getChunkMesh(uploadPos);
-                if (mesh != null) {
-                    chunkRenderer.uploadChunkMesh(uploadPos, mesh);
-                    chunkManager.markGpuLoaded(uploadPos);
+            // 1. If loading an existing save, apply all persisted voxel block changes
+            if (existingSave != null) {
+                Map<String, com.mcjournal.block.BlockState> deltas = existingSave.getBlockStateDeltas();
+                if (deltas != null && !deltas.isEmpty()) {
+                    System.out.println("[WorldSession] Restoring " + deltas.size() + " modified world block states from save file...");
+                    newChunkManager.applyModifiedBlockStates(deltas);
                 }
             }
-        }
 
-        // 3. Restore or compute player spawn position, stats & time of day
-        if (existingSave != null) {
-            if (atmosphericSystem != null) {
-                atmosphericSystem.setWorldTimeTicks(existingSave.worldTime);
+            // 2. Clear previous GPU meshes and synchronously load initial spawn chunk neighborhood
+            if (chunkRenderer != null) {
+                chunkRenderer.cleanup();
             }
-            float px = existingSave.playerX;
-            float py = existingSave.playerY;
-            float pz = existingSave.playerZ;
+            int defaultSpawnX = worldConfig.spawnX();
+            int defaultSpawnY = worldConfig.spawnY();
+            int defaultSpawnZ = worldConfig.spawnZ();
 
-            // Validate complete player AABB against loaded world configuration
-            if (!worldBounds.isPlayerAABBInsideWorld(px, py, pz)) {
-                System.out.println("[WorldSession] Saved player AABB at (" + px + ", " + py + ", " + pz + ") extends outside world bounds! Relocating to spawn (" + defaultSpawnX + ", " + defaultSpawnY + ", " + defaultSpawnZ + ")...");
-                px = defaultSpawnX;
-                py = (float) defaultSpawnY;
-                pz = defaultSpawnZ;
+            // Terrain-aware safe spawn resolution for fresh world initialization
+            if (existingSave == null) {
+                com.mcjournal.world.terrain.SpawnLocator.SpawnPosition safeSpawn =
+                    com.mcjournal.world.terrain.SpawnLocator.findSafeSpawn(newChunkManager.getGenerator(), worldBounds);
+                defaultSpawnX = safeSpawn.x();
+                defaultSpawnY = safeSpawn.y();
+                defaultSpawnZ = safeSpawn.z();
             }
 
-            player.pos.set(px, py, pz);
-            player.prevPos.set(px, py, pz);
-            player.yaw = existingSave.playerYaw;
-            player.pitch = existingSave.playerPitch;
-            player.selectedSlot = Math.clamp(existingSave.selectedSlot, 0, 8);
-            if (existingSave.hotbarBlocks != null && existingSave.hotbarCounts != null) {
-                System.arraycopy(existingSave.hotbarBlocks, 0, player.hotbarBlocks, 0, 9);
-                System.arraycopy(existingSave.hotbarCounts, 0, player.hotbarCounts, 0, 9);
-                for (int i = 0; i < 9; i++) {
-                    if (Item.isLegacyTool(player.hotbarBlocks[i])) {
-                        // Safely sanitize legacy tool items from older save files
-                        player.hotbarBlocks[i] = 0;
-                        player.hotbarCounts[i] = 0;
+            float targetPlayerX = (existingSave != null ? existingSave.playerX : defaultSpawnX + 0.5f);
+            float targetPlayerY = (existingSave != null ? existingSave.playerY : (float) defaultSpawnY);
+            float targetPlayerZ = (existingSave != null ? existingSave.playerZ : defaultSpawnZ + 0.5f);
+
+            // Validate spawn coordinates against world bounds using complete player AABB
+            if (!worldBounds.isPlayerAABBInsideWorld(targetPlayerX, targetPlayerY, targetPlayerZ)) {
+                targetPlayerX = defaultSpawnX;
+                targetPlayerY = defaultSpawnY;
+                targetPlayerZ = defaultSpawnZ;
+            }
+
+            int spawnCx = Math.floorDiv((int) targetPlayerX, 16);
+            int spawnCz = Math.floorDiv((int) targetPlayerZ, 16);
+            newChunkManager.waitForInitialChunks(spawnCx, spawnCz, 3); // 7x7 core chunks generated & meshed
+
+            // Upload initial spawn meshes to GPU
+            if (chunkRenderer != null) {
+                ChunkPos uploadPos;
+                while ((uploadPos = newChunkManager.pollPendingMeshUpload()) != null) {
+                    ChunkMeshBuilder.MeshData mesh = newChunkManager.getChunkMesh(uploadPos);
+                    if (mesh != null) {
+                        chunkRenderer.uploadChunkMesh(uploadPos, mesh);
+                        newChunkManager.markGpuLoaded(uploadPos);
                     }
                 }
+            }
+
+            // 3. Restore or compute player spawn position, stats & time of day
+            if (existingSave != null) {
+                if (atmosphericSystem != null) {
+                    atmosphericSystem.setWorldTimeTicks(existingSave.worldTime);
+                }
+                float px = existingSave.playerX;
+                float py = existingSave.playerY;
+                float pz = existingSave.playerZ;
+
+                // Validate complete player AABB against loaded world configuration
+                if (!worldBounds.isPlayerAABBInsideWorld(px, py, pz)) {
+                    System.out.println("[WorldSession] Saved player AABB at (" + px + ", " + py + ", " + pz + ") extends outside world bounds! Relocating to spawn (" + defaultSpawnX + ", " + defaultSpawnY + ", " + defaultSpawnZ + ")...");
+                    px = defaultSpawnX;
+                    py = (float) defaultSpawnY;
+                    pz = defaultSpawnZ;
+                }
+
+                player.pos.set(px, py, pz);
+                player.prevPos.set(px, py, pz);
+                player.yaw = existingSave.playerYaw;
+                player.pitch = existingSave.playerPitch;
+                player.selectedSlot = Math.clamp(existingSave.selectedSlot, 0, 8);
+                if (existingSave.hotbarBlocks != null && existingSave.hotbarCounts != null) {
+                    System.arraycopy(existingSave.hotbarBlocks, 0, player.hotbarBlocks, 0, 9);
+                    System.arraycopy(existingSave.hotbarCounts, 0, player.hotbarCounts, 0, 9);
+                    for (int i = 0; i < 9; i++) {
+                        if (Item.isLegacyTool(player.hotbarBlocks[i])) {
+                            // Safely sanitize legacy tool items from older save files
+                            player.hotbarBlocks[i] = 0;
+                            player.hotbarCounts[i] = 0;
+                        }
+                    }
+                } else {
+                    Arrays.fill(player.hotbarBlocks, (byte) 0);
+                    Arrays.fill(player.hotbarCounts, 0);
+                }
+
+                player.velocity.set(0, 0, 0);
+
+                camera.setYaw(player.yaw);
+                camera.setPitch(player.pitch);
+                System.out.println("[WorldSession] 🚀 Restored player state at (" +
+                        String.format("%.1f, %.1f, %.1f", player.pos.x, player.pos.y, player.pos.z) + ", Time: " +
+                        String.format("%.0f", atmosphericSystem != null ? atmosphericSystem.getWorldTimeTicks() : 6000.0) + " ticks)!");
             } else {
+                if (atmosphericSystem != null) {
+                    atmosphericSystem.setWorldTimeTicks(6000.0); // Day 1 baseline
+                }
+
+                // Terrain-aware safe surface spawn for new world
+                float spawnX = defaultSpawnX + 0.5f;
+                float spawnY = (float) defaultSpawnY;
+                float spawnZ = defaultSpawnZ + 0.5f;
+
+                player.pos.set(spawnX, spawnY, spawnZ);
+                player.prevPos.set(spawnX, spawnY, spawnZ);
+                player.yaw = 0;
+                player.pitch = 0;
+                player.velocity.set(0, 0, 0);
+                player.selectedSlot = 0;
                 Arrays.fill(player.hotbarBlocks, (byte) 0);
                 Arrays.fill(player.hotbarCounts, 0);
+
+                camera.setYaw(0);
+                camera.setPitch(0);
+
+                // Immediately save initial state (preserves pre-existing inWorld==false timing)
+                save(player, atmosphericSystem != null ? atmosphericSystem.getWorldTimeTicks() : 6000.0);
+                System.out.println("[WorldSession] 🚀 Spawned into fresh World at Y=" + spawnY + "!");
             }
 
-            player.velocity.set(0, 0, 0);
-
-            camera.setYaw(player.yaw);
-            camera.setPitch(player.pitch);
-            System.out.println("[WorldSession] 🚀 Restored player state at (" +
-                    String.format("%.1f, %.1f, %.1f", player.pos.x, player.pos.y, player.pos.z) + ", Time: " +
-                    String.format("%.0f", atmosphericSystem != null ? atmosphericSystem.getWorldTimeTicks() : 6000.0) + " ticks)!");
-        } else {
-            if (atmosphericSystem != null) {
-                atmosphericSystem.setWorldTimeTicks(6000.0); // Day 1 baseline
+            this.particleManager.clear();
+            this.chunkManager = newChunkManager;
+            this.weatherModel = newWeatherModel;
+            this.environmentSampler = newEnvironmentSampler;
+            this.inWorld = true;
+            committed = true;
+        } finally {
+            if (!committed) {
+                newEnvironmentSampler = null;
+                newWeatherModel = null;
+                if (newChunkManager != null) {
+                    try {
+                        newChunkManager.shutdown();
+                    } catch (Throwable cleanupErr) {
+                        System.err.println("[WorldSession] ERROR: Failed to clean up partial ChunkManager: " + cleanupErr.getMessage());
+                    }
+                }
             }
-
-            // Terrain-aware safe surface spawn for new world
-            float spawnX = defaultSpawnX + 0.5f;
-            float spawnY = (float) defaultSpawnY;
-            float spawnZ = defaultSpawnZ + 0.5f;
-
-            player.pos.set(spawnX, spawnY, spawnZ);
-            player.prevPos.set(spawnX, spawnY, spawnZ);
-            player.yaw = 0;
-            player.pitch = 0;
-            player.velocity.set(0, 0, 0);
-            player.selectedSlot = 0;
-            Arrays.fill(player.hotbarBlocks, (byte) 0);
-            Arrays.fill(player.hotbarCounts, 0);
-
-            camera.setYaw(0);
-            camera.setPitch(0);
-
-            // Immediately save initial state
-            save(player, atmosphericSystem != null ? atmosphericSystem.getWorldTimeTicks() : 6000.0);
-            System.out.println("[WorldSession] 🚀 Spawned into fresh World at Y=" + spawnY + "!");
         }
-
-        this.particleManager.clear();
-        this.inWorld = true;
         EventBus.getInstance().post(new WorldLoadedEvent(
             metadata != null ? metadata.getWorldId() : "default-world-id",
             currentWorldName,
@@ -585,6 +634,8 @@ public class WorldSession implements WorldContextProvider {
             chunkReport = chunkManager.shutdown();
             chunkManager = null;
         }
+        environmentSampler = null;
+        weatherModel = null;
         currentPlayer = null;
         prevBlockX = Integer.MIN_VALUE;
         prevBlockY = Integer.MIN_VALUE;

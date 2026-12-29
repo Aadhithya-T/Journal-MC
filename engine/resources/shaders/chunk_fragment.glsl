@@ -75,6 +75,15 @@ uniform float uCaveSkyFloor;
 uniform float uCaveGroundFloor;
 uniform float uSkyVisCurve;
 
+// E5.2b Dynamic Atmosphere uniforms (exact 7-uniform contract shared with sky_fragment.glsl)
+uniform float uCloudCover;
+uniform float uOvercast;
+uniform vec2 uCloudOffset;
+uniform float uLightningFlash;
+uniform float uMistStrength;
+uniform float uMountainHaze;
+uniform float uWeatherFogScale;
+
 out vec4 fragColor;
 
 float computeShadowVisibility(vec3 worldPos, vec3 norm, vec3 lightDir, float rawNdotL) {
@@ -192,6 +201,10 @@ void main() {
     // M7 reduces sky ambient substantially in caves/overhangs without darkening exposed terrain.
     float upFactor = clamp(norm.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 ambientIllum = mix(uGroundAmbientColor * groundAmbientScale, uSkyAmbientColor * skyAmbientScale, upFactor);
+    // E5.2b distant lightning fill attenuated by per-vertex sky visibility so caves remain dark.
+    if (uIsUnderwater == 0 && uLightningFlash > 0.001) {
+        ambientIllum += vec3(0.18, 0.24, 0.36) * (uLightningFlash * skyCurve);
+    }
 
     // Total incident lighting (un-occluded)
     vec3 totalIllum = directIllum + ambientIllum;
@@ -363,14 +376,26 @@ void main() {
             float warmRefl = pow(max(rAlign * 0.5 + 0.5, 0.0), 2.4) * exp(-rh * 3.8) * (0.14 * dayAmt + 0.58 * twilightAmt);
             skyReflect = mix(skyReflect, uHorizonWarmColor, clamp(warmRefl, 0.0, 0.62));
 
-            // Optional lightweight analytical cloud reflection (subtle, zero extra passes / ray marching)
+            // Optional lightweight analytical cloud reflection synchronized with sky_fragment.glsl
             if (uCloudsEnabled == 1 && isTopFace && reflDir.y > 0.05) {
-                vec2 cUV = reflDir.xz / (reflDir.y + 0.28) * 0.48 + vec2(uTime * 0.012, uTime * 0.005);
+                float coverShift = (uCloudCover - 0.35) * 0.42;
+                float overcastAmt = clamp(uOvercast, 0.0, 1.0);
+                vec2 cUV = reflDir.xz / (reflDir.y + 0.28) * 0.48 + uCloudOffset;
                 float cWave = 0.5 + 0.28 * sin(cUV.x * 2.0 + cUV.y * 1.2 + sin(cUV.y * 1.7))
                                   + 0.22 * cos(cUV.y * 2.4 - cUV.x * 1.5 + cos(cUV.x * 1.3));
-                float cMask = smoothstep(0.62, 0.88, cWave) * smoothstep(0.05, 0.26, reflDir.y) * (1.0 - smoothstep(42.0, 130.0, vFogDist));
+                float cLow = clamp(0.62 - coverShift * 0.65, 0.12, 0.85);
+                float cHigh = clamp(0.88 - coverShift * 0.65, cLow + 0.14, 0.98);
+                float cMask = smoothstep(cLow, cHigh, cWave) * smoothstep(0.05, 0.26, reflDir.y) * (1.0 - smoothstep(42.0, 130.0, vFogDist));
                 vec3 cCol = vec3(1.12, 1.10, 1.06) * dayAmt + vec3(1.32, 0.60, 0.24) * twilightAmt + vec3(0.022, 0.034, 0.068) * nightAmt;
-                skyReflect = mix(skyReflect, cCol, cMask * (0.18 * dayAmt + 0.24 * twilightAmt + 0.09 * nightAmt));
+                cCol *= mix(vec3(1.0), vec3(0.54, 0.59, 0.68), overcastAmt * 0.72);
+                if (uLightningFlash > 0.001) {
+                    cCol += vec3(0.45, 0.58, 0.88) * uLightningFlash;
+                }
+                float cOpacity = clamp((0.18 * dayAmt + 0.24 * twilightAmt + 0.09 * nightAmt) * mix(1.0, 1.55, overcastAmt), 0.0, 0.65);
+                skyReflect = mix(skyReflect, cCol, cMask * cOpacity);
+            }
+            if (uLightningFlash > 0.001 && uIsUnderwater == 0) {
+                skyReflect += vec3(0.28, 0.38, 0.62) * (uLightningFlash * smoothstep(0.02, 0.30, reflDir.y) * skyCurve);
             }
 
             // Cap reflection blend so water keeps its stylized voxel-adventure blue identity;
@@ -515,7 +540,10 @@ void main() {
         float nightAmt = 1.0 - smoothstep(-0.22, 0.02, sunElev);
 
         float startDist = uFogStart * 0.85;
-        float t = clamp((vFogDist - startDist) / max(uFogEnd - startDist, 1.0), 0.0, 1.0);
+        float wFogScale = max(uWeatherFogScale, 1.0);
+        float effStart = startDist / wFogScale;
+        float effEnd = uFogEnd / (1.0 + (wFogScale - 1.0) * 0.55);
+        float t = clamp((vFogDist - effStart) / max(effEnd - effStart, 1.0), 0.0, 1.0);
         float expCurve = (1.0 - exp(-2.8 * t * t)) / (1.0 - exp(-2.8));
         float aerialFog = mix(expCurve, smoothstep(0.0, 1.0, t), 0.25);
 
@@ -528,7 +556,19 @@ void main() {
             float mistDist = smoothstep(52.0, 165.0, vFogDist);
             float mistStrength = 0.09 * dayAmt + 0.15 * twilightAmt + 0.08 * nightAmt;
             float valleyMist = mistHeight * mistDist * mistStrength;
-            combinedFog = clamp(aerialFog + valleyMist * (1.0 - aerialFog), 0.0, 1.0);
+
+            // E5.2b weather/biome valley mist & alpine mountain haze (cave-safe via sky visibility mask)
+            float weatherSkyMask = (uM7SkyEnabled == 1) ? smoothstep(0.0, 0.20, effectiveSkyVis) : 1.0;
+            float weatherMist = exp(-max(vWorldPos.y - 56.0, 0.0) * 0.075)
+                              * smoothstep(42.0, 155.0, vFogDist)
+                              * (uMistStrength * (0.45 * dayAmt + 0.65 * twilightAmt + 0.30 * nightAmt))
+                              * weatherSkyMask;
+            float mountainHazeAmt = smoothstep(82.0, 148.0, vWorldPos.y)
+                                  * smoothstep(48.0, 180.0, vFogDist)
+                                  * (uMountainHaze * (0.55 * dayAmt + 0.65 * twilightAmt + 0.25 * nightAmt))
+                                  * weatherSkyMask;
+            float extraMistHaze = max(valleyMist + weatherMist, mountainHazeAmt);
+            combinedFog = clamp(aerialFog + extraMistHaze * (1.0 - aerialFog), 0.0, 1.0);
 
             // Directional sun/twilight in-scattering matching sky_fragment.glsl azimuthal Mie glow
             vec3 viewDirToFrag = normalize(vWorldPos - uCameraPos);
@@ -538,8 +578,11 @@ void main() {
             float sDot = dot(viewDirToFrag, rawSunDir);
             float dayScatter = (pow(max(sDot, 0.0), 4.0) * 0.10 + pow(max(hAlign, 0.0), 3.0) * 0.08) * dayAmt;
             float sunsetScatter = (pow(max(hAlign * 0.5 + 0.5, 0.0), 2.4) * 0.28 + pow(max(sDot, 0.0), 4.0) * 0.24) * twilightAmt;
-            float scatterAmt = clamp(dayScatter + sunsetScatter, 0.0, 0.52);
+            float scatterAmt = clamp(dayScatter + sunsetScatter, 0.0, 0.52) * (1.0 - clamp(uOvercast, 0.0, 1.0) * 0.78);
             fogTint = mix(uFogColor, uHorizonWarmColor, scatterAmt * smoothstep(0.04, 0.85, combinedFog));
+            if (mountainHazeAmt > 0.001) {
+                fogTint = mix(fogTint, fogTint * vec3(0.90, 0.96, 1.10), clamp(mountainHazeAmt * 1.35, 0.0, 0.45));
+            }
         }
 
         fogFactor = combinedFog;
