@@ -41,6 +41,10 @@ public class TextureAtlas {
                 System.out.println("[TextureAtlas] Material overrides applied (" + report.summary() + ")");
             }
 
+            if (textureId != 0) {
+                glDeleteTextures(textureId);
+                textureId = 0;
+            }
             textureId = glGenTextures();
             glBindTexture(GL_TEXTURE_2D, textureId);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -83,6 +87,7 @@ public class TextureAtlas {
     public void cleanup() {
         if (textureId != 0) {
             glDeleteTextures(textureId);
+            textureId = 0;
         }
     }
 

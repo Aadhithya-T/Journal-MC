@@ -30,9 +30,9 @@ public class GuiRenderer {
     public static final int STRIDE_BYTES = FLOATS_PER_VERTEX * Float.BYTES;
     public static final int BUFFER_CAPACITY_FLOATS = MAX_QUADS * VERTICES_PER_QUAD * FLOATS_PER_VERTEX;
 
-    private final ShaderProgram guiShader;
+    private ShaderProgram guiShader;
     private final Matrix4f orthoMatrix = new Matrix4f();
-    private final FloatBuffer vertexBuffer;
+    private FloatBuffer vertexBuffer;
 
     private int vao = 0;
     private int vbo = 0;
@@ -112,11 +112,14 @@ public class GuiRenderer {
         glBindTexture(GL_TEXTURE_2D, whiteTextureId);
 
         ByteBuffer pixel = MemoryUtil.memAlloc(4);
-        pixel.put((byte) 0xFF).put((byte) 0xFF).put((byte) 0xFF).put((byte) 0xFF);
-        pixel.flip();
+        try {
+            pixel.put((byte) 0xFF).put((byte) 0xFF).put((byte) 0xFF).put((byte) 0xFF);
+            pixel.flip();
 
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
-        MemoryUtil.memFree(pixel);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        } finally {
+            MemoryUtil.memFree(pixel);
+        }
 
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -475,7 +478,10 @@ public class GuiRenderer {
         if (isDrawing) {
             end();
         }
-        if (guiShader != null) guiShader.cleanup();
+        if (guiShader != null) {
+            guiShader.cleanup();
+            guiShader = null;
+        }
         if (vbo != 0) {
             glDeleteBuffers(vbo);
             vbo = 0;
@@ -488,6 +494,9 @@ public class GuiRenderer {
             glDeleteTextures(whiteTextureId);
             whiteTextureId = 0;
         }
-        MemoryUtil.memFree(vertexBuffer);
+        if (vertexBuffer != null) {
+            MemoryUtil.memFree(vertexBuffer);
+            vertexBuffer = null;
+        }
     }
 }

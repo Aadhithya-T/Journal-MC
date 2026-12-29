@@ -48,22 +48,24 @@ public class BlockSelectionRenderer {
         };
 
         FloatBuffer vertexBuffer = MemoryUtil.memAllocFloat(lineVertices.length);
-        vertexBuffer.put(lineVertices).flip();
+        try {
+            vertexBuffer.put(lineVertices).flip();
 
-        lineVao = glGenVertexArrays();
-        lineVbo = glGenBuffers();
+            lineVao = glGenVertexArrays();
+            lineVbo = glGenBuffers();
 
-        glBindVertexArray(lineVao);
-        glBindBuffer(GL_ARRAY_BUFFER, lineVbo);
-        glBufferData(GL_ARRAY_BUFFER, vertexBuffer, GL_STATIC_DRAW);
+            glBindVertexArray(lineVao);
+            glBindBuffer(GL_ARRAY_BUFFER, lineVbo);
+            glBufferData(GL_ARRAY_BUFFER, vertexBuffer, GL_STATIC_DRAW);
 
-        glVertexAttribPointer(0, 3, GL_FLOAT, false, 3 * Float.BYTES, 0);
-        glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 3, GL_FLOAT, false, 3 * Float.BYTES, 0);
+            glEnableVertexAttribArray(0);
 
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-        glBindVertexArray(0);
-
-        MemoryUtil.memFree(vertexBuffer);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glBindVertexArray(0);
+        } finally {
+            MemoryUtil.memFree(vertexBuffer);
+        }
     }
 
     public void render(Camera camera, int bx, int by, int bz) {
@@ -86,8 +88,17 @@ public class BlockSelectionRenderer {
     }
 
     public void cleanup() {
-        if (wireframeShader != null) wireframeShader.cleanup();
-        if (lineVbo != 0) glDeleteBuffers(lineVbo);
-        if (lineVao != 0) glDeleteVertexArrays(lineVao);
+        if (wireframeShader != null) {
+            wireframeShader.cleanup();
+            wireframeShader = null;
+        }
+        if (lineVbo != 0) {
+            glDeleteBuffers(lineVbo);
+            lineVbo = 0;
+        }
+        if (lineVao != 0) {
+            glDeleteVertexArrays(lineVao);
+            lineVao = 0;
+        }
     }
 }

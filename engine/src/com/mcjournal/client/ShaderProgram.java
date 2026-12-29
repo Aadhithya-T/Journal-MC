@@ -11,52 +11,82 @@ import java.io.InputStreamReader;
 import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.lwjgl.opengl.GL20.*;
 
 public class ShaderProgram {
-    private final int programId;
+    private int programId;
+    private final String vertexResourcePath;
+    private final String fragmentResourcePath;
     private final Map<String, Integer> uniforms = new HashMap<>();
+    private final Set<String> warnedMissingUniforms = new HashSet<>();
 
     public ShaderProgram(String vertexResourcePath, String fragmentResourcePath) {
-        programId = glCreateProgram();
-        if (programId == 0) {
-            throw new RuntimeException("Could not create OpenGL Shader Program");
+        this.vertexResourcePath = vertexResourcePath;
+        this.fragmentResourcePath = fragmentResourcePath;
+
+        int createdProgram = 0;
+        int vShader = 0;
+        int fShader = 0;
+        boolean linked = false;
+        try {
+            String vertexSource = loadResource(vertexResourcePath);
+            String fragmentSource = loadResource(fragmentResourcePath);
+
+            createdProgram = glCreateProgram();
+            if (createdProgram == 0) {
+                throw new RuntimeException("Could not create OpenGL Shader Program for "
+                        + vertexResourcePath + " + " + fragmentResourcePath);
+            }
+
+            vShader = createShader(vertexSource, GL_VERTEX_SHADER, vertexResourcePath);
+            fShader = createShader(fragmentSource, GL_FRAGMENT_SHADER, fragmentResourcePath);
+
+            glAttachShader(createdProgram, vShader);
+            glAttachShader(createdProgram, fShader);
+            glLinkProgram(createdProgram);
+
+            if (glGetProgrami(createdProgram, GL_LINK_STATUS) == 0) {
+                throw new RuntimeException("Error linking Shader Program (" + vertexResourcePath
+                        + " + " + fragmentResourcePath + "): " + glGetProgramInfoLog(createdProgram, 1024));
+            }
+
+            this.programId = createdProgram;
+            linked = true;
+        } finally {
+            if (vShader != 0) {
+                if (createdProgram != 0) glDetachShader(createdProgram, vShader);
+                glDeleteShader(vShader);
+            }
+            if (fShader != 0) {
+                if (createdProgram != 0) glDetachShader(createdProgram, fShader);
+                glDeleteShader(fShader);
+            }
+            if (!linked && createdProgram != 0) {
+                glDeleteProgram(createdProgram);
+                this.programId = 0;
+            }
         }
-
-        String vertexSource = loadResource(vertexResourcePath);
-        String fragmentSource = loadResource(fragmentResourcePath);
-
-        int vShader = createShader(vertexSource, GL_VERTEX_SHADER);
-        int fShader = createShader(fragmentSource, GL_FRAGMENT_SHADER);
-
-        glAttachShader(programId, vShader);
-        glAttachShader(programId, fShader);
-        glLinkProgram(programId);
-
-        if (glGetProgrami(programId, GL_LINK_STATUS) == 0) {
-            throw new RuntimeException("Error linking Shader Program: " + glGetProgramInfoLog(programId, 1024));
-        }
-
-        glDetachShader(programId, vShader);
-        glDetachShader(programId, fShader);
-        glDeleteShader(vShader);
-        glDeleteShader(fShader);
     }
 
-    private int createShader(String shaderCode, int shaderType) {
+    private int createShader(String shaderCode, int shaderType, String path) {
         int shaderId = glCreateShader(shaderType);
+        String stage = (shaderType == GL_VERTEX_SHADER) ? "VERTEX" : "FRAGMENT";
         if (shaderId == 0) {
-            throw new RuntimeException("Error creating shader of type " + shaderType);
+            throw new RuntimeException("Error creating " + stage + " shader for " + path);
         }
 
         glShaderSource(shaderId, shaderCode);
         glCompileShader(shaderId);
 
         if (glGetShaderi(shaderId, GL_COMPILE_STATUS) == 0) {
-            throw new RuntimeException("Error compiling Shader: " + glGetShaderInfoLog(shaderId, 1024));
+            String log = glGetShaderInfoLog(shaderId, 1024);
+            glDeleteShader(shaderId);
+            throw new RuntimeException("Error compiling " + stage + " shader (" + path + "): " + log);
         }
 
         return shaderId;
@@ -87,26 +117,48 @@ public class ShaderProgram {
     }
 
     public void bind() {
-        glUseProgram(programId);
+        if (programId != 0) {
+            glUseProgram(programId);
+        }
     }
 
     public void unbind() {
         glUseProgram(0);
     }
 
+    public int getProgramId() {
+        return programId;
+    }
+
+    public boolean isCleanedUp() {
+        return programId == 0;
+    }
+
     public void cleanup() {
         unbind();
         if (programId != 0) {
             glDeleteProgram(programId);
+            programId = 0;
         }
+        uniforms.clear();
+        warnedMissingUniforms.clear();
     }
 
     public int getUniformLocation(String uniformName) {
-        if (uniforms.containsKey(uniformName)) {
-            return uniforms.get(uniformName);
+        if (programId == 0) {
+            return -1;
+        }
+        Integer cached = uniforms.get(uniformName);
+        if (cached != null) {
+            return cached;
         }
         int location = glGetUniformLocation(programId, uniformName);
         uniforms.put(uniformName, location);
+        if (location < 0 && warnedMissingUniforms.add(uniformName)) {
+            System.err.println("[ShaderProgram] Warning: Uniform '" + uniformName
+                    + "' not found or optimized out in (" + vertexResourcePath
+                    + " + " + fragmentResourcePath + ")");
+        }
         return location;
     }
 

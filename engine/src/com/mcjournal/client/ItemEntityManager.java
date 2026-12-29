@@ -323,8 +323,14 @@ public class ItemEntityManager {
     }
 
     public void cleanup() {
-        if (vbo != 0) glDeleteBuffers(vbo);
-        if (vao != 0) glDeleteVertexArrays(vao);
+        if (vbo != 0) {
+            glDeleteBuffers(vbo);
+            vbo = 0;
+        }
+        if (vao != 0) {
+            glDeleteVertexArrays(vao);
+            vao = 0;
+        }
         if (vertexBuffer != null) {
             MemoryUtil.memFree(vertexBuffer);
             vertexBuffer = null;

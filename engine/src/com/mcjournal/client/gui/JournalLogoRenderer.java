@@ -138,26 +138,33 @@ public class JournalLogoRenderer {
         image.getRGB(0, 0, LOGO_TEX_W, LOGO_TEX_H, pixels, 0, LOGO_TEX_W);
 
         ByteBuffer buffer = MemoryUtil.memAlloc(LOGO_TEX_W * LOGO_TEX_H * 4);
-        for (int argb : pixels) {
-            byte a = (byte) ((argb >> 24) & 0xFF);
-            byte r = (byte) ((argb >> 16) & 0xFF);
-            byte gCol = (byte) ((argb >> 8) & 0xFF);
-            byte b = (byte) (argb & 0xFF);
+        try {
+            for (int argb : pixels) {
+                byte a = (byte) ((argb >> 24) & 0xFF);
+                byte r = (byte) ((argb >> 16) & 0xFF);
+                byte gCol = (byte) ((argb >> 8) & 0xFF);
+                byte b = (byte) (argb & 0xFF);
 
-            buffer.put(r).put(gCol).put(b).put(a);
+                buffer.put(r).put(gCol).put(b).put(a);
+            }
+            buffer.flip();
+
+            if (textureId != 0) {
+                glDeleteTextures(textureId);
+                textureId = 0;
+            }
+            textureId = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, textureId);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, LOGO_TEX_W, LOGO_TEX_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        } finally {
+            MemoryUtil.memFree(buffer);
         }
-        buffer.flip();
-
-        textureId = glGenTextures();
-        glBindTexture(GL_TEXTURE_2D, textureId);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, LOGO_TEX_W, LOGO_TEX_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
-        MemoryUtil.memFree(buffer);
-        glBindTexture(GL_TEXTURE_2D, 0);
     }
 
     public void render(GuiRenderer gui, float x, float y, float width, float height) {

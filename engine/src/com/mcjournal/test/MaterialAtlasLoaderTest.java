@@ -194,16 +194,20 @@ public class MaterialAtlasLoaderTest {
             // Slot 3: empty 0-byte file
             Files.write(tempDir.resolve("stone.png"), new byte[0]);
 
+            // Slot 4: oversized file (> MAX_OVERRIDE_FILE_BYTES)
+            Files.write(tempDir.resolve("cobblestone.png"), new byte[(int) MaterialAtlasLoader.MAX_OVERRIDE_FILE_BYTES + 1]);
+
             MaterialAtlasLoader.LoadReport report = MaterialAtlasLoader.applyOverrides(modified, GRID, tempDir);
             assert report.loadedSlots().isEmpty() : "No invalid files should load";
-            assert report.rejectedSlots().size() == 4 : "Expected 4 rejections, got " + report.rejectedSlots();
-            assert report.fallbackSlots().size() == MaterialAtlasLoader.DEFAULT_SLOT_FILES.size() - 4
+            assert report.rejectedSlots().size() == 5 : "Expected 5 rejections, got " + report.rejectedSlots();
+            assert report.fallbackSlots().size() == MaterialAtlasLoader.DEFAULT_SLOT_FILES.size() - 5
                 : "Expected missing-file fallbacks for remaining active slots, got " + report.fallbackSlots().size();
 
             assert report.rejectedSlots().get(0).contains("32x32");
             assert report.rejectedSlots().get(1).contains("channel count 3");
             assert report.rejectedSlots().get(2).contains("Invalid");
             assert report.rejectedSlots().get(3).contains("Empty");
+            assert report.rejectedSlots().get(4).contains("maximum allowed size");
 
             // All slots must stay untouched procedural pixels
             for (int slot : new int[]{0, 1, 2, 3, 7, 8}) {

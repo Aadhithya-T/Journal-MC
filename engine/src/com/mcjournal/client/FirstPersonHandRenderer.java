@@ -190,16 +190,19 @@ public class FirstPersonHandRenderer {
         }
         buffer.flip();
 
-        textureId = glGenTextures();
-        glBindTexture(GL_TEXTURE_2D, textureId);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        try {
+            textureId = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, textureId);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, TEX_SIZE, TEX_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
-        MemoryUtil.memFree(buffer);
-        glBindTexture(GL_TEXTURE_2D, 0);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, TEX_SIZE, TEX_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        } finally {
+            MemoryUtil.memFree(buffer);
+        }
     }
 
     private void blitGrid(int[] dst, int[][] src, int startX, int startY) {
@@ -260,19 +263,21 @@ public class FirstPersonHandRenderer {
         buffer.flip();
         armVertexCount = buffer.limit() / 11;
 
-        armVao = glGenVertexArrays();
-        armVbo = glGenBuffers();
+        try {
+            armVao = glGenVertexArrays();
+            armVbo = glGenBuffers();
 
-        glBindVertexArray(armVao);
-        glBindBuffer(GL_ARRAY_BUFFER, armVbo);
-        glBufferData(GL_ARRAY_BUFFER, buffer, GL_STATIC_DRAW);
+            glBindVertexArray(armVao);
+            glBindBuffer(GL_ARRAY_BUFFER, armVbo);
+            glBufferData(GL_ARRAY_BUFFER, buffer, GL_STATIC_DRAW);
 
-        setupVertexAttributes();
+            setupVertexAttributes();
 
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-        glBindVertexArray(0);
-
-        MemoryUtil.memFree(buffer);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glBindVertexArray(0);
+        } finally {
+            MemoryUtil.memFree(buffer);
+        }
     }
 
     private void setupVertexAttributes() {
@@ -415,19 +420,21 @@ public class FirstPersonHandRenderer {
         buffer.flip();
         heldBlockVertexCount = buffer.limit() / 11;
 
-        if (heldBlockVao == 0) {
-            heldBlockVao = glGenVertexArrays();
-            heldBlockVbo = glGenBuffers();
+        try {
+            if (heldBlockVao == 0) {
+                heldBlockVao = glGenVertexArrays();
+                heldBlockVbo = glGenBuffers();
+            }
+
+            glBindVertexArray(heldBlockVao);
+            glBindBuffer(GL_ARRAY_BUFFER, heldBlockVbo);
+            glBufferData(GL_ARRAY_BUFFER, buffer, GL_DYNAMIC_DRAW);
+            setupVertexAttributes();
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glBindVertexArray(0);
+        } finally {
+            MemoryUtil.memFree(buffer);
         }
-
-        glBindVertexArray(heldBlockVao);
-        glBindBuffer(GL_ARRAY_BUFFER, heldBlockVbo);
-        glBufferData(GL_ARRAY_BUFFER, buffer, GL_DYNAMIC_DRAW);
-        setupVertexAttributes();
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-        glBindVertexArray(0);
-
-        MemoryUtil.memFree(buffer);
     }
 
     private final Vector3f effectiveSunDir = new Vector3f();
@@ -533,11 +540,32 @@ public class FirstPersonHandRenderer {
     }
 
     public void cleanup() {
-        if (handShader != null) handShader.cleanup();
-        if (textureId != 0) glDeleteTextures(textureId);
-        if (armVbo != 0) glDeleteBuffers(armVbo);
-        if (armVao != 0) glDeleteVertexArrays(armVao);
-        if (heldBlockVbo != 0) glDeleteBuffers(heldBlockVbo);
-        if (heldBlockVao != 0) glDeleteVertexArrays(heldBlockVao);
+        if (handShader != null) {
+            handShader.cleanup();
+            handShader = null;
+        }
+        if (textureId != 0) {
+            glDeleteTextures(textureId);
+            textureId = 0;
+        }
+        if (armVbo != 0) {
+            glDeleteBuffers(armVbo);
+            armVbo = 0;
+        }
+        if (armVao != 0) {
+            glDeleteVertexArrays(armVao);
+            armVao = 0;
+        }
+        if (heldBlockVbo != 0) {
+            glDeleteBuffers(heldBlockVbo);
+            heldBlockVbo = 0;
+        }
+        if (heldBlockVao != 0) {
+            glDeleteVertexArrays(heldBlockVao);
+            heldBlockVao = 0;
+        }
+        armVertexCount = 0;
+        heldBlockVertexCount = 0;
+        currentHeldBlockType = -1;
     }
 }

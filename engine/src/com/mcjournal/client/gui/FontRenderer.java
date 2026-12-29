@@ -285,29 +285,32 @@ public class FontRenderer {
             image.getRGB(0, 0, FONT_TEX_SIZE, FONT_TEX_SIZE, pixels, 0, FONT_TEX_SIZE);
 
             ByteBuffer buffer = MemoryUtil.memAlloc(FONT_TEX_SIZE * FONT_TEX_SIZE * 4);
-            for (int argb : pixels) {
-                int a = (argb >> 24) & 0xFF;
-                int r = (argb >> 16) & 0xFF;
-                int gCol = (argb >> 8) & 0xFF;
-                int b = argb & 0xFF;
+            try {
+                for (int argb : pixels) {
+                    int a = (argb >> 24) & 0xFF;
+                    int r = (argb >> 16) & 0xFF;
+                    int gCol = (argb >> 8) & 0xFF;
+                    int b = argb & 0xFF;
 
-                buffer.put((byte) r);
-                buffer.put((byte) gCol);
-                buffer.put((byte) b);
-                buffer.put((byte) a);
+                    buffer.put((byte) r);
+                    buffer.put((byte) gCol);
+                    buffer.put((byte) b);
+                    buffer.put((byte) a);
+                }
+                buffer.flip();
+
+                textureId = glGenTextures();
+                glBindTexture(GL_TEXTURE_2D, textureId);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, FONT_TEX_SIZE, FONT_TEX_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+                glBindTexture(GL_TEXTURE_2D, 0);
+            } finally {
+                MemoryUtil.memFree(buffer);
             }
-            buffer.flip();
-
-            textureId = glGenTextures();
-            glBindTexture(GL_TEXTURE_2D, textureId);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, FONT_TEX_SIZE, FONT_TEX_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
-            MemoryUtil.memFree(buffer);
-            glBindTexture(GL_TEXTURE_2D, 0);
         } catch (Throwable t) {
             // Headless unit test without active OpenGL context: metrics are fully available, GPU upload deferred
         }

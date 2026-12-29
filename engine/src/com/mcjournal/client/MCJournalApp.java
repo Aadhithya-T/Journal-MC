@@ -155,6 +155,7 @@ public class MCJournalApp {
     }
 
     public void shutdown() {
+        screenManager.closeAllScreens();
         worldSession.shutdown(player, atmosphericSystem.getWorldTimeTicks());
         gameRenderer.cleanup();
         window.destroy();

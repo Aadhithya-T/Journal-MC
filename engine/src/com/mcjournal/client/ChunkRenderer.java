@@ -384,5 +384,6 @@ public class ChunkRenderer {
         meshes.clear();
         visibleChunks.clear();
         shadowChunks.clear();
+        lastRenderedChunks = 0;
     }
 }

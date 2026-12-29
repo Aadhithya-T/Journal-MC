@@ -132,14 +132,14 @@
 
 ## E5 — Resource Infrastructure
 
-- [ ] `ShaderProgram` cleans up partially compiled shaders/programs on failure, supports idempotent `cleanup()` (zeroed handle), and logs one-time warnings for missing uniforms instead of failing silently.
-- [ ] Every GPU and off-heap `MemoryUtil` resource holder (`TextureAtlas`, `ChunkRenderer`, `ShadowMapRenderer`, `BiomeTintMap`, `SkyRenderer`, `ParticleManager`, `FirstPersonHandRenderer`, `BlockSelectionRenderer`, `ItemEntityManager`, `GuiRenderer`, `FontRenderer`, `HudRenderer`, `TitleScreen.logoRenderer`) supports strictly null-safe, idempotent `cleanup()` (resetting GL IDs to `0` and nulling freed direct buffers).
-- [ ] `ScreenManager` cleans up replaced/popped screen GPU resources without prematurely disposing underlying screens beneath modal overlays.
-- [ ] Missing/corrupt/invalid asset override tests verify clean fallback + actionable diagnostics (no crashes, no silent black tiles).
-- [ ] Repeated enter → explore → quit → re-enter world cycles (5+ iterations) show flat live memory and zero growing GPU resource counts.
+- [x] `ShaderProgram` cleans up partially compiled shaders/programs on failure, supports idempotent `cleanup()` (zeroed handle), and logs one-time warnings for missing uniforms instead of failing silently.
+- [x] Every GPU and off-heap `MemoryUtil` resource holder (`TextureAtlas`, `ChunkRenderer`, `ShadowMapRenderer`, `BiomeTintMap`, `SkyRenderer`, `ParticleManager`, `FirstPersonHandRenderer`, `BlockSelectionRenderer`, `ItemEntityManager`, `GuiRenderer`, `FontRenderer`, `HudRenderer`, `TitleScreen.logoRenderer`) supports strictly null-safe, idempotent `cleanup()` (resetting GL IDs to `0` and nulling freed direct buffers).
+- [x] `ScreenManager` cleans up replaced/popped screen GPU resources without prematurely disposing underlying screens beneath modal overlays.
+- [x] Missing/corrupt/invalid asset override tests verify clean fallback + actionable diagnostics (no crashes, no silent black tiles).
+- [x] Repeated enter → explore → quit → re-enter world cycles (5+ iterations) show flat live memory and zero growing GPU resource counts.
 - [ ] Explicit decision recorded and applied for obsolete `engine/lib/` JARs (no deletion without explicit user approval).
-- [ ] Zero added per-draw overhead or speculative asset framework bloat.
-- [ ] `headlessTest`, `fullTest`, and `VisualCaptureHarness` verification pass with zero regressions.
+- [x] Zero added per-draw overhead or speculative asset framework bloat.
+- [x] `headlessTest`, `fullTest`, and `VisualCaptureHarness` verification pass with zero regressions.
 
 ---
 

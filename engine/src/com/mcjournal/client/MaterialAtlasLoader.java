@@ -26,6 +26,7 @@ import java.util.*;
 public final class MaterialAtlasLoader {
     public static final int TILE_SIZE = ProceduralTextureGenerator.TILE_SIZE; // 64x64
     public static final int REQUIRED_CHANNELS = 4; // Strict RGBA
+    public static final long MAX_OVERRIDE_FILE_BYTES = 1024L * 1024L; // 1 MiB safety cap per 64x64 tile
     public static final String OVERRIDE_DIR_PROPERTY = "mcjournal.materialOverrides";
 
     /**
@@ -163,6 +164,14 @@ public final class MaterialAtlasLoader {
      * @return {@code null} on success, or a human-readable rejection reason on failure.
      */
     private static String loadAndBlitTile(ByteBuffer atlasBuffer, int atlasGrid, int atlasSize, int slot, Path filePath) {
+        try {
+            long size = Files.size(filePath);
+            if (size > MAX_OVERRIDE_FILE_BYTES) {
+                return "File exceeds maximum allowed size (" + size + " > " + MAX_OVERRIDE_FILE_BYTES + " bytes)";
+            }
+        } catch (IOException e) {
+            return "Failed to inspect file size: " + e.getMessage();
+        }
         byte[] rawBytes;
         try {
             rawBytes = Files.readAllBytes(filePath);
