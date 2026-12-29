@@ -88,6 +88,23 @@ public class MasterTestSuite {
         // V5 Phase 2: Hybrid Terrain & Biome Integration
         runSuite("V5 Phase 2: Hybrid V5 Integration", () -> HybridTerrainV5IntegrationTest.main(new String[0]));
 
+        // E5.4 Stage 2: V2-V5 Golden Compatibility, Modifier Lifecycle & V6 Config Validation
+        runSuite("E5.4 Stage 2: V2-V5 Golden Compatibility Baseline", () -> V2ToV5CompatibilityGoldenTest.main(new String[0]));
+        runSuite("E5.4 Stage 2: TerrainModifierPipeline Freeze & Lifecycle", () -> TerrainModifierPipelineLifecycleTest.main(new String[0]));
+        runSuite("E5.4 Stage 2: GeographyBiomeV6Config Validation", () -> GeographyBiomeV6ConfigTest.main(new String[0]));
+
+        // E5.4 Stage 3: Deterministic WorldGeographyField & Minimax Priority-Flood
+        runSuite("E5.4 Stage 3: WorldGeographyField & Priority-Flood", () -> WorldGeographyFieldTest.main(new String[0]));
+
+        // E5.4 Stage 4: Authoritative V6 Biome Resolver & Zero-Mismatch Consistency
+        runSuite("E5.4 Stage 4: Authoritative V6 Biome Resolver", () -> Stage4BiomeResolverTest.main(new String[0]));
+
+        // E5.4 Stage 6: V6 Surface Material Purity & Transitions
+        runSuite("E5.4 Stage 6: V6 Surface Material Purity", () -> Stage6SurfaceMaterialsTest.main(new String[0]));
+
+        // E5.4 Stage 7: Comprehensive Geography & Biome V6 Acceptance Suite
+        runSuite("E5.4 Stage 7: Geography & Biome V6 Acceptance", () -> GeographyBiomeV6Test.main(new String[0]));
+
         // E5.1: Shared Environment & Regional Weather Model
         runSuite("E5.1: Shared Environment & Regional Weather Model", () -> E5WeatherModelTest.main(new String[0]));
 

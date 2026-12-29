@@ -18,9 +18,11 @@ import com.mcjournal.world.biome.ClimateSampler;
 import com.mcjournal.world.structure.StructurePlacementManager;
 import com.mcjournal.world.structure.StructureRegistry;
 import com.mcjournal.world.terrain.FloraEcologyModel;
+import com.mcjournal.world.terrain.GeographyBiomeV6Config;
 import com.mcjournal.world.terrain.HybridTerrainV5Config;
 import com.mcjournal.world.terrain.RegionalTerrainV3;
 import com.mcjournal.world.terrain.TerrainModifierPipeline;
+import com.mcjournal.world.terrain.WorldGeographyField;
 
 /**
  * Scalable, deterministic procedural terrain generator for the finite 2500x2500x256 world.
@@ -104,6 +106,9 @@ public class TerrainGenerator {
     private final RegionalTerrainV3 regionalTerrainV3;
     private final boolean ecologyV4;
     private final boolean hybridV5;
+    private final boolean geographyV6;
+    private final GeographyBiomeV6Config geographyV6Config;
+    private final WorldGeographyField geographyField;
     private final HybridTerrainV5Config hybridV5Config;
     private final FloraEcologyModel floraEcologyModel;
 
@@ -227,11 +232,18 @@ public class TerrainGenerator {
             : (isV3 ? BiomeRegistry.createV3Registry() : BiomeRegistry.createDefaultRegistry());
         this.hybridV5 = this.generationVersion >= WorldConfiguration.HYBRID_TERRAIN_GENERATION_VERSION;
         this.hybridV5Config = this.hybridV5 ? HybridTerrainV5Config.CAL_FINAL_UPL : null;
+        this.geographyV6 = this.generationVersion >= WorldConfiguration.GEOGRAPHY_BIOME_GENERATION_VERSION;
+        this.geographyV6Config = this.geographyV6 ? GeographyBiomeV6Config.DEFAULT : null;
         this.climateSampler = new ClimateSampler(
             seed, this.surfaceNoiseConfig, this.hybridV5 ? this.hybridV5Config.climate() : null
         );
-        this.biomeSampler = new BiomeSampler(this.biomeRegistry, this.climateSampler, this.hybridV5Config);
+        this.biomeSampler = new BiomeSampler(
+            this.biomeRegistry, this.climateSampler, this.hybridV5Config, this.geographyV6Config
+        );
         this.modifierPipeline = (pipeline != null) ? pipeline : TerrainModifierPipeline.empty();
+        if (this.geographyV6) {
+            this.modifierPipeline.freeze();
+        }
         StructureRegistry structReg = (structureRegistry != null) ? structureRegistry : new StructureRegistry();
         this.structureManager = new StructurePlacementManager(seed, this.bounds, this, structReg);
         this.regionalTerrainV3 = isV3
@@ -241,6 +253,10 @@ public class TerrainGenerator {
         this.ecologyV4 = this.generationVersion >= WorldConfiguration.ECOLOGY_GENERATION_VERSION;
         this.floraEcologyModel = this.ecologyV4
             ? new FloraEcologyModel(seed, this.surfaceNoiseConfig, FloraEcologyModel.EcologyParameters.DEFAULT)
+            : null;
+        this.geographyField = this.geographyV6
+            ? WorldGeographyField.build(this.bounds, this.climateSampler, this.biomeSampler,
+                this.regionalTerrainV3, this.modifierPipeline)
             : null;
 
         this.baseNoise = this.surfaceNoiseConfig.createGenerator(seed);
@@ -285,8 +301,80 @@ public class TerrainGenerator {
         return hybridV5Config;
     }
 
+    public boolean isGeographyV6() {
+        return geographyV6;
+    }
+
+    public GeographyBiomeV6Config getGeographyV6Config() {
+        return geographyV6Config;
+    }
+
+    public WorldGeographyField getGeographyField() {
+        return geographyField;
+    }
+
+    /**
+     * Computes V6 softmax visual blending weights aligned identically with {@link #resolveBiomeAt(int, int)}
+     * (including near-ties and validated {@code TerrainModifier.modifyBiome()} overrides).
+     */
+    public void sampleBiomeVisualWeights(int wx, int wz, float[] outWeights) {
+        if (!geographyV6) {
+            throw new IllegalStateException("sampleBiomeVisualWeights() is only valid on V6 worlds");
+        }
+        ClimateParameters climate = climateSampler.sample(wx, wz);
+        BiomeSampler.BlendedTerrainParams params = biomeSampler.sampleBlendedParams(climate);
+        RegionalTerrainV3.SampleDetail detail = regionalTerrainV3.sampleDetail(wx, wz, params, climate);
+        double preRiverY = Math.clamp(
+            modifierPipeline.applyHeightModifiers(wx, wz, detail.preRiverRawHeight()), 40.0, 245.0
+        );
+        WorldGeographyField.GeographySample geo = geographyField.sample(wx, wz);
+        double[] scores = new double[10];
+        biomeSampler.evaluateV6Scores(preRiverY, detail.regionalMassif(), climate, geo, scores);
+        int baseIdx = BiomeSampler.selectMinScoreIndex(scores);
+        BiomeSampler.scoresToSoftmaxWeights(scores, baseIdx, geographyV6Config.tau(), outWeights);
+        finalizeV6Biome(wx, wz, baseIdx, outWeights);
+    }
+
+    /**
+     * Validates biome-modifier output and aligns visual weights on override so
+     * {@code argmaxFirst(outWeights) == finalBiome} is guaranteed.
+     */
+    private Biome finalizeV6Biome(int wx, int wz, int baseIdx, float[] outWeights) {
+        Biome baseBiome = biomeSampler.getV6BiomeAt(baseIdx);
+        Biome finalBiome = modifierPipeline.applyBiomeModifiers(wx, wz, baseBiome);
+        if (finalBiome == null) {
+            throw new IllegalStateException("TerrainModifier returned null biome at (" + wx + ", " + wz + ")");
+        }
+        int finalIdx = biomeSampler.indexOf(finalBiome);
+        if (finalIdx < 0 || finalBiome != biomeSampler.getV6BiomeAt(finalIdx)) {
+            throw new IllegalStateException(
+                "TerrainModifier returned non-registered biome instance '" + finalBiome.getId()
+                    + "' at (" + wx + ", " + wz + "); must return a canonical BiomeRegistry instance"
+            );
+        }
+        if (outWeights != null && finalIdx != baseIdx) {
+            for (int i = 0; i < outWeights.length; i++) {
+                outWeights[i] = outWeights[i] * 0.15f + (i == finalIdx ? 0.85f : 0.0f);
+            }
+        }
+        return finalBiome;
+    }
+
+    private int resolveV6BaseIndex(int wx, int wz, RegionalTerrainV3.SampleDetail detail, ClimateParameters climate) {
+        double preRiverY = Math.clamp(
+            modifierPipeline.applyHeightModifiers(wx, wz, detail.preRiverRawHeight()), 40.0, 245.0
+        );
+        WorldGeographyField.GeographySample geo = geographyField.sample(wx, wz);
+        double[] scores = new double[10];
+        biomeSampler.evaluateV6Scores(preRiverY, detail.regionalMassif(), climate, geo, scores);
+        return BiomeSampler.selectMinScoreIndex(scores);
+    }
+
     private Biome resolveEcologyBiome(int wx, int wz, RegionalTerrainV3.SampleDetail detail,
                                       int postSurfaceY, ClimateParameters climate) {
+        if (geographyV6) {
+            return biomeSampler.getV6BiomeAt(resolveV6BaseIndex(wx, wz, detail, climate));
+        }
         if (hybridV5) {
             int preRiverY = RegionalTerrainV3.clampHeight(
                 modifierPipeline.applyHeightModifiers(wx, wz, detail.preRiverRawHeight())
@@ -585,8 +673,9 @@ public class TerrainGenerator {
     }
 
     /**
-     * Resolves the biome at (wx, wz) using E3 elevation-aware ecology for V3 worlds
-     * and climate-only sampling for frozen V1/V2 worlds.
+     * Resolves the biome at (wx, wz) using geography-coupled scoring (validated single-pass)
+     * for V6 worlds, E3/V5 elevation-aware ecology for V3–V5 worlds, and climate-only
+     * sampling for frozen V1/V2 worlds.
      */
     public Biome resolveBiomeAt(int wx, int wz) {
         if (regionalTerrainV3 == null) {
@@ -595,6 +684,10 @@ public class TerrainGenerator {
         ClimateParameters climate = climateSampler.sample(wx, wz);
         BiomeSampler.BlendedTerrainParams params = biomeSampler.sampleBlendedParams(climate);
         RegionalTerrainV3.SampleDetail detail = regionalTerrainV3.sampleDetail(wx, wz, params, climate);
+        if (geographyV6) {
+            int baseIdx = resolveV6BaseIndex(wx, wz, detail, climate);
+            return finalizeV6Biome(wx, wz, baseIdx, null);
+        }
         int surfaceY = RegionalTerrainV3.clampHeight(modifierPipeline.applyHeightModifiers(wx, wz, detail.rawHeight()));
         Biome biome = resolveEcologyBiome(wx, wz, detail, surfaceY, climate);
         return modifierPipeline.applyBiomeModifiers(wx, wz, biome);
@@ -810,6 +903,121 @@ public class TerrainGenerator {
     }
 
     /**
+     * E5.4 Stage 6 V6 surface material resolver (uses existing Blocks IDs 0..30 only).
+     * Separates true qualifying ocean beds, inland submerged beds, true ocean shorelines
+     * (dQ <= 14), desert arid variety, Stormwood floor mosaic, Driftcoast back-dune transitions,
+     * and smooth alpine timberline transitions — zero inland sand bleed into plains/forest.
+     * Returns {@code {surfaceBlockId, subsurfaceBlockId, placeFloraFlag(0/1)}}.
+     */
+    private int[] resolveV6Surface(
+        int wx, int wz, int surfaceY, int maxSlope, String biomeId, boolean isQualOcean, float dQ,
+        int surfaceBlockId, int subsurfaceBlockId, int deepBlockId,
+        double strataRoll, double rockLine,
+        boolean highGlacier, boolean snowCap, boolean snowPatch, boolean frozenTarnEdge,
+        boolean isAlpineRock
+    ) {
+        double patch = detailNoise.noise2D(wx * 0.036 + 419.0, wz * 0.036 - 313.0);
+        double grit = detailNoise.noise2D(wx * 0.11 - 191.0, wz * 0.11 + 277.0);
+
+        // 1. Underwater beds: strictly separate qualifying ocean floor from inland submerged bed
+        if (surfaceY <= SEA_LEVEL) {
+            if (isQualOcean) {
+                if (maxSlope >= 2) {
+                    int rock = (grit > 0.35) ? ID_ANDESITE : deepBlockId;
+                    return new int[]{rock, deepBlockId, 0};
+                }
+                double gravelThresh = (surfaceY <= 56) ? 0.52 : 0.62;
+                if (patch > gravelThresh) return new int[]{ID_GRAVEL, ID_DIRT, 0};
+                if (surfaceY <= 56 && patch < -0.52) return new int[]{ID_DIRT, ID_DIRT, 0};
+                return new int[]{ID_SAND, ID_SAND, 0};
+            } else {
+                // Inland submerged freshwater/marsh bed — no dry desert sand or marine shell bed
+                if (patch > 0.62) return new int[]{ID_GRAVEL, ID_DIRT, 0};
+                if (patch > 0.28) return new int[]{ID_COARSE_DIRT, ID_DIRT, 0};
+                return new int[]{ID_DIRT, ID_DIRT, 0};
+            }
+        }
+
+        // 2. True ocean shoreline only (dQ <= 14.0, Y = 63..66) — eliminates inland sand bleed!
+        boolean isTrueOceanShore = !isQualOcean && dQ <= 14.0f && surfaceY <= SEA_LEVEL + 4;
+        if (frozenTarnEdge) {
+            return new int[]{ID_PACKED_ICE, deepBlockId, 0};
+        }
+        if (isTrueOceanShore && !"mountains".equals(biomeId) && !"mirror_tarn".equals(biomeId)) {
+            double shingle = detailNoise.noise2D(wx * 0.034 + 701.0, wz * 0.034 - 409.0);
+            if (shingle > 0.54) {
+                return new int[]{ID_GRAVEL, ID_DIRT, 0};
+            }
+            return new int[]{ID_SAND, ID_SAND, 0};
+        }
+
+        // 3. Glacial ice, snow, smooth alpine rock & scree shoulders
+        if (highGlacier) return new int[]{ID_PACKED_ICE, ID_PACKED_ICE, 0};
+        if (snowCap || snowPatch) return new int[]{ID_SNOW, ID_SNOW, 0};
+        if (isAlpineRock) {
+            if (maxSlope <= 1 && strataRoll > 0.45 && surfaceY < rockLine + 16.0) {
+                return new int[]{ID_COARSE_DIRT, deepBlockId, 0};
+            }
+            double rockNoise = detailNoise.noise2D(wx * 0.10, wz * 0.10);
+            if (rockNoise > 0.62) return new int[]{ID_ANDESITE, deepBlockId, 0};
+            if (rockNoise < -0.62) return new int[]{ID_DIORITE, deepBlockId, 0};
+            return new int[]{deepBlockId, deepBlockId, 0};
+        }
+
+        // 4. Biome-specific land surface & variety (existing Blocks only)
+        return switch (biomeId) {
+            case "desert" -> {
+                if (maxSlope >= 2 || patch > 0.44) {
+                    int rock = (grit > 0.35) ? ID_ANDESITE : (grit < -0.35 ? ID_DIORITE : deepBlockId);
+                    yield new int[]{rock, deepBlockId, 0};
+                }
+                if (patch > 0.18) {
+                    int mat = (grit > -0.15) ? ID_COARSE_DIRT : ID_GRAVEL;
+                    yield new int[]{mat, ID_DIRT, (mat == ID_COARSE_DIRT) ? 1 : 0};
+                }
+                yield new int[]{ID_SAND, ID_SAND, 1};
+            }
+            case "stormwood" -> {
+                double fPatch = detailNoise.noise2D(wx * 0.048 - 223.0, wz * 0.048 + 547.0);
+                double fDet = detailNoise.noise2D(wx * 0.13 + 97.0, wz * 0.13 - 139.0);
+                double mix = fPatch * 0.72 + fDet * 0.28;
+                if (mix > 0.10) yield new int[]{ID_MOSS_BLOCK, ID_DIRT, 1};
+                if (mix > -0.22) yield new int[]{ID_COARSE_DIRT, ID_DIRT, 1};
+                if (mix > -0.48) yield new int[]{ID_DIRT, ID_DIRT, 1};
+                yield new int[]{ID_GRASS, ID_DIRT, 1};
+            }
+            case "driftcoast" -> {
+                double shingle = detailNoise.noise2D(wx * 0.034 + 701.0, wz * 0.034 - 409.0);
+                if (dQ <= 22.0f) {
+                    yield (shingle > 0.54) ? new int[]{ID_GRAVEL, ID_DIRT, 0} : new int[]{ID_SAND, ID_SAND, 1};
+                }
+                double inlandT = BiomeSampler.clamp01((dQ - 22.0) / 48.0) + shingle * 0.30;
+                if (inlandT < 0.42) {
+                    yield (shingle > 0.52) ? new int[]{ID_GRAVEL, ID_DIRT, 0} : new int[]{ID_SAND, ID_SAND, 1};
+                }
+                if (inlandT < 0.68) yield new int[]{ID_COARSE_DIRT, ID_DIRT, 1};
+                yield new int[]{ID_GRASS, ID_DIRT, 1};
+            }
+            case "static_moor" -> {
+                double mPatch = detailNoise.noise2D(wx * 0.042 - 117.0, wz * 0.042 + 311.0);
+                if (mPatch < -0.35) yield new int[]{ID_COARSE_DIRT, ID_COARSE_DIRT, 1};
+                yield new int[]{ID_MOSS_BLOCK, ID_COARSE_DIRT, 1};
+            }
+            default -> {
+                // plains, forest, lantern_valley, mountains (below rockline), mirror_tarn — zero inland sand bleed!
+                double screeStart = rockLine - 16.0;
+                if (!"mirror_tarn".equals(biomeId) && surfaceY >= screeStart && surfaceY > SEA_LEVEL + 2) {
+                    double t = (surfaceY - screeStart) / Math.max(1.0, rockLine - screeStart);
+                    double mix = t + strataRoll * 0.48;
+                    if (mix > 0.85) yield new int[]{deepBlockId, deepBlockId, 0};
+                    if (mix > 0.42) yield new int[]{ID_COARSE_DIRT, ID_COARSE_DIRT, 0};
+                }
+                yield new int[]{surfaceBlockId, subsurfaceBlockId, 1};
+            }
+        };
+    }
+
+    /**
      * V4 chunk generation integrating {@link FloraEcologyModel} for ecological flora,
      * dynamic treeline tapering, forest macro-density, irregular clearings, and slope/substrate safety.
      * Reuses per-chunk column caches so in-chunk tree roots and surface checks avoid redundant sampling.
@@ -827,6 +1035,8 @@ public class TerrainGenerator {
         int[] surfaceIds = new int[Chunk.SIZE * Chunk.SIZE];
         double[] rockLines = new double[Chunk.SIZE * Chunk.SIZE];
         double[] screeStarts = new double[Chunk.SIZE * Chunk.SIZE];
+        WorldGeographyField.GeographySample[] geoSamples = geographyV6
+            ? new WorldGeographyField.GeographySample[Chunk.SIZE * Chunk.SIZE] : null;
 
         // Pass 1: single-pass climate, regional terrain detail, height, and elevation-aware biome cache
         for (int lz = 0; lz < maxLz; lz++) {
@@ -845,8 +1055,19 @@ public class TerrainGenerator {
                 regionalMassifs[colIdx] = detail.regionalMassif();
                 valleyDepths[colIdx] = detail.valleyDepth();
                 riverStrengths[colIdx] = detail.riverStrength();
-                biomes[colIdx] = modifierPipeline.applyBiomeModifiers(
-                    wx, wz, resolveEcologyBiome(wx, wz, detail, surfaceY, climate));
+                if (geographyV6) {
+                    WorldGeographyField.GeographySample gs = geographyField.sample(wx, wz);
+                    geoSamples[colIdx] = gs;
+                    double preRiverY = Math.clamp(
+                        modifierPipeline.applyHeightModifiers(wx, wz, detail.preRiverRawHeight()), 40.0, 245.0
+                    );
+                    double[] scores = new double[10];
+                    biomeSampler.evaluateV6Scores(preRiverY, detail.regionalMassif(), climate, gs, scores);
+                    biomes[colIdx] = finalizeV6Biome(wx, wz, BiomeSampler.selectMinScoreIndex(scores), null);
+                } else {
+                    biomes[colIdx] = modifierPipeline.applyBiomeModifiers(
+                        wx, wz, resolveEcologyBiome(wx, wz, detail, surfaceY, climate));
+                }
                 heightCache.set(wx, wz, surfaceY);
             }
         }
@@ -900,7 +1121,16 @@ public class TerrainGenerator {
                 boolean snowPatch = !snowCap && surfaceY >= snowLine - 10.0 && maxSlope <= 1
                     && (strataRoll + (surfaceY - (snowLine - 10.0)) / 10.0) > 0.72;
                 boolean frozenTarnEdge = isMirrorTarn && surfaceY <= SEA_LEVEL + 2 && effTemp < -0.22 && strataRoll > 0.05;
-                boolean isAlpineRock = surfaceY >= rockLine || (maxSlope >= 2 && surfaceY >= 96);
+                boolean isAlpineRock;
+                if (geographyV6) {
+                    // Smooth V6 timberline/cliff transition (eliminates harsh maxSlope == 2 checkerboard)
+                    double rockScore = (surfaceY - rockLine) / 14.0 + Math.max(0, maxSlope - 1) * 0.42 + strataRoll * 0.35;
+                    isAlpineRock = !isDesert && (surfaceY >= rockLine
+                        || (maxSlope >= 3 && surfaceY >= 88)
+                        || (maxSlope == 2 && rockScore > 0.32 && surfaceY >= 92));
+                } else {
+                    isAlpineRock = surfaceY >= rockLine || (maxSlope >= 2 && surfaceY >= 96);
+                }
 
                 // In V4, gentle Skyreach lower flanks below rockLine transition naturally to mossy/grassy timberline soil
                 // so conifers root in real soil instead of turning exposed rock cliffs into dirt pedestals.
@@ -912,18 +1142,33 @@ public class TerrainGenerator {
                 }
 
                 // Natural back-dune grass pockets on sheltered Driftcoast slopes above beach zone
-                if (isDriftcoast && !isAlpineRock && surfaceY >= SEA_LEVEL + 6 && maxSlope <= 1
+                if (!geographyV6 && isDriftcoast && !isAlpineRock && surfaceY >= SEA_LEVEL + 6 && maxSlope <= 1
                         && detailNoise.noise2D(wx * 0.05 + 313.0, wz * 0.05 - 179.0) > 0.20) {
                     surfaceBlockId = ID_GRASS;
                     subsurfaceBlockId = ID_DIRT;
                 }
 
-                int effectiveSubsurfaceId = (highGlacier || snowCap || snowPatch || isAlpineRock)
-                    ? deepBlockId
-                    : subsurfaceBlockId;
+                int v6SurfaceId = -1;
+                int v6SubsurfaceId = -1;
+                boolean v6PlaceFlora = false;
+                if (geographyV6) {
+                    WorldGeographyField.GeographySample gs = geoSamples[colIdx];
+                    boolean isQualOcean = gs.hasFlag(WorldGeographyField.QUALIFYING_OCEAN_MASK);
+                    float dQ = gs.distQualifyingOcean();
+                    int[] v6Res = resolveV6Surface(wx, wz, surfaceY, maxSlope, biomeId, isQualOcean, dQ,
+                        surfaceBlockId, subsurfaceBlockId, deepBlockId, strataRoll, rockLine,
+                        highGlacier, snowCap, snowPatch, frozenTarnEdge, isAlpineRock);
+                    v6SurfaceId = v6Res[0];
+                    v6SubsurfaceId = v6Res[1];
+                    v6PlaceFlora = (v6Res[2] != 0);
+                }
+
+                int effectiveSubsurfaceId = geographyV6
+                    ? v6SubsurfaceId
+                    : ((highGlacier || snowCap || snowPatch || isAlpineRock) ? deepBlockId : subsurfaceBlockId);
 
                 int screeChoice = 0; // 0=biome, 1=coarse_dirt, 2=stone
-                if (!highGlacier && !snowCap && !snowPatch && !isAlpineRock && !isDesert && surfaceY >= screeStart && surfaceY > SEA_LEVEL + 2) {
+                if (!geographyV6 && !highGlacier && !snowCap && !snowPatch && !isAlpineRock && !isDesert && surfaceY >= screeStart && surfaceY > SEA_LEVEL + 2) {
                     double t = (surfaceY - screeStart) / Math.max(1.0, rockLine - screeStart);
                     double mix = t + strataRoll * 0.48;
                     if (mix > 0.85) {
@@ -992,7 +1237,9 @@ public class TerrainGenerator {
                             chunk.setStateId(lx, y, lz, deepBlockId);
                         }
                     } else {
-                        if (surfaceY <= SEA_LEVEL + 1) {
+                        if (geographyV6) {
+                            chunk.setStateId(lx, y, lz, effectiveSubsurfaceId);
+                        } else if (surfaceY <= SEA_LEVEL + 1) {
                             chunk.setStateId(lx, y, lz, underwaterBlockId);
                         } else if ((snowCap || highGlacier) && y == surfaceY - 1 && maxSlope <= 1) {
                             chunk.setStateId(lx, y, lz, highGlacier ? ID_PACKED_ICE : ID_SNOW);
@@ -1004,7 +1251,19 @@ public class TerrainGenerator {
 
                 // Surface & shoreline ecology + moss under wet shaded woodland floors + V4 ground flora
                 int placedSurfaceId;
-                if (surfaceY <= SEA_LEVEL) {
+                if (geographyV6) {
+                    placedSurfaceId = v6SurfaceId;
+                    chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
+                    if (surfaceY <= SEA_LEVEL) {
+                        boolean freezeSurface = isMirrorTarn && effTemp < -0.30 && surfaceY >= SEA_LEVEL - 2 && strataRoll > 0.25;
+                        for (int wy = surfaceY + 1; wy <= SEA_LEVEL; wy++) {
+                            chunk.setStateId(lx, wy, lz, (freezeSurface && wy == SEA_LEVEL) ? ID_PACKED_ICE : ID_WATER);
+                        }
+                    } else if (v6PlaceFlora) {
+                        placeGroundFloraV4(chunk, lx, surfaceY, lz, wx, wz, placedSurfaceId, biome,
+                            climate, maxSlope, screeStart, rockLine, valleyDepths[colIdx]);
+                    }
+                } else if (surfaceY <= SEA_LEVEL) {
                     double riverGravel = detailNoise.noise2D(wx * 0.15 + 531.0, wz * 0.15 + 619.0);
                     placedSurfaceId = riverGravel > 0.68 ? ID_GRAVEL : underwaterBlockId;
                     chunk.setStateId(lx, surfaceY, lz, placedSurfaceId);
@@ -1113,7 +1372,7 @@ public class TerrainGenerator {
         boolean isDriftcoast = "driftcoast".equals(biomeId);
 
         if (surfaceY <= SEA_LEVEL) return FloraEcologyModel.SurfaceMaterial.WATER;
-        if (surfaceY <= SEA_LEVEL + 2) {
+        if (!geographyV6 && surfaceY <= SEA_LEVEL + 2) {
             boolean frozenEdge = isMirrorTarn && surfaceY <= SEA_LEVEL + 2 && effTemp < -0.22 && strataRoll > 0.05;
             if (frozenEdge) return FloraEcologyModel.SurfaceMaterial.PACKED_ICE;
             double shoreGravel = detailNoise.noise2D(wx * 0.12 + 109.0, wz * 0.12 + 277.0);
@@ -1126,7 +1385,32 @@ public class TerrainGenerator {
         boolean snowPatch = !snowCap && surfaceY >= snowLine - 10.0 && maxSlope <= 1
             && (strataRoll + (surfaceY - (snowLine - 10.0)) / 10.0) > 0.72;
         if (snowCap || snowPatch) return FloraEcologyModel.SurfaceMaterial.SNOW;
-        boolean isAlpineRock = surfaceY >= rockLine || (maxSlope >= 2 && surfaceY >= 96);
+        boolean isAlpineRock;
+        if (geographyV6) {
+            double rockScore = (surfaceY - rockLine) / 14.0 + Math.max(0, maxSlope - 1) * 0.42 + strataRoll * 0.35;
+            isAlpineRock = !isDesert && (surfaceY >= rockLine
+                || (maxSlope >= 3 && surfaceY >= 88)
+                || (maxSlope == 2 && rockScore > 0.32 && surfaceY >= 92));
+        } else {
+            isAlpineRock = surfaceY >= rockLine || (maxSlope >= 2 && surfaceY >= 96);
+        }
+        if (geographyV6) {
+            int surfaceBlockId = biome.getSurfaceBlock().getStateId();
+            int subsurfaceBlockId = biome.getSubsurfaceBlock().getStateId();
+            int deepBlockId = biome.getDeepBlock().getStateId();
+            if (isMountains && !highGlacier && !snowCap && !snowPatch && !isAlpineRock
+                    && surfaceY > SEA_LEVEL + 2 && surfaceY < screeStart + 4.0 && maxSlope <= 1) {
+                surfaceBlockId = (strataRoll > 0.05 || climate.moisture() > 0.05) ? ID_MOSS_BLOCK : ID_GRASS;
+                subsurfaceBlockId = ID_DIRT;
+            }
+            WorldGeographyField.GeographySample gs = geographyField.sample(wx, wz);
+            boolean frozenEdge = isMirrorTarn && surfaceY <= SEA_LEVEL + 2 && effTemp < -0.22 && strataRoll > 0.05;
+            int[] v6Res = resolveV6Surface(wx, wz, surfaceY, maxSlope, biomeId,
+                gs.hasFlag(WorldGeographyField.QUALIFYING_OCEAN_MASK), gs.distQualifyingOcean(),
+                surfaceBlockId, subsurfaceBlockId, deepBlockId, strataRoll, rockLine,
+                highGlacier, snowCap, snowPatch, frozenEdge, isAlpineRock);
+            return (surfaceY <= SEA_LEVEL) ? FloraEcologyModel.SurfaceMaterial.WATER : classifySurfaceId(v6Res[0]);
+        }
         if (isAlpineRock) {
             if (maxSlope <= 1 && strataRoll > 0.48 && surfaceY < rockLine + 16.0) {
                 return FloraEcologyModel.SurfaceMaterial.COARSE_DIRT;

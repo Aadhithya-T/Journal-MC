@@ -144,8 +144,90 @@ public class BiomeTintMap {
         lastUpdateNanos = System.nanoTime() - t0;
     }
 
+    /**
+     * V6-aware update entry point. On V6 generators, samples tints from authoritative
+     * {@link BiomeVisualPalette#sampleBlended(com.mcjournal.TerrainGenerator, int, int, BiomeVisualPalette.BlendedTints)}.
+     * On V1–V5 generators, preserves the exact legacy {@link #update(BiomeSampler, float, float)} path.
+     */
+    public void update(com.mcjournal.TerrainGenerator generator, float camX, float camZ) {
+        if (generator == null) {
+            update((BiomeSampler) null, camX, camZ);
+            return;
+        }
+        if (!generator.isGeographyV6()) {
+            update(generator.getBiomeSampler(), camX, camZ);
+            return;
+        }
+        if (textureId == 0 || cpuBuffer == null) return;
+        BiomeSampler sampler = generator.getBiomeSampler();
+        int targetOriginX = Math.floorDiv((int) Math.floor(camX) - WORLD_SPAN / 2, BLOCKS_PER_TEXEL * RECENTER_STEP_TEXELS) * RECENTER_STEP_TEXELS;
+        int targetOriginZ = Math.floorDiv((int) Math.floor(camZ) - WORLD_SPAN / 2, BLOCKS_PER_TEXEL * RECENTER_STEP_TEXELS) * RECENTER_STEP_TEXELS;
+        if (sampler == lastSampler && targetOriginX == originCellX && targetOriginZ == originCellZ) {
+            lastSampledTexels = 0;
+            lastUpdateNanos = 0L;
+            return;
+        }
+        long t0 = System.nanoTime();
+        boolean fullRebuild = (sampler != lastSampler)
+                || originCellX == Integer.MIN_VALUE
+                || Math.abs(targetOriginX - originCellX) >= MAP_SIZE
+                || Math.abs(targetOriginZ - originCellZ) >= MAP_SIZE;
+        int sampled = 0;
+        if (fullRebuild) {
+            for (int tz = 0; tz < MAP_SIZE; tz++) {
+                int wz = (targetOriginZ + tz) * BLOCKS_PER_TEXEL + BLOCKS_PER_TEXEL / 2;
+                for (int tx = 0; tx < MAP_SIZE; tx++) {
+                    int wx = (targetOriginX + tx) * BLOCKS_PER_TEXEL + BLOCKS_PER_TEXEL / 2;
+                    BiomeVisualPalette.sampleBlended(generator, wx, wz, tmpTints);
+                    writeTexel(tx, tz);
+                    sampled++;
+                }
+            }
+        } else {
+            int shiftX = targetOriginX - originCellX;
+            int shiftZ = targetOriginZ - originCellZ;
+            cpuBuffer.position(0).limit(TOTAL_BYTES);
+            cpuBuffer.get(scratchCopy, 0, TOTAL_BYTES);
+            cpuBuffer.clear();
+            for (int tz = 0; tz < MAP_SIZE; tz++) {
+                int srcZ = tz + shiftZ;
+                boolean zValid = (srcZ >= 0 && srcZ < MAP_SIZE);
+                int wz = (targetOriginZ + tz) * BLOCKS_PER_TEXEL + BLOCKS_PER_TEXEL / 2;
+                for (int tx = 0; tx < MAP_SIZE; tx++) {
+                    int srcX = tx + shiftX;
+                    if (zValid && srcX >= 0 && srcX < MAP_SIZE) {
+                        int dstOff = (tz * MAP_SIZE + tx) * 4;
+                        int srcOff = (srcZ * MAP_SIZE + srcX) * 4;
+                        for (int layer = 0; layer < LAYERS; layer++) {
+                            int lBase = layer * LAYER_BYTES;
+                            cpuBuffer.put(lBase + dstOff, scratchCopy[lBase + srcOff]);
+                            cpuBuffer.put(lBase + dstOff + 1, scratchCopy[lBase + srcOff + 1]);
+                            cpuBuffer.put(lBase + dstOff + 2, scratchCopy[lBase + srcOff + 2]);
+                            cpuBuffer.put(lBase + dstOff + 3, (byte) 255);
+                        }
+                    } else {
+                        int wx = (targetOriginX + tx) * BLOCKS_PER_TEXEL + BLOCKS_PER_TEXEL / 2;
+                        BiomeVisualPalette.sampleBlended(generator, wx, wz, tmpTints);
+                        writeTexel(tx, tz);
+                        sampled++;
+                    }
+                }
+            }
+        }
+        originCellX = targetOriginX;
+        originCellZ = targetOriginZ;
+        lastSampler = sampler;
+        lastSampledTexels = sampled;
+        uploadAll();
+        lastUpdateNanos = System.nanoTime() - t0;
+    }
+
     private void sampleInto(BiomeSampler sampler, int wx, int wz, int tx, int tz) {
         BiomeVisualPalette.sampleBlended(sampler, wx, wz, tmpTints);
+        writeTexel(tx, tz);
+    }
+
+    private void writeTexel(int tx, int tz) {
         int off = (tz * MAP_SIZE + tx) * 4;
 
         // Layer 0: Grass tint

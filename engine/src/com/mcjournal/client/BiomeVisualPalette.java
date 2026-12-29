@@ -1,5 +1,6 @@
 package com.mcjournal.client;
 
+import com.mcjournal.TerrainGenerator;
 import com.mcjournal.world.biome.Biome;
 import com.mcjournal.world.biome.BiomeRegistry;
 import com.mcjournal.world.biome.BiomeSampler;
@@ -239,6 +240,58 @@ public final class BiomeVisualPalette {
             hmR += t.warmR() * weight;   hmG += t.warmG() * weight;   hmB += t.warmB() * weight;
         }
 
+        if (totalW <= 0.0) {
+            out.setNeutral();
+            return;
+        }
+        double inv = 1.0 / totalW;
+        out.grassR = (float) (gR * inv);   out.grassG = (float) (gG * inv);   out.grassB = (float) (gB * inv);
+        out.foliageR = (float) (fR * inv); out.foliageG = (float) (fG * inv); out.foliageB = (float) (fB * inv);
+        out.waterR = (float) (wR * inv);   out.waterG = (float) (wG * inv);   out.waterB = (float) (wB * inv);
+        out.fogR = (float) (fgR * inv);    out.fogG = (float) (fgG * inv);    out.fogB = (float) (fgB * inv);
+        out.skyR = (float) (sR * inv);     out.skyG = (float) (sG * inv);     out.skyB = (float) (sB * inv);
+        out.warmR = (float) (hmR * inv);   out.warmG = (float) (hmG * inv);   out.warmB = (float) (hmB * inv);
+    }
+
+    /**
+     * Authoritative tint sampler supporting V6 softmax weights aligned with
+     * {@link TerrainGenerator#resolveBiomeAt(int, int)}. For V1–V5 generators,
+     * delegates unchanged to {@link #sampleBlended(BiomeSampler, int, int, BlendedTints)}.
+     */
+    public static void sampleBlended(TerrainGenerator generator, int wx, int wz, BlendedTints out) {
+        if (out == null) return;
+        if (generator == null) {
+            out.setNeutral();
+            return;
+        }
+        if (!generator.isGeographyV6()) {
+            sampleBlended(generator.getBiomeSampler(), wx, wz, out);
+            return;
+        }
+        BiomeSampler sampler = generator.getBiomeSampler();
+        float[] weights = new float[10];
+        generator.sampleBiomeVisualWeights(wx, wz, weights);
+
+        double totalW = 0.0;
+        double gR = 0, gG = 0, gB = 0;
+        double fR = 0, fG = 0, fB = 0;
+        double wR = 0, wG = 0, wB = 0;
+        double fgR = 0, fgG = 0, fgB = 0;
+        double sR = 0, sG = 0, sB = 0;
+        double hmR = 0, hmG = 0, hmB = 0;
+
+        for (int i = 0; i < weights.length; i++) {
+            double weight = weights[i];
+            if (weight <= 0.0) continue;
+            TintSet t = getForBiome(sampler.getV6BiomeAt(i));
+            totalW += weight;
+            gR += t.grassR() * weight;   gG += t.grassG() * weight;   gB += t.grassB() * weight;
+            fR += t.foliageR() * weight; fG += t.foliageG() * weight; fB += t.foliageB() * weight;
+            wR += t.waterR() * weight;   wG += t.waterG() * weight;   wB += t.waterB() * weight;
+            fgR += t.fogR() * weight;    fgG += t.fogG() * weight;    fgB += t.fogB() * weight;
+            sR += t.skyR() * weight;     sG += t.skyG() * weight;     sB += t.skyB() * weight;
+            hmR += t.warmR() * weight;   hmG += t.warmG() * weight;   hmB += t.warmB() * weight;
+        }
         if (totalW <= 0.0) {
             out.setNeutral();
             return;

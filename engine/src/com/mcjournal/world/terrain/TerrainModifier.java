@@ -32,5 +32,29 @@ public interface TerrainModifier {
     default Biome modifyBiome(int wx, int wz, Biome currentBiome) {
         return currentBiome;
     }
+
+    /**
+     * Cooperative contract declaring whether this modifier instance is deeply immutable
+     * and safe to share lock-free across concurrent chunk-generation threads.
+     *
+     * <p>Defaults to {@code false} (fail-safe). Built-in immutable modifiers explicitly
+     * override this to return {@code true}. Note that Java cannot enforce deep immutability
+     * at compile time; implementations and lifecycle tests must uphold this contract.</p>
+     */
+    default boolean isImmutable() {
+        return false;
+    }
+
+    /**
+     * Returns an immutable snapshot of this modifier captured when a V6
+     * {@link TerrainModifierPipeline} is frozen.
+     *
+     * <p>Returning {@code this} is valid only when {@link #isImmutable()} is {@code true}
+     * and the class holds no mutable state. Stateful custom modifiers must return a distinct
+     * immutable object sharing zero mutable references with the original modifier.</p>
+     */
+    default TerrainModifier snapshot() {
+        return this;
+    }
 }
 

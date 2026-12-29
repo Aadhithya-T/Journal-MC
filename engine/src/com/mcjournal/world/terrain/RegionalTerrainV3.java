@@ -29,7 +29,7 @@ public final class RegionalTerrainV3 {
     private static final double MAX_HEIGHT = 245.0;
     private static final double SOFT_CEILING_START = 188.0;
     private static final double SOFT_CEILING_SPAN = 44.0; // Asymptote at Y = 232 (never clips to 245)
-    private static final double BOUNDARY_TRANSITION_WIDTH = 240.0;
+    public static final double BOUNDARY_TRANSITION_WIDTH = 240.0;
 
     private final WorldBounds bounds;
     private final NoiseGenerator continentNoise;

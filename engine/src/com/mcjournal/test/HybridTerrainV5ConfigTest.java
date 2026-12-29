@@ -43,12 +43,13 @@ public class HybridTerrainV5ConfigTest {
         assert WorldConfiguration.TERRAIN_GENERATION_VERSION == 3;
         assert WorldConfiguration.ECOLOGY_GENERATION_VERSION == 4;
         assert WorldConfiguration.HYBRID_TERRAIN_GENERATION_VERSION == 5;
+        assert WorldConfiguration.GEOGRAPHY_BIOME_GENERATION_VERSION == 6;
         assert WorldConfiguration.DEFAULT_GENERATION_VERSION == 1 : "Legacy default must stay V1";
-        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 5
-            : "CURRENT_GENERATION_VERSION must be V5 after Phase 2 integration";
+        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 6
+            : "CURRENT_GENERATION_VERSION must be V6 after E5.4 Stage 9 activation";
 
         assert WorldConfiguration.createDefault(PRIMARY_SEED).generationVersion() == 1;
-        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 5;
+        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 6;
         assert WorldConfiguration.createWithGenerationVersion(PRIMARY_SEED, 1).generationVersion() == 1;
         assert WorldConfiguration.createWithGenerationVersion(PRIMARY_SEED, 2).generationVersion() == 2;
         assert WorldConfiguration.createWithGenerationVersion(PRIMARY_SEED, 3).generationVersion() == 3;

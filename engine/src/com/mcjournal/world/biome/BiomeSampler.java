@@ -1,8 +1,14 @@
 package com.mcjournal.world.biome;
 
+import com.mcjournal.TerrainGenerator;
+import com.mcjournal.world.terrain.GeographyBiomeV6Config;
+import com.mcjournal.world.terrain.GeographyBiomeV6Config.BiomeScoringWeights;
 import com.mcjournal.world.terrain.HybridTerrainV5Config;
+import com.mcjournal.world.terrain.WorldGeographyField;
 
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Samples biomes and computes smooth continuous parameter blending across climate boundaries.
@@ -24,7 +30,9 @@ public class BiomeSampler {
     private final BiomeRegistry registry;
     private final ClimateSampler climateSampler;
     private final HybridTerrainV5Config v5Config;
+    private final GeographyBiomeV6Config v6Config;
     private final Biome[] cachedBiomes;
+    private final Map<String, Integer> v6IndexById;
     private final byte[] cachedKinds;
     private final double[] cachedTargetT;
     private final double[] cachedTargetM;
@@ -34,7 +42,7 @@ public class BiomeSampler {
     private final double[] cachedRough;
 
     public BiomeSampler(BiomeRegistry registry, ClimateSampler climateSampler) {
-        this(registry, climateSampler, null);
+        this(registry, climateSampler, null, null);
     }
 
     /**
@@ -42,14 +50,25 @@ public class BiomeSampler {
      * When {@code v5Config} is {@code null}, all V1–V4 scoring paths stay bit-identical.
      */
     public BiomeSampler(BiomeRegistry registry, ClimateSampler climateSampler, HybridTerrainV5Config v5Config) {
+        this(registry, climateSampler, v5Config, null);
+    }
+
+    /**
+     * Creates a biome sampler supporting V5 and optional V6 geography-coupled scoring.
+     * When {@code v6Config} is {@code null}, V1–V5 behavior is untouched.
+     */
+    public BiomeSampler(BiomeRegistry registry, ClimateSampler climateSampler,
+                        HybridTerrainV5Config v5Config, GeographyBiomeV6Config v6Config) {
         this.registry = (registry != null) ? registry : BiomeRegistry.createDefaultRegistry();
         this.climateSampler = climateSampler;
         this.v5Config = v5Config;
+        this.v6Config = v6Config;
 
-        if (v5Config != null) {
+        if (v5Config != null || v6Config != null) {
             Biome[] list = this.registry.getAll().toArray(new Biome[0]);
             int n = list.length;
             this.cachedBiomes = list;
+            this.v6IndexById = (v6Config != null) ? new HashMap<>(n * 2) : null;
             this.cachedKinds = new byte[n];
             this.cachedTargetT = new double[n];
             this.cachedTargetM = new double[n];
@@ -57,9 +76,13 @@ public class BiomeSampler {
             this.cachedBaseH = new double[n];
             this.cachedVarH = new double[n];
             this.cachedRough = new double[n];
-            double oceanTargetCont = v5Config.terrain().oceanTargetContinentalness();
+            double oceanTargetCont = (v5Config != null)
+                ? v5Config.terrain().oceanTargetContinentalness() : -0.58;
             for (int i = 0; i < n; i++) {
                 Biome b = list[i];
+                if (this.v6IndexById != null) {
+                    this.v6IndexById.put(b.getId(), i);
+                }
                 byte kind = classifyKind(b.getId());
                 cachedKinds[i] = kind;
                 cachedTargetT[i] = b.getTargetTemperature();
@@ -69,8 +92,26 @@ public class BiomeSampler {
                 cachedVarH[i] = b.getHeightVariation();
                 cachedRough[i] = b.getRoughness();
             }
+            if (v6Config != null) {
+                if (n != GeographyBiomeV6Config.CANONICAL_BIOME_IDS.size()) {
+                    throw new IllegalArgumentException(
+                        "V6 biome registry must contain exactly "
+                            + GeographyBiomeV6Config.CANONICAL_BIOME_IDS.size() + " biomes, got: " + n
+                    );
+                }
+                for (int i = 0; i < n; i++) {
+                    String expected = GeographyBiomeV6Config.CANONICAL_BIOME_IDS.get(i);
+                    if (!expected.equals(list[i].getId())) {
+                        throw new IllegalArgumentException(
+                            "V6 canonical registry mismatch at index " + i + ": expected '"
+                                + expected + "', got '" + list[i].getId() + "'"
+                        );
+                    }
+                }
+            }
         } else {
             this.cachedBiomes = null;
+            this.v6IndexById = null;
             this.cachedKinds = null;
             this.cachedTargetT = null;
             this.cachedTargetM = null;
@@ -382,6 +423,296 @@ public class BiomeSampler {
 
     private static double lerp(double a, double b, double t) {
         return a + (b - a) * t;
+    }
+
+    // =========================================================================
+    // E5.4 Stage 4: V6 Two-Phase Geography-Coupled Scoring & Softmax Helpers
+    // =========================================================================
+
+    public static final double V6_TIE_EPSILON = 1e-12;
+    public static final double V6_MAX_SOFTMAX_EXPONENT = 700.0;
+
+    public static double clamp01(double x) {
+        return x <= 0.0 ? 0.0 : (x >= 1.0 ? 1.0 : x);
+    }
+
+    public static double smoothstepChecked(double edge0, double edge1, double x) {
+        if (edge0 >= edge1) {
+            throw new IllegalArgumentException(
+                "smoothstep requires edge0 < edge1, got " + edge0 + " >= " + edge1
+            );
+        }
+        double t = clamp01((x - edge0) / (edge1 - edge0));
+        return t * t * (3.0 - 2.0 * t);
+    }
+
+    public static double invSmoothstep(double edge0, double edge1, double x) {
+        return 1.0 - smoothstepChecked(edge0, edge1, x);
+    }
+
+    public static double bandPenalty(double x, double lo, double hi, double falloff) {
+        if (lo > hi || falloff <= 0.0) {
+            throw new IllegalArgumentException("Invalid bandPenalty params: lo=" + lo + " hi=" + hi + " falloff=" + falloff);
+        }
+        if (x < lo) return clamp01((lo - x) / falloff);
+        if (x > hi) return clamp01((x - hi) / falloff);
+        return 0.0;
+    }
+
+    public GeographyBiomeV6Config getV6Config() {
+        return v6Config;
+    }
+
+    public int indexOf(Biome biome) {
+        if (biome == null) return -1;
+        if (v6IndexById != null) {
+            Integer idx = v6IndexById.get(biome.getId());
+            return (idx != null) ? idx : -1;
+        }
+        int i = 0;
+        for (Biome b : registry.getAll()) {
+            if (b.getId().equals(biome.getId())) return i;
+            i++;
+        }
+        return -1;
+    }
+
+    public Biome getV6BiomeAt(int index) {
+        return cachedBiomes[index];
+    }
+
+    /**
+     * Evaluates all 10 V6 biome scores into {@code outScores} (lower = better).
+     * Phase A hard eligibility gates assign {@link Double#POSITIVE_INFINITY} on failure.
+     * Phase B retains exact <strong>unclamped</strong> finite {@code rawScore} values so
+     * negative-score ties are never masked by clamping to {@code 0.0}.
+     *
+     * <p>Geography interpolation invariant: marine classification uses {@code geo.flags()}
+     * strictly — never {@code geo.distQualifyingOcean()}.</p>
+     */
+    public void evaluateV6Scores(double preRiverY, double regionalMassif, ClimateParameters climate,
+                                 WorldGeographyField.GeographySample geo, double[] outScores) {
+        GeographyBiomeV6Config cfg = (v6Config != null) ? v6Config : GeographyBiomeV6Config.DEFAULT;
+        if (outScores == null || outScores.length != 10) {
+            throw new IllegalArgumentException("outScores must have length 10");
+        }
+        double sea = TerrainGenerator.SEA_LEVEL;
+        double effTemp = computeEffectiveTemperature(climate, (int) Math.round(preRiverY));
+        double moist = climate.moisture();
+        double cont = climate.continentalness();
+
+        // Flags alone determine marine classification (never distQualifyingOcean!)
+        boolean isQualifyingMarine = geo.hasFlag(WorldGeographyField.QUALIFYING_OCEAN_MASK);
+        boolean effectiveMarine = isQualifyingMarine && preRiverY <= sea;
+        boolean isInlandSubmerged = !isQualifyingMarine && preRiverY <= sea;
+        boolean edgeWall = geo.hasFlag(WorldGeographyField.FLAG_EDGE_WALL);
+        boolean valleyFlag = geo.hasFlag(WorldGeographyField.FLAG_VALLEY_SHELTERED);
+        boolean alpineCoherent = geo.hasFlag(WorldGeographyField.FLAG_ALPINE_BASIN_COHERENT);
+
+        double dQ = geo.distQualifyingOcean();
+        double slp = geo.slope();
+        double tpi30 = geo.tpi30();
+        double tpi60 = geo.tpi60();
+        double rel60 = geo.relief60();
+        double valD = geo.valleyDepth();
+        double ridge = geo.ridgeConvexity();
+        double shoreCont = geo.shoreContinuity();
+        double dd = geo.depressionDepth();
+        double r10 = geo.riseDirs10_60();
+
+        for (int b = 0; b < 10; b++) {
+            boolean eligible = switch (b) {
+                case 0 -> !effectiveMarine && preRiverY <= 125.0; // plains (guaranteed dry/inland-submerged fallback)
+                case 1 -> !effectiveMarine && preRiverY <= 118.0 && moist >= -0.05; // forest
+                case 2 -> !effectiveMarine && preRiverY >= 82.0; // mountains (guaranteed high-elev fallback)
+                case 3 -> !effectiveMarine && preRiverY >= 63.0 && preRiverY <= 112.0 && moist <= 0.05; // desert
+                case 4 -> effectiveMarine; // ocean (strictly qualifying marine <= 62)
+                case 5 -> !effectiveMarine && preRiverY >= 63.0 && preRiverY <= 76.0
+                    && dQ > 0.0 && dQ <= 80.0 && slp <= 0.55; // driftcoast
+                case 6 -> !effectiveMarine && !edgeWall && preRiverY <= 118.0
+                    && moist >= 0.0 && slp <= 0.50; // static_moor
+                case 7 -> !effectiveMarine && preRiverY >= 70.0 && preRiverY <= 122.0
+                    && moist >= 0.15 && effTemp <= 0.10; // stormwood
+                case 8 -> !effectiveMarine && !edgeWall && preRiverY <= 115.0
+                    && (valleyFlag || (tpi60 <= -1.0 && rel60 >= 12.0 && r10 >= 4.0)); // lantern_valley
+                case 9 -> !effectiveMarine && alpineCoherent && effTemp <= -0.05 && slp <= 0.70; // mirror_tarn
+                default -> false;
+            };
+
+            if (!eligible) {
+                outScores[b] = Double.POSITIVE_INFINITY;
+                continue;
+            }
+            if (b == 4) {
+                outScores[4] = 0.0; // ocean is sole eligible winner when effectiveMarine is true
+                continue;
+            }
+
+            BiomeScoringWeights w = cfg.weightsForIndex(b);
+            double dt = effTemp - cachedTargetT[b];
+            double dm = moist - cachedTargetM[b];
+            double dc = cont - cachedTargetC[b];
+            double climTerm = dt * dt * 1.0 + dm * dm * 1.0 + dc * dc * (1.5 * w.contScale());
+
+            double elevNorm = 0.0;
+            double geoNorm = 0.0;
+            double bonusNorm = 0.0;
+            switch (b) {
+                case 0 -> { // plains
+                    elevNorm = bandPenalty(preRiverY, 63.0, 92.0, 24.0);
+                    geoNorm = isInlandSubmerged ? 0.35 : 0.0;
+                }
+                case 1 -> { // forest
+                    elevNorm = bandPenalty(preRiverY, 63.0, 98.0, 20.0);
+                    geoNorm = smoothstepChecked(0.35, 0.65, slp);
+                    bonusNorm = invSmoothstep(0.25, 0.55, slp) * invSmoothstep(88.0, 112.0, preRiverY);
+                }
+                case 2 -> { // mountains
+                    elevNorm = invSmoothstep(88.0, 126.0, preRiverY);
+                    bonusNorm = 0.50 * smoothstepChecked(96.0, 126.0, preRiverY)
+                        + 0.30 * clamp01(regionalMassif)
+                        + 0.20 * ridge;
+                }
+                case 3 -> { // desert
+                    elevNorm = bandPenalty(preRiverY, 63.0, 92.0, 20.0);
+                    geoNorm = smoothstepChecked(0.30, 0.65, slp);
+                    bonusNorm = invSmoothstep(-0.55, -0.10, moist);
+                }
+                case 5 -> { // driftcoast
+                    elevNorm = bandPenalty(preRiverY, 63.0, 70.0, 6.0);
+                    geoNorm = smoothstepChecked(0.30, 0.55, slp);
+                    bonusNorm = 0.70 * invSmoothstep(10.0, 80.0, dQ) + 0.30 * shoreCont;
+                }
+                case 6 -> { // static_moor
+                    elevNorm = bandPenalty(preRiverY, 66.0, 112.0, 18.0);
+                    geoNorm = 0.55 * smoothstepChecked(0.20, 0.50, slp) + 0.45 * ridge;
+                    bonusNorm = invSmoothstep(0.0, 2.0, tpi30);
+                }
+                case 7 -> { // stormwood
+                    elevNorm = bandPenalty(preRiverY, 78.0, 118.0, 14.0);
+                    bonusNorm = 0.55 * clamp01(regionalMassif) + 0.45 * smoothstepChecked(10.0, 32.0, rel60);
+                }
+                case 8 -> { // lantern_valley
+                    elevNorm = bandPenalty(preRiverY, 63.0, 102.0, 14.0);
+                    bonusNorm = 0.40 * smoothstepChecked(1.0, 6.0, -tpi60)
+                        + 0.30 * clamp01(valD / 8.0)
+                        + 0.30 * (r10 / 8.0);
+                }
+                case 9 -> { // mirror_tarn
+                    bonusNorm = 0.60 * smoothstepChecked(1.5, 8.0, dd)
+                        + 0.40 * smoothstepChecked(1.0, 5.0, -tpi30);
+                }
+                default -> {}
+            }
+
+            double rawBonus = w.wBonus() * bonusNorm;
+            double totalBonus = Math.min(w.maxTotalBonus(), Math.max(0.0, rawBonus));
+            // Retain exact unclamped raw score so pre-clamp differences are never masked!
+            double rawScore = w.wClim() * climTerm + w.wElev() * elevNorm + w.wGeo() * geoNorm - totalBonus;
+            if (Double.isNaN(rawScore)) {
+                throw new IllegalStateException("NaN V6 biome score computed for index " + b);
+            }
+            outScores[b] = rawScore;
+        }
+    }
+
+    /**
+     * Selects the winning biome index using {@link #V6_TIE_EPSILON} and lower canonical index tie-break.
+     * Throws {@link IllegalStateException} if no finite score exists or any score is {@code NaN}.
+     */
+    public static int selectMinScoreIndex(double[] scores) {
+        if (scores == null || scores.length != GeographyBiomeV6Config.CANONICAL_BIOME_IDS.size()) {
+            throw new IllegalArgumentException(
+                "scores must be non-null with length " + GeographyBiomeV6Config.CANONICAL_BIOME_IDS.size()
+            );
+        }
+        int bestIdx = -1;
+        double bestScore = Double.POSITIVE_INFINITY;
+        for (int b = 0; b < scores.length; b++) {
+            double s = scores[b];
+            if (Double.isNaN(s) || s == Double.NEGATIVE_INFINITY) {
+                throw new IllegalArgumentException("Invalid score " + s + " at biome index " + b);
+            }
+            if (Double.isFinite(s) && (bestIdx == -1 || s < bestScore - V6_TIE_EPSILON)) {
+                bestScore = s;
+                bestIdx = b;
+            }
+        }
+        if (bestIdx < 0) {
+            throw new IllegalStateException("Zero eligible finite V6 biomes found");
+        }
+        return bestIdx;
+    }
+
+    /**
+     * Converts unclamped finite scores into softmax visual weights anchored at {@code scores[selectedIdx]},
+     * guaranteeing {@link #argmaxFirst(float[])} equals {@code selectedIdx} even on near-ties
+     * and float32-indistinguishable margins in either canonical-index order.
+     *
+     * <p>Input domain: finite scores (including negative) and {@link Double#POSITIVE_INFINITY}
+     * (ineligible biomes) are permitted; {@code NaN}, {@link Double#NEGATIVE_INFINITY}, {@code null},
+     * wrong lengths, out-of-bounds/non-finite {@code selectedIdx}, and invalid {@code tau} throw
+     * {@link IllegalArgumentException}.</p>
+     */
+    public static void scoresToSoftmaxWeights(double[] scores, int selectedIdx, double tau, float[] outWeights) {
+        int expectedLen = GeographyBiomeV6Config.CANONICAL_BIOME_IDS.size();
+        if (scores == null || scores.length != expectedLen) {
+            throw new IllegalArgumentException("scores must be non-null with length " + expectedLen);
+        }
+        if (outWeights == null || outWeights.length != expectedLen) {
+            throw new IllegalArgumentException("outWeights must be non-null with length " + expectedLen);
+        }
+        if (selectedIdx < 0 || selectedIdx >= expectedLen) {
+            throw new IllegalArgumentException("selectedIdx out of bounds: " + selectedIdx);
+        }
+        if (tau <= 0.0 || !Double.isFinite(tau)) {
+            throw new IllegalArgumentException("tau must be finite and > 0, got " + tau);
+        }
+        double sRef = scores[selectedIdx];
+        if (!Double.isFinite(sRef)) {
+            throw new IllegalArgumentException("Selected biome score must be finite at index " + selectedIdx);
+        }
+        double[] u = new double[scores.length];
+        double z = 0.0;
+        for (int b = 0; b < scores.length; b++) {
+            double s = scores[b];
+            if (Double.isNaN(s) || s == Double.NEGATIVE_INFINITY) {
+                throw new IllegalArgumentException("Invalid score " + s + " at biome index " + b);
+            }
+            if (s == Double.POSITIVE_INFINITY) {
+                u[b] = 0.0;
+                continue;
+            }
+            // Anchor to selectedIdx so near-ties within 1e-12 never outrank the selected biome
+            double delta = Math.max(0.0, s - sRef);
+            double w = Math.exp(-Math.min(delta / tau, V6_MAX_SOFTMAX_EXPONENT));
+            u[b] = w;
+            z += w;
+        }
+        double invZ = 1.0 / z;
+        for (int b = 0; b < scores.length; b++) {
+            outWeights[b] = (float) (u[b] * invZ);
+        }
+        // 1-ULP float32 tie guard: ensures argmaxFirst(outWeights) == selectedIdx strictly
+        int argmax = argmaxFirst(outWeights);
+        if (argmax != selectedIdx) {
+            float leader = outWeights[argmax];
+            float eps = Math.ulp(leader);
+            outWeights[selectedIdx] = leader + eps;
+            outWeights[argmax] = Math.max(0.0f, leader - eps);
+        }
+    }
+
+    public static int argmaxFirst(float[] weights) {
+        int bestIdx = 0;
+        float bestW = weights[0];
+        for (int i = 1; i < weights.length; i++) {
+            if (weights[i] > bestW) {
+                bestW = weights[i];
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
     }
 
     /**

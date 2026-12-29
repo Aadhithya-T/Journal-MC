@@ -513,9 +513,11 @@ public class ParticleManager {
 
         float skyVis = SkyVisibilityCalculator.samplePointSkyVisibility(world, bx, by, bz);
         String biomeId = "plains";
-        BiomeSampler bs = (world.getGenerator() != null) ? world.getGenerator().getBiomeSampler() : null;
-        if (bs != null) {
-            Biome b = bs.getBiome(bx, bz);
+        com.mcjournal.TerrainGenerator gen = world.getGenerator();
+        if (gen != null) {
+            Biome b = gen.isGeographyV6()
+                ? gen.resolveBiomeAt(bx, bz)
+                : (gen.getBiomeSampler() != null ? gen.getBiomeSampler().getBiome(bx, bz) : null);
             if (b != null) biomeId = b.getId();
         }
 

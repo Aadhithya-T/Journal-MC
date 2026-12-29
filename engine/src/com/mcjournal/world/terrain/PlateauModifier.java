@@ -34,6 +34,11 @@ public class PlateauModifier implements TerrainModifier {
         return name;
     }
 
+    @Override
+    public boolean isImmutable() {
+        return true;
+    }
+
     public int getMinX() { return minX; }
     public int getMaxX() { return maxX; }
     public int getMinZ() { return minZ; }

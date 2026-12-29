@@ -221,9 +221,9 @@ public class GameRenderer {
             boolean biomeEnabled = RenderingConfig.m7BiomeAtmosphereEnabled && !isUnderwater
                 && worldSession.getChunkManager().getGenerator() != null;
             if (biomeEnabled) {
-                com.mcjournal.world.biome.BiomeSampler bs = worldSession.getChunkManager().getGenerator().getBiomeSampler();
-                biomeTintMap.update(bs, eyePos.x, eyePos.z);
-                BiomeVisualPalette.sampleBlended(bs, eyeBlockX, eyeBlockZ, camBiomeTints);
+                com.mcjournal.TerrainGenerator gen = worldSession.getChunkManager().getGenerator();
+                biomeTintMap.update(gen, eyePos.x, eyePos.z);
+                BiomeVisualPalette.sampleBlended(gen, eyeBlockX, eyeBlockZ, camBiomeTints);
                 float sunY = timeSystem.getSunDir().y;
                 float tDay = Math.clamp((sunY + 0.15f) / 0.40f, 0.0f, 1.0f);
                 float dayAtmoWeight = tDay * tDay * (3.0f - 2.0f * tDay);

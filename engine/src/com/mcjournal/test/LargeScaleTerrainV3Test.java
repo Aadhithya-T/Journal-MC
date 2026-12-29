@@ -95,8 +95,9 @@ public class LargeScaleTerrainV3Test {
         assert WorldConfiguration.TERRAIN_GENERATION_VERSION == 3;
         assert WorldConfiguration.ECOLOGY_GENERATION_VERSION == 4;
         assert WorldConfiguration.HYBRID_TERRAIN_GENERATION_VERSION == 5;
-        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 5 : "New worlds must use generationVersion 5";
-        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 5;
+        assert WorldConfiguration.GEOGRAPHY_BIOME_GENERATION_VERSION == 6;
+        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 6 : "New worlds must use generationVersion 6";
+        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 6;
         assert WorldConfiguration.createDefault(PRIMARY_SEED).generationVersion() == 1;
 
         TerrainGenerator genV1 = new TerrainGenerator(PRIMARY_SEED, v1Bounds(PRIMARY_SEED));

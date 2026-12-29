@@ -241,10 +241,10 @@ public class WorldSession implements WorldContextProvider {
 
         com.mcjournal.world.WorldConfiguration worldConfig;
         if (existingSave == null) {
-            // Newly created worlds opt into the current generation version (V2 organic vegetation).
+            // Newly created worlds opt into CURRENT_GENERATION_VERSION (V6 as of E5.4 Stage 9).
             worldConfig = com.mcjournal.world.WorldConfiguration.createCurrent(seed);
         } else if (!existingSave.isLegacy()) {
-            // Existing V4 worlds strictly preserve their persisted generationVersion (e.g. 1 stays 1, 2 stays 2).
+            // Existing V4+ format saves strictly preserve their persisted generationVersion (e.g. 1..5).
             worldConfig = existingSave.toWorldConfiguration();
         } else {
             // Pre-V4 legacy worlds remain pinned to V1 generation parity.
@@ -492,9 +492,12 @@ public class WorldSession implements WorldContextProvider {
                 player.pos.x, player.pos.y, player.pos.z
             ));
 
-            // Discrete Biome Transition Resolution
+            // Discrete Biome Transition Resolution (V6 uses authoritative resolver; V1-V5 frozen)
             if (chunkManager != null && chunkManager.getGenerator() != null) {
-                Biome sampled = chunkManager.getGenerator().getBiomeSampler().getBiome(curBx, curBz);
+                com.mcjournal.TerrainGenerator gen = chunkManager.getGenerator();
+                Biome sampled = gen.isGeographyV6()
+                    ? gen.resolveBiomeAt(curBx, curBz)
+                    : gen.getBiomeSampler().getBiome(curBx, curBz);
                 if (sampled != null && !sampled.getId().equals(currentBiomeId)) {
                     String prevBiome = currentBiomeId;
                     this.currentBiomeId = sampled.getId();

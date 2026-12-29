@@ -198,8 +198,12 @@ public class StructurePlacementManager {
             return null;
         }
 
-        // 7. Biome compatibility check
-        Biome centerBiome = terrainGenerator.getBiomeSampler().getBiome(anchorX + transW / 2, anchorZ + transD / 2);
+        // 7. Biome compatibility check (V6 uses authoritative resolver; V1-V5 frozen)
+        int centerX = anchorX + transW / 2;
+        int centerZ = anchorZ + transD / 2;
+        Biome centerBiome = terrainGenerator.isGeographyV6()
+            ? terrainGenerator.resolveBiomeAt(centerX, centerZ)
+            : terrainGenerator.getBiomeSampler().getBiome(centerX, centerZ);
         if (!constraints.getAllowedBiomes().isEmpty() && !constraints.getAllowedBiomes().contains(centerBiome.getId())) {
             return null;
         }
