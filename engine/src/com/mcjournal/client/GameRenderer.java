@@ -4,6 +4,10 @@ import com.mcjournal.client.gui.FontRenderer;
 import com.mcjournal.client.gui.GuiRenderer;
 import com.mcjournal.client.gui.HudRenderer;
 import com.mcjournal.client.gui.GuiScaleManager;
+import com.mcjournal.world.environment.EnvironmentSampler;
+import com.mcjournal.world.environment.MutableEnvironment;
+import com.mcjournal.world.environment.WeatherConfig;
+import com.mcjournal.world.environment.WeatherEvalContext;
 import org.joml.Vector3f;
 
 import static org.lwjgl.glfw.GLFW.glfwGetTime;
@@ -41,6 +45,18 @@ public class GameRenderer {
     private final Vector3f handDirectLight = new Vector3f();
     private final Vector3f handSkyAmbient = new Vector3f();
     private final Vector3f handGroundAmbient = new Vector3f();
+    private final Vector3f chunkDirectLight = new Vector3f();
+    private final Vector3f chunkSkyAmbient = new Vector3f();
+    private final Vector3f chunkGroundAmbient = new Vector3f();
+    private final org.joml.Vector2f cloudOffsetVec = new org.joml.Vector2f();
+    private final AtmosphereState atmosphereState = new AtmosphereState();
+    private final PrecipitationSystem precipitationSystem = new PrecipitationSystem();
+    private PrecipitationRenderer precipitationRenderer;
+    private com.mcjournal.ChunkManager lastPrecipCm = null;
+    private final MutableEnvironment scratchEnv = new MutableEnvironment();
+    private WeatherEvalContext weatherEvalContext = WeatherEvalContext.NATURAL;
+    private float lastShadowWind = 1.0f;
+    private float lastMainWind = 1.0f;
     private int lastEyeSkyX = Integer.MIN_VALUE;
     private int lastEyeSkyY = Integer.MIN_VALUE;
     private int lastEyeSkyZ = Integer.MIN_VALUE;
@@ -74,6 +90,10 @@ public class GameRenderer {
 
         biomeTintMap = new BiomeTintMap();
         biomeTintMap.init();
+
+        PrecipitationRenderer pr = new PrecipitationRenderer();
+        pr.init();
+        precipitationRenderer = pr;
     }
 
     public BiomeTintMap getBiomeTintMap() {
@@ -104,6 +124,44 @@ public class GameRenderer {
 
     public FontRenderer getFontRenderer() {
         return fontRenderer;
+    }
+
+    public AtmosphereState getAtmosphereState() {
+        return atmosphereState;
+    }
+
+    public PrecipitationSystem getPrecipitationSystem() {
+        return precipitationSystem;
+    }
+
+    public PrecipitationRenderer getPrecipitationRenderer() {
+        return precipitationRenderer;
+    }
+
+    public void setWeatherEvalContext(WeatherEvalContext evalContext) {
+        this.weatherEvalContext = (evalContext != null) ? evalContext : WeatherEvalContext.NATURAL;
+    }
+
+    public WeatherEvalContext getWeatherEvalContext() {
+        return weatherEvalContext;
+    }
+
+    public float getLastShadowWind() {
+        return lastShadowWind;
+    }
+
+    public float getLastMainWind() {
+        return lastMainWind;
+    }
+
+    private static void applyOvercastSkyTint(Vector3f color, float overcast) {
+        if (overcast <= 0.0001f) return;
+        float lum = color.x * 0.2126f + color.y * 0.7152f + color.z * 0.0722f;
+        float t = Math.clamp(overcast, 0.0f, 1.0f) * 0.72f;
+        float dim = 1.0f - Math.clamp(overcast, 0.0f, 1.0f) * 0.34f;
+        color.x = (color.x + (lum * 0.94f - color.x) * t) * dim;
+        color.y = (color.y + (lum * 0.98f - color.y) * t) * dim;
+        color.z = (color.z + (lum * 1.08f - color.z) * t) * dim;
     }
 
     public void render(double deltaTime, float partialTick,
@@ -189,15 +247,42 @@ public class GameRenderer {
                 biomeAntiSolar.set(timeSystem.getAntiSolarColor());
                 biomeFog.set(isUnderwater ? timeSystem.getUnderwaterFogColor() : timeSystem.getHorizonColor());
             }
+            // E5.2b Single per-frame environment sample & AtmosphereState update (zero per-frame allocations)
+            EnvironmentSampler envSampler = worldSession.getEnvironmentSampler();
+            MutableEnvironment sampledEnv = null;
+            if (RenderingConfig.e5WeatherAtmosphereEnabled && !isUnderwater && envSampler != null) {
+                envSampler.sample(timeSystem.getWorldTimeTicks(), eyePos.x, eyePos.y, eyePos.z,
+                        worldSession.getChunkManager(), weatherEvalContext, scratchEnv);
+                sampledEnv = scratchEnv;
+            }
+            boolean snapWeather = (weatherEvalContext != WeatherEvalContext.NATURAL);
+            atmosphereState.update(deltaTime, worldSession.getCurrentSeed(), timeSystem.getWorldTimeTicks(),
+                    RenderingConfig.fixedAnimationTime, sampledEnv,
+                    RenderingConfig.e5WeatherAtmosphereEnabled, isUnderwater, snapWeather,
+                    RenderingConfig.m5WindStrength);
+            float weatherOvercast = atmosphereState.getOvercast();
+            if (!isUnderwater && weatherOvercast > 0.0001f) {
+                applyOvercastSkyTint(biomeZenith, weatherOvercast);
+                applyOvercastSkyTint(biomeMidSky, weatherOvercast);
+                applyOvercastSkyTint(biomeHorizon, weatherOvercast);
+                applyOvercastSkyTint(biomeHorizonWarm, weatherOvercast * 0.90f);
+                applyOvercastSkyTint(biomeAntiSolar, weatherOvercast);
+                biomeFog.set(biomeHorizon); // Exact sky-horizon / fog parity under overcast
+            }
             Vector3f curFogColor = biomeFog;
+            float effectiveWindStrength = atmosphereState.getEffectiveWindStrength();
+            lastShadowWind = effectiveWindStrength;
+            lastMainWind = effectiveWindStrength;
+            cloudOffsetVec.set(atmosphereState.getCloudOffsetX(), atmosphereState.getCloudOffsetZ());
 
-            // 0. Render Directional Sun Shadow Map (skipped automatically at night or underwater)
+            // 0. Render Directional Sun Shadow Map (skipped automatically at night or underwater; never skipped on weather)
             boolean shadowsActive = shadowMapRenderer.renderShadowPass(
                     chunkRenderer, atlas, camera, timeSystem.getSunDir(), curTime, isUnderwater,
-                    window.getFramebufferWidth(), window.getFramebufferHeight()
+                    window.getFramebufferWidth(), window.getFramebufferHeight(),
+                    effectiveWindStrength, atmosphereState.getShadowWeatherScale()
             );
 
-            // 1. Render Sky Gradient, Sun, Moon, Stars & Optional M2.2 Clouds (shares exposure + tone mapping with chunk fog)
+            // 1. Render Sky Gradient, Sun, Moon, Stars & Optional M2.2/E5.2b Clouds (shares exposure + tone mapping with chunk fog)
             if (isUnderwater) {
                 skyRenderer.render(camera, timeSystem.getSunDir(),
                         timeSystem.getUnderwaterFogColor(), timeSystem.getUnderwaterFogColor(), timeSystem.getUnderwaterFogColor(),
@@ -209,10 +294,18 @@ public class GameRenderer {
                         biomeHorizonWarm, biomeAntiSolar, timeSystem.getSunColor(),
                         timeOfDayFraction, RenderingConfig.exposure, curTime,
                         RenderingConfig.m2StylizedSkyEnabled, RenderingConfig.m2CloudsEnabled,
-                        RenderingConfig.m2AtmosphericFogEnabled);
+                        RenderingConfig.m2AtmosphericFogEnabled,
+                        atmosphereState.getCloudCover(), weatherOvercast,
+                        cloudOffsetVec.x, cloudOffsetVec.y,
+                        atmosphereState.getLightningFlash());
             }
 
             // 2. Render 3D Voxel World With Unified Lighting & Fresnel Water
+            // Pass skyVisCurve=0.0f so chunk lightning fill is applied per-vertex inside chunk_fragment.glsl (cave-safe).
+            atmosphereState.applyLighting(
+                    timeSystem.getDirectLightColor(), timeSystem.getSkyAmbientColor(), timeSystem.getGroundAmbientColor(),
+                    0.0f, chunkDirectLight, chunkSkyAmbient, chunkGroundAmbient
+            );
             chunkShader.bind();
             atlas.bind(0);
             chunkShader.setUniform("uAtlas", 0);
@@ -225,9 +318,9 @@ public class GameRenderer {
                 effectiveSunDir.set(sunDir).negate();
             }
             chunkShader.setUniform("uSunDir", effectiveSunDir);
-            chunkShader.setUniform("uDirectLightColor", timeSystem.getDirectLightColor());
-            chunkShader.setUniform("uSkyAmbientColor", timeSystem.getSkyAmbientColor());
-            chunkShader.setUniform("uGroundAmbientColor", timeSystem.getGroundAmbientColor());
+            chunkShader.setUniform("uDirectLightColor", chunkDirectLight);
+            chunkShader.setUniform("uSkyAmbientColor", chunkSkyAmbient);
+            chunkShader.setUniform("uGroundAmbientColor", chunkGroundAmbient);
             chunkShader.setUniform("uFogColor", curFogColor);
             chunkShader.setUniform("uFogStart", curFogStart);
             chunkShader.setUniform("uFogEnd", curFogEnd);
@@ -267,7 +360,16 @@ public class GameRenderer {
             chunkShader.setUniform("uM4WaterMidColor", RenderingConfig.M4_WATER_MID_COLOR);
             chunkShader.setUniform("uM4WaterDeepColor", RenderingConfig.M4_WATER_DEEP_COLOR);
             chunkShader.setUniform("uM5FoliageEnabled", RenderingConfig.m5FoliageEnabled ? 1 : 0);
-            chunkShader.setUniform("uWindStrength", RenderingConfig.m5WindStrength);
+            chunkShader.setUniform("uWindStrength", effectiveWindStrength);
+
+            // E5.2b Dynamic Atmosphere uniforms (exact 7-uniform contract)
+            chunkShader.setUniform("uCloudCover", atmosphereState.getCloudCover());
+            chunkShader.setUniform("uOvercast", weatherOvercast);
+            chunkShader.setUniform("uCloudOffset", cloudOffsetVec);
+            chunkShader.setUniform("uLightningFlash", atmosphereState.getLightningFlash());
+            chunkShader.setUniform("uMistStrength", atmosphereState.getMistStrength());
+            chunkShader.setUniform("uMountainHaze", atmosphereState.getMountainHaze());
+            chunkShader.setUniform("uWeatherFogScale", atmosphereState.getWeatherFogScale());
 
             // M6 Directional Shadow Map uniforms (bound on texture unit 1; atlas stays on unit 0)
             chunkShader.setUniform("uShadowsEnabled", shadowsActive ? 1 : 0);
@@ -335,6 +437,52 @@ public class GameRenderer {
             worldSession.getParticleManager().setSunElevation(timeSystem.getSunDir().y);
             worldSession.getParticleManager().render(camera, curTime, curFogColor, curFogStart, curFogEnd, RenderingConfig.exposure);
 
+            // 4.2 Update & Render E5.3 Precipitation (after M8 particles, before first-person hand depth clear)
+            com.mcjournal.ChunkManager precipCm = worldSession.getChunkManager();
+            if (precipCm != lastPrecipCm) {
+                precipitationSystem.reset();
+                lastPrecipCm = precipCm;
+            }
+            WeatherConfig weatherConfig = (worldSession.getWeatherModel() != null)
+                    ? worldSession.getWeatherModel().getConfig()
+                    : WeatherConfig.DEFAULT;
+            boolean precipEnabled = RenderingConfig.e5PrecipitationEnabled && RenderingConfig.e5WeatherAtmosphereEnabled;
+            double precipDt = screenManager.hasScreen() ? 0.0 : deltaTime;
+            precipitationSystem.update(
+                    precipDt,
+                    worldSession.getCurrentSeed(),
+                    RenderingConfig.fixedAnimationTime,
+                    eyePos.x, eyePos.y, eyePos.z,
+                    precipCm,
+                    sampledEnv,
+                    weatherConfig,
+                    effectiveWindStrength,
+                    precipEnabled,
+                    isUnderwater,
+                    snapWeather
+            );
+            if (precipitationRenderer != null) {
+                // Uses chunkDirectLight / chunkSkyAmbient / chunkGroundAmbient (computed with skyVisCurve=0.0f)
+                // so lightning flash is applied exactly once inside precipitation_fragment.glsl.
+                precipitationRenderer.render(
+                        precipitationSystem,
+                        camera,
+                        curTime,
+                        chunkDirectLight,
+                        chunkSkyAmbient,
+                        chunkGroundAmbient,
+                        atmosphereState.getLightningFlash(),
+                        curFogColor,
+                        curFogStart,
+                        curFogEnd,
+                        atmosphereState.getWeatherFogScale(),
+                        RenderingConfig.m2AtmosphericFogEnabled && !isUnderwater,
+                        fogOff,
+                        RenderingConfig.exposure,
+                        isUnderwater
+                );
+            }
+
             // 4.5 Render First-Person Hand & Viewmodel (attenuated by M7 camera sky visibility in caves)
             if (!screenManager.hasScreen()) {
                 float handSkyVis = 1.0f;
@@ -354,9 +502,13 @@ public class GameRenderer {
                 float handGroundScale = RenderingConfig.m7CaveGroundAmbientFloor + (1.0f - RenderingConfig.m7CaveGroundAmbientFloor) * handCurve;
                 float td = Math.clamp(handSkyVis / 0.28f, 0.0f, 1.0f);
                 float handDirectMask = td * td * (3.0f - 2.0f * td);
-                handDirectLight.set(timeSystem.getDirectLightColor()).mul(handDirectMask);
-                handSkyAmbient.set(timeSystem.getSkyAmbientColor()).mul(handSkyScale);
-                handGroundAmbient.set(timeSystem.getGroundAmbientColor()).mul(handGroundScale);
+                atmosphereState.applyLighting(
+                        timeSystem.getDirectLightColor(), timeSystem.getSkyAmbientColor(), timeSystem.getGroundAmbientColor(),
+                        handCurve, handDirectLight, handSkyAmbient, handGroundAmbient
+                );
+                handDirectLight.mul(handDirectMask);
+                handSkyAmbient.mul(handSkyScale);
+                handGroundAmbient.mul(handGroundScale);
 
                 handRenderer.update((float) deltaTime, player);
                 handRenderer.render(camera, player, atlas, timeSystem.getSunDir(),
@@ -393,6 +545,10 @@ public class GameRenderer {
                 }
             }
         } else {
+            if (lastPrecipCm != null) {
+                precipitationSystem.reset();
+                lastPrecipCm = null;
+            }
             // Authentic Minecraft dirt background (Title / Menus)
             if (atlas != null) {
                 guiRenderer.begin(window.getFramebufferWidth(), window.getFramebufferHeight());
@@ -414,16 +570,22 @@ public class GameRenderer {
     }
 
     public void cleanup() {
-        if (biomeTintMap != null) biomeTintMap.cleanup();
-        if (shadowMapRenderer != null) shadowMapRenderer.cleanup();
-        if (chunkShader != null) chunkShader.cleanup();
-        if (skyRenderer != null) skyRenderer.cleanup();
-        if (atlas != null) atlas.cleanup();
-        if (chunkRenderer != null) chunkRenderer.cleanup();
-        if (guiRenderer != null) guiRenderer.cleanup();
-        if (fontRenderer != null) fontRenderer.cleanup();
-        if (blockSelectionRenderer != null) blockSelectionRenderer.cleanup();
-        if (handRenderer != null) handRenderer.cleanup();
-        if (hudRenderer != null) hudRenderer.cleanup();
+        if (precipitationRenderer != null) {
+            precipitationRenderer.cleanup();
+            precipitationRenderer = null;
+        }
+        precipitationSystem.reset();
+        lastPrecipCm = null;
+        if (biomeTintMap != null) { biomeTintMap.cleanup(); biomeTintMap = null; }
+        if (shadowMapRenderer != null) { shadowMapRenderer.cleanup(); shadowMapRenderer = null; }
+        if (chunkShader != null) { chunkShader.cleanup(); chunkShader = null; }
+        if (skyRenderer != null) { skyRenderer.cleanup(); skyRenderer = null; }
+        if (atlas != null) { atlas.cleanup(); atlas = null; }
+        if (chunkRenderer != null) { chunkRenderer.cleanup(); chunkRenderer = null; }
+        if (guiRenderer != null) { guiRenderer.cleanup(); guiRenderer = null; }
+        if (fontRenderer != null) { fontRenderer.cleanup(); fontRenderer = null; }
+        if (blockSelectionRenderer != null) { blockSelectionRenderer.cleanup(); blockSelectionRenderer = null; }
+        if (handRenderer != null) { handRenderer.cleanup(); handRenderer = null; }
+        if (hudRenderer != null) { hudRenderer.cleanup(); hudRenderer = null; }
     }
 }

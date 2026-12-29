@@ -91,6 +91,12 @@ public class MasterTestSuite {
         // E5.1: Shared Environment & Regional Weather Model
         runSuite("E5.1: Shared Environment & Regional Weather Model", () -> E5WeatherModelTest.main(new String[0]));
 
+        // E5.2a: Atmosphere State & Deterministic Cloud Offset CPU Gate
+        runSuite("E5.2a: Atmosphere State CPU Gate", () -> E5AtmosphereStateTest.main(new String[0]));
+
+        // E5.3a: Precipitation System Pure CPU Gate
+        runSuite("E5.3a: Precipitation System CPU Gate", () -> E5PrecipitationTest.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 
@@ -122,6 +128,9 @@ public class MasterTestSuite {
         if (!headless) {
             // GUI Deep Review: Texture Binding, HiDPI/Scaling, Resize State, Focus, Unicode & Atomic Editing
             runSuite("GUI Deep Review: Reliability, Focus, HiDPI & Unicode Regression Suite", () -> GuiDeepReviewRegressionTest.main(new String[0]));
+
+            // E5 Resource Infrastructure: Shader cleanup, 3x idempotent disposal, modal stack & 5-cycle leak check
+            runSuite("E5: Resource Infrastructure & Lifecycle Suite", () -> ResourceInfrastructureTest.main(new String[0]));
         }
 
         // Non-Mining & Exploration: Block Protection, Pickup & Item Invariants
