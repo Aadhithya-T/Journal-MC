@@ -23,15 +23,11 @@ public class HudRenderer {
     // Cached string fields to avoid per-frame string allocations
     private int cachedFps = -1;
     private String cachedFpsStr = "";
-    private int cachedRenderedChunks = -1;
-    private int cachedLoadedChunks = -1;
-    private String cachedChunkStr = "";
 
     private int cachedCoordX = Integer.MIN_VALUE;
     private int cachedCoordY = Integer.MIN_VALUE;
     private int cachedCoordZ = Integer.MIN_VALUE;
     private String cachedCoordStr = "";
-    private String cachedElevationStr = "";
 
     private String cachedBiome = "";
     private String cachedBiomeStr = "";
@@ -44,6 +40,31 @@ public class HudRenderer {
     private String notificationText = null;
     private float notificationTimer = 0.0f;
 
+    // Held-item name popup when switching hotbar slots or item changes
+    private int lastSelectedSlot = -1;
+    private byte lastSelectedBlockId = -1;
+    private String heldItemPopupText = null;
+    private float heldItemPopupTimer = 0.0f;
+
+    // Cached F3 debug overlay strings
+    private int dbgFps = -1;
+    private int dbgTps = -1;
+    private int dbgLoaded = -1;
+    private int dbgVisible = -1;
+    private int dbgGen = -1;
+    private int dbgMesh = -1;
+    private int dbgDirty = -1;
+    private int dbgDraws = -1;
+    private long dbgVerts = -1;
+    private int dbgUploads = -1;
+    private int dbgFluids = -1;
+    private int dbgMode = -1;
+    private String dbgLinePerf = "";
+    private String dbgLineChunks = "";
+    private String dbgLineGpu = "";
+    private String dbgLineTiming = "";
+    private String dbgLineMode = "";
+
     public void setNotification(String text) {
         this.notificationText = text;
         this.notificationTimer = 3.0f;
@@ -54,6 +75,12 @@ public class HudRenderer {
             notificationTimer -= deltaTime;
             if (notificationTimer <= 0.0f) {
                 notificationText = null;
+            }
+        }
+        if (heldItemPopupTimer > 0.0f) {
+            heldItemPopupTimer -= deltaTime;
+            if (heldItemPopupTimer <= 0.0f) {
+                heldItemPopupText = null;
             }
         }
     }
@@ -71,11 +98,15 @@ public class HudRenderer {
 
     public void resetStringCaches() {
         cachedFps = -1;
-        cachedRenderedChunks = -1;
-        cachedLoadedChunks = -1;
         cachedCoordX = Integer.MIN_VALUE;
         cachedBiome = "";
         cachedDay = -1;
+        lastSelectedSlot = -1;
+        lastSelectedBlockId = -1;
+        heldItemPopupText = null;
+        heldItemPopupTimer = 0.0f;
+        dbgFps = -1;
+        dbgMode = -1;
     }
 
     /**
@@ -90,24 +121,169 @@ public class HudRenderer {
         int width = ctx.screenWidth;
         int height = ctx.screenHeight;
 
-        // 1. Crosshair & Target Feedback (Center)
+        // 1. Crosshair & Contextual Target Feedback (Center)
         if (ctx.settings.showCrosshair) {
             renderCrosshair(gui, width, height, ctx.hasTarget());
+            if (ctx.hasTarget()) {
+                renderTargetTooltip(gui, font, ctx, width, height);
+            }
         }
 
-        // 2. Hotbar (Bottom Center)
+        // 2. Hotbar & Held-Item Popup (Bottom Center)
         if (ctx.hasPlayer()) {
+            updateHeldItemPopup(ctx.player);
             renderHotbar(gui, font, ctx, width, height);
+            if (heldItemPopupText != null && heldItemPopupTimer > 0.0f) {
+                renderHeldItemPopup(gui, font, width, height);
+            }
         }
 
         // 3. World Information Panel (Top Left)
-        if (ctx.settings.showCoordinates || ctx.settings.showFps) {
+        if (ctx.hasPlayer() || ctx.settings.showFps || ctx.settings.showCoordinates) {
             renderWorldInfo(gui, font, ctx, width, height);
         }
 
-        // 4. Ephemeral In-Game Notifications (e.g. Screenshot capture toast)
+        // 4. F3 Engine Debug Telemetry Overlay (Top Right)
+        if (com.mcjournal.client.EngineMetrics.getInstance().isDebugOverlayVisible()) {
+            renderDebugOverlay(gui, font, width);
+        }
+
+        // 5. Ephemeral In-Game Notifications (e.g. Screenshot capture toast)
         if (notificationText != null && notificationTimer > 0.0f) {
             renderNotification(gui, font, width, height);
+        }
+    }
+
+    private static String resolveBlockDisplayName(BlockType blockType) {
+        if (blockType == null || blockType == Blocks.AIR) return null;
+        String name = blockType.getName();
+        if (name != null && !name.isBlank()) {
+            return name;
+        }
+        String id = blockType.getId();
+        if (id == null || id.isBlank()) return null;
+        int colon = id.indexOf(':');
+        String raw = (colon >= 0) ? id.substring(colon + 1) : id;
+        return raw.replace('_', ' ');
+    }
+
+    private void renderTargetTooltip(GuiRenderer gui, FontRenderer font, HudContext ctx, int width, int height) {
+        if (ctx.targetedBlock == null || ctx.targetedBlock.state == null) return;
+        String label = resolveBlockDisplayName(ctx.targetedBlock.state.getBlock());
+        if (label == null || label.isEmpty()) return;
+
+        float scale = 1.0f;
+        float textW = font.getStringWidth(label, scale);
+        float padX = 5.0f;
+        float padY = 2.0f;
+        float boxW = textW + padX * 2.0f;
+        float boxH = font.getFontHeight(scale) + padY * 2.0f;
+        float bx = Math.round((width - boxW) / 2.0f);
+        float by = Math.round(height / 2.0f - boxH - 9.0f);
+
+        gui.drawHexRect(bx, by, boxW, boxH, HudTheme.PANEL_BG, HudTheme.PANEL_ALPHA);
+        gui.drawHexRect(bx, by, boxW, 1, HudTheme.GOLD_HIGHLIGHT, 0.90f);
+        font.drawString(gui, label, bx + padX, by + padY, scale, HudTheme.TEXT_PRIMARY, true);
+    }
+
+    private void updateHeldItemPopup(Player player) {
+        int slot = Math.clamp(player.selectedSlot, 0, 8);
+        byte blockId = player.getSelectedBlock();
+        if (lastSelectedSlot == -1) {
+            lastSelectedSlot = slot;
+            lastSelectedBlockId = blockId;
+            return;
+        }
+        if (slot != lastSelectedSlot || blockId != lastSelectedBlockId) {
+            lastSelectedSlot = slot;
+            lastSelectedBlockId = blockId;
+            if (blockId != 0) {
+                String name = resolveBlockDisplayName(BlockStateRegistry.getBlockType(blockId));
+                if (name != null) {
+                    heldItemPopupText = name;
+                    heldItemPopupTimer = 2.0f;
+                }
+            } else {
+                heldItemPopupText = null;
+                heldItemPopupTimer = 0.0f;
+            }
+        }
+    }
+
+    private void renderHeldItemPopup(GuiRenderer gui, FontRenderer font, int width, int height) {
+        float scale = 1.0f;
+        float alpha = Math.clamp(heldItemPopupTimer * 2.0f, 0.0f, 1.0f);
+        float textW = font.getStringWidth(heldItemPopupText, scale);
+        float tx = Math.round((width - textW) / 2.0f);
+        float ty = height - HudTheme.HOTBAR_HEIGHT - font.getFontHeight(scale) - 8.0f;
+        font.drawString(gui, heldItemPopupText, tx, ty, scale, HudTheme.TEXT_GOLD, true, alpha);
+    }
+
+    private void renderDebugOverlay(GuiRenderer gui, FontRenderer font, int width) {
+        com.mcjournal.client.EngineMetrics m = com.mcjournal.client.EngineMetrics.getInstance();
+        int fps = m.getFps();
+        int tps = m.getTps();
+        int loaded = m.getChunksLoaded();
+        int visible = m.getChunksVisible();
+        int gen = m.getChunksGenerating();
+        int mesh = m.getChunksMeshing();
+        int dirty = m.getDirtyChunks();
+        int draws = m.getLastDrawCalls();
+        long verts = m.getLastVerticesRendered();
+        int uploads = m.getLastGpuUploads();
+        int fluids = m.getLastFluidUpdates();
+        int mode = com.mcjournal.client.RenderingConfig.currentDebugMode;
+
+        if (fps != dbgFps || tps != dbgTps) {
+            dbgFps = fps;
+            dbgTps = tps;
+            dbgLinePerf = "F3 Debug · " + fps + " FPS / " + tps + " TPS";
+        }
+        if (loaded != dbgLoaded || visible != dbgVisible || gen != dbgGen || mesh != dbgMesh || dirty != dbgDirty) {
+            dbgLoaded = loaded;
+            dbgVisible = visible;
+            dbgGen = gen;
+            dbgMesh = mesh;
+            dbgDirty = dirty;
+            dbgLineChunks = "Chunks: " + visible + "/" + loaded + " (G:" + gen + " M:" + mesh + " D:" + dirty + ")";
+        }
+        if (draws != dbgDraws || verts != dbgVerts || uploads != dbgUploads || fluids != dbgFluids) {
+            dbgDraws = draws;
+            dbgVerts = verts;
+            dbgUploads = uploads;
+            dbgFluids = fluids;
+            dbgLineGpu = "DC: " + draws + " · V: " + com.mcjournal.client.EngineMetrics.formatVertices(verts)
+                    + " · Up:" + uploads + " Fl:" + fluids;
+        }
+        dbgLineTiming = String.format("Gen %.1fms · Mesh %.1fms · Up %.1fms",
+                m.getChunkGenTimeMs(), m.getMeshGenTimeMs(), m.getGpuUploadTimeMs());
+        if (mode != dbgMode) {
+            dbgMode = mode;
+            dbgLineMode = (mode == 0) ? "Shader Mode: Normal" : ("Shader Mode: #" + mode);
+        }
+
+        String[] lines = {dbgLinePerf, dbgLineChunks, dbgLineGpu, dbgLineTiming, dbgLineMode};
+        float maxW = 0.0f;
+        for (String line : lines) {
+            maxW = Math.max(maxW, font.getStringWidth(line, 1.0f));
+        }
+
+        int lineH = HudTheme.OVERLAY_LINE_HEIGHT;
+        float padX = 5.0f;
+        float padY = 4.0f;
+        float panelW = maxW + padX * 2.0f;
+        float panelH = lines.length * lineH + padY * 2.0f;
+        float panelX = Math.max(2.0f, width - panelW - 4.0f);
+        float panelY = 4.0f;
+
+        gui.drawHexRect(panelX, panelY, panelW, panelH, HudTheme.PANEL_BG, HudTheme.PANEL_ALPHA);
+        gui.drawHexRect(panelX, panelY, panelW, 1, HudTheme.GOLD_HIGHLIGHT, 0.90f);
+
+        float curY = panelY + padY;
+        for (int i = 0; i < lines.length; i++) {
+            int col = (i == 0) ? HudTheme.TEXT_GOLD : HudTheme.TEXT_SECONDARY;
+            font.drawString(gui, lines[i], panelX + padX, curY, 1.0f, col, true);
+            curY += lineH;
         }
     }
 
@@ -147,12 +323,12 @@ public class HudRenderer {
         int hx = GuiLayout.centerX(width, totalHotbarW);
         int hy = height - totalHotbarH - 3;
 
-        // 1. Light Grey Stone / Iron Foundation Panel with 3D outer bevels
-        gui.drawRect(hx, hy, totalHotbarW, totalHotbarH, 0.54f, 0.54f, 0.58f, 0.88f); // Light grey base fill
-        gui.drawRect(hx, hy, totalHotbarW, 1, 0.84f, 0.84f, 0.88f, 0.95f);             // Top highlight border
-        gui.drawRect(hx, hy, 1, totalHotbarH, 0.84f, 0.84f, 0.88f, 0.95f);             // Left highlight border
-        gui.drawRect(hx, hy + totalHotbarH - 1, totalHotbarW, 1, 0.22f, 0.22f, 0.25f, 0.95f); // Bottom shadow border
-        gui.drawRect(hx + totalHotbarW - 1, hy, 1, totalHotbarH, 0.22f, 0.22f, 0.25f, 0.95f); // Right shadow border
+        // 1. Dark Stone / Charcoal Foundation Panel with 3D outer bevels (HudTheme)
+        gui.drawHexRect(hx, hy, totalHotbarW, totalHotbarH, HudTheme.PANEL_BG, HudTheme.PANEL_ALPHA);
+        gui.drawHexRect(hx, hy, totalHotbarW, 1, HudTheme.PANEL_BORDER_LIGHT, 0.95f);
+        gui.drawHexRect(hx, hy, 1, totalHotbarH, HudTheme.PANEL_BORDER_LIGHT, 0.95f);
+        gui.drawHexRect(hx, hy + totalHotbarH - 1, totalHotbarW, 1, HudTheme.PANEL_BORDER_DARK, 0.95f);
+        gui.drawHexRect(hx + totalHotbarW - 1, hy, 1, totalHotbarH, HudTheme.PANEL_BORDER_DARK, 0.95f);
 
         int selected = Math.clamp(player.selectedSlot, 0, 8);
 
@@ -160,13 +336,13 @@ public class HudRenderer {
             int sx = hx + HudTheme.HOTBAR_PADDING + i * slotSize;
             int sy = hy + HudTheme.HOTBAR_PADDING;
 
-            // Recessed Slot Cavity with 3D inset bevels:
-            gui.drawRect(sx, sy, slotSize, slotSize, 0.26f, 0.26f, 0.30f, 0.90f); // Slot outer divider border
-            gui.drawRect(sx + 1, sy + 1, slotSize - 2, slotSize - 2, 0.36f, 0.36f, 0.40f, 0.82f); // Mid-grey cavity well
-            gui.drawRect(sx + 1, sy + 1, slotSize - 2, 1, 0.14f, 0.14f, 0.18f, 0.90f); // Top inner drop shadow
-            gui.drawRect(sx + 1, sy + 1, 1, slotSize - 2, 0.14f, 0.14f, 0.18f, 0.90f); // Left inner drop shadow
-            gui.drawRect(sx + 1, sy + slotSize - 2, slotSize - 2, 1, 0.50f, 0.50f, 0.55f, 0.75f); // Bottom inner highlight rim
-            gui.drawRect(sx + slotSize - 2, sy + 1, 1, slotSize - 2, 0.50f, 0.50f, 0.55f, 0.75f); // Right inner highlight rim
+            // Recessed Slot Cavity with 3D inset bevels (HudTheme)
+            gui.drawHexRect(sx, sy, slotSize, slotSize, HudTheme.SLOT_BORDER_OUTER, 0.90f);
+            gui.drawHexRect(sx + 1, sy + 1, slotSize - 2, slotSize - 2, HudTheme.SLOT_BG, HudTheme.SLOT_BG_ALPHA);
+            gui.drawHexRect(sx + 1, sy + 1, slotSize - 2, 1, HudTheme.SLOT_BORDER_INNER, HudTheme.SLOT_SHADOW_RIM_ALPHA);
+            gui.drawHexRect(sx + 1, sy + 1, 1, slotSize - 2, HudTheme.SLOT_BORDER_INNER, HudTheme.SLOT_SHADOW_RIM_ALPHA);
+            gui.drawHexRect(sx + 1, sy + slotSize - 2, slotSize - 2, 1, HudTheme.SLOT_HIGHLIGHT_RIM, HudTheme.SLOT_HIGHLIGHT_RIM_ALPHA);
+            gui.drawHexRect(sx + slotSize - 2, sy + 1, 1, slotSize - 2, HudTheme.SLOT_HIGHLIGHT_RIM, HudTheme.SLOT_HIGHLIGHT_RIM_ALPHA);
 
             // Slot Item / Block Content
             byte itemId = player.hotbarBlocks[i];
@@ -178,11 +354,11 @@ public class HudRenderer {
                 // Stack Count text (if > 1)
                 if (count > 1) {
                     String countStr = String.valueOf(count);
-                    float scale = 0.46f;
+                    float scale = 1.0f;
                     float countW = font.getStringWidth(countStr, scale);
                     float tx = sx + slotSize - countW - 1;
                     float ty = sy + slotSize - font.getFontHeight(scale) - 1;
-                    font.drawString(gui, countStr, tx, ty, scale, 0xffffff, true);
+                    font.drawString(gui, countStr, tx, ty, scale, HudTheme.TEXT_PRIMARY, true);
                 }
             }
 
@@ -200,24 +376,23 @@ public class HudRenderer {
         int fh = h + 4;
 
         // Outer dark shadow
-        gui.drawRect(fx - 1, fy - 1, fw + 2, fh + 2, 0.03f, 0.03f, 0.05f, 0.80f);
+        gui.drawHexRect(fx - 1, fy - 1, fw + 2, fh + 2, HudTheme.SELECTED_OUTER_SHADOW, HudTheme.SELECTED_OUTER_SHADOW_ALPHA);
 
         // Luminous gold border (2px thick on edges)
-        float gr = HudTheme.GOLD_R, gg = HudTheme.GOLD_G, gb = HudTheme.GOLD_B;
-        gui.drawRect(fx, fy, fw, 2, gr, gg, gb, 1.0f);                 // Top bar
-        gui.drawRect(fx, fy + fh - 2, fw, 2, gr, gg, gb, 1.0f);         // Bottom bar
-        gui.drawRect(fx, fy, 2, fh, gr, gg, gb, 1.0f);                 // Left bar
-        gui.drawRect(fx + fw - 2, fy, 2, fh, gr, gg, gb, 1.0f);         // Right bar
+        gui.drawHexRect(fx, fy, fw, 2, HudTheme.GOLD_HIGHLIGHT, 1.0f);
+        gui.drawHexRect(fx, fy + fh - 2, fw, 2, HudTheme.GOLD_HIGHLIGHT, 1.0f);
+        gui.drawHexRect(fx, fy, 2, fh, HudTheme.GOLD_HIGHLIGHT, 1.0f);
+        gui.drawHexRect(fx + fw - 2, fy, 2, fh, HudTheme.GOLD_HIGHLIGHT, 1.0f);
 
         // Top gold accent gleam
-        gui.drawRect(fx + 4, fy, fw - 8, 1, 1.0f, 0.92f, 0.55f, 1.0f);
+        gui.drawHexRect(fx + 4, fy, fw - 8, 1, HudTheme.GOLD_GLEAM, 1.0f);
         // Subtle amber glow
-        gui.drawRect(fx + 2, fy + 2, fw - 4, 1, gr, gg, gb, 0.35f);
+        gui.drawHexRect(fx + 2, fy + 2, fw - 4, 1, HudTheme.GOLD_HIGHLIGHT, HudTheme.GOLD_GLOW_ALPHA);
     }
 
     private void renderHotbarItem(GuiRenderer gui, HudContext ctx, byte itemId, int x, int y, int size) {
         if (ctx.atlasTextureId == 0) {
-            gui.drawRect(x, y, size, size, 0.6f, 0.6f, 0.7f, 1.0f);
+            gui.drawHexRect(x, y, size, size, HudTheme.SLOT_FALLBACK_FILL, 1.0f);
             return;
         }
 
@@ -236,9 +411,9 @@ public class HudRenderer {
     private void renderWorldInfo(GuiRenderer gui, FontRenderer font, HudContext ctx, int width, int height) {
         int x = 2;
         int curY = 2;
-        int lineH = 10;
+        int lineH = Math.max(1, Math.round(font.getLineHeight(1.0f)));
 
-        // 1. Primary Line: Coordinates & Elevation
+        // 1. Coordinates & Elevation (strictly gated by showCoordinates)
         if (ctx.settings.showCoordinates && ctx.hasPlayer()) {
             Player p = ctx.player;
             int px = (int) Math.floor(p.getX());
@@ -253,21 +428,22 @@ public class HudRenderer {
                 String seaSign = seaDelta >= 0 ? "+" : "";
                 cachedCoordStr = "XYZ: " + px + ", " + py + ", " + pz + " (" + seaSign + seaDelta + "m)";
             }
-            renderOverlayLine(gui, font, cachedCoordStr, x, curY, 0xe0e0e0);
+            renderOverlayLine(gui, font, cachedCoordStr, x, curY, lineH, HudTheme.TEXT_PRIMARY);
             curY += lineH;
+        }
 
-            // 2. Primary Line: Biome & World Name
+        // 2. Ambient Exploration Info: Biome & Solar Day (gated by showHud / player presence, independent of showCoordinates)
+        if (ctx.hasPlayer()) {
             if (!ctx.currentBiome.equals(cachedBiome)) {
                 cachedBiome = ctx.currentBiome;
                 cachedBiomeStr = "Biome: " + cachedBiome;
             }
-            renderOverlayLine(gui, font, cachedBiomeStr, x, curY, 0xe0e0e0);
+            renderOverlayLine(gui, font, cachedBiomeStr, x, curY, lineH, HudTheme.TEXT_PRIMARY);
             curY += lineH;
 
-            // 3. Secondary Line: Solar Day & Clock
             if (ctx.timeSystem != null) {
                 double ticks = ctx.timeSystem.getWorldTimeTicks();
-                long day = (long) (ticks / 24000.0);
+                long day = (long) Math.floor(Math.max(0.0, ticks) / 24000.0) + 1;
                 boolean isDay = ctx.timeSystem.isDay();
 
                 if (day != cachedDay || isDay != cachedIsDay) {
@@ -275,27 +451,25 @@ public class HudRenderer {
                     cachedIsDay = isDay;
                     cachedSolarTimeStr = "Time: Day " + day + " \u00B7 " + (isDay ? "Daylight" : "Nightfall");
                 }
-                renderOverlayLine(gui, font, cachedSolarTimeStr, x, curY, 0xd0d0d8);
+                renderOverlayLine(gui, font, cachedSolarTimeStr, x, curY, lineH, HudTheme.TEXT_SECONDARY);
                 curY += lineH;
             }
         }
 
-        // 4. Secondary Line: FPS & Streamed Chunks
+        // 3. FPS Counter (strictly gated by showFps; chunk counts live in F3 debug overlay)
         if (ctx.settings.showFps) {
-            if (ctx.currentFps != cachedFps || ctx.renderedChunks != cachedRenderedChunks || ctx.loadedChunks != cachedLoadedChunks) {
+            if (ctx.currentFps != cachedFps) {
                 cachedFps = ctx.currentFps;
-                cachedRenderedChunks = ctx.renderedChunks;
-                cachedLoadedChunks = ctx.loadedChunks;
-                cachedFpsStr = cachedFps + " FPS \u00B7 Chunks " + cachedRenderedChunks + "/" + cachedLoadedChunks;
+                cachedFpsStr = cachedFps + " FPS";
             }
-            int fpsColor = cachedFps >= 50 ? 0xa0e8a0 : (cachedFps >= 30 ? 0xf0c060 : 0xf07070);
-            renderOverlayLine(gui, font, cachedFpsStr, x, curY, fpsColor);
+            int fpsColor = cachedFps >= 50 ? HudTheme.FPS_GOOD : (cachedFps >= 30 ? HudTheme.FPS_WARN : HudTheme.FPS_BAD);
+            renderOverlayLine(gui, font, cachedFpsStr, x, curY, lineH, fpsColor);
         }
     }
 
-    private void renderOverlayLine(GuiRenderer gui, FontRenderer font, String text, int x, int y, int color) {
+    private void renderOverlayLine(GuiRenderer gui, FontRenderer font, String text, int x, int y, int lineH, int color) {
         float textW = font.getStringWidth(text, 1);
-        gui.drawRect(x - 1, y - 1, textW + 2, 10, 0.0f, 0.0f, 0.0f, 0.40f);
+        gui.drawHexRect(x - 1, y - 1, textW + 2, lineH, HudTheme.OVERLAY_BG, HudTheme.OVERLAY_BG_ALPHA);
         font.drawString(gui, text, x, y, 1, color, true);
     }
 
@@ -303,19 +477,22 @@ public class HudRenderer {
     // D. In-Game Notifications
     // -------------------------------------------------------------------------
     private void renderNotification(GuiRenderer gui, FontRenderer font, int width, int height) {
-        float scale = 0.46f;
-        float textW = font.getStringWidth(notificationText, scale);
+        float scale = 1.0f;
         float padX = 8;
         float padY = 4;
+        float maxTextW = Math.max(40.0f, width - padX * 2 - 16.0f);
+        String displayText = font.ellipsize(notificationText, maxTextW, scale);
+        float textW = font.getStringWidth(displayText, scale);
         float panelW = textW + padX * 2;
         float panelH = font.getFontHeight(scale) + padY * 2;
-        float panelX = GuiLayout.centerX(width, (int) panelW);
-        float panelY = 24;
+        float panelX = Math.round((width - panelW) / 2.0f);
+        float extraOffset = (heldItemPopupText != null && heldItemPopupTimer > 0.0f) ? (font.getFontHeight(scale) + 6.0f) : 0.0f;
+        float panelY = height - HudTheme.HOTBAR_HEIGHT - panelH - 8 - extraOffset;
 
         float alpha = Math.clamp(notificationTimer * 2.0f, 0.0f, 1.0f);
-        gui.drawRect(panelX, panelY, panelW, panelH, 0.08f, 0.08f, 0.11f, 0.85f * alpha);
-        gui.drawRect(panelX, panelY, panelW, 1, HudTheme.GOLD_R, HudTheme.GOLD_G, HudTheme.GOLD_B, 0.90f * alpha);
-        font.drawString(gui, notificationText, panelX + padX, panelY + padY, scale, 0xffffff, true);
+        gui.drawHexRect(panelX, panelY, panelW, panelH, HudTheme.PANEL_BG, HudTheme.NOTIFICATION_ALPHA * alpha);
+        gui.drawHexRect(panelX, panelY, panelW, 1, HudTheme.GOLD_HIGHLIGHT, HudTheme.NOTIFICATION_ACCENT_ALPHA * alpha);
+        font.drawString(gui, displayText, panelX + padX, panelY + padY, scale, HudTheme.TEXT_PRIMARY, true, alpha);
     }
 
     public void cleanup() {
