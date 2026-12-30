@@ -9,8 +9,8 @@ import com.mcjournal.client.MCJournalApp;
 public class TitleScreen extends Screen {
     private float splashTimer = 0;
     private final String[] splashes = {
-        "One Life. One World.",
-        "Native Java 26 + OpenGL 3.3!",
+        "Explore. Observe. Record.",
+        "Native Java 21 + OpenGL 3.3!",
         "Finite 2500x2500 Boundaries!",
         "Write your adventurer's journal!",
         "100% Native Voxel Power!",
@@ -19,6 +19,9 @@ public class TitleScreen extends Screen {
     private final String currentSplash;
 
     private final JournalLogoRenderer logoRenderer = new JournalLogoRenderer();
+    private Label splashLabel;
+    private Label leftFooterLabel;
+    private Label rightFooterLabel;
     private Button singleplayerBtn;
     private Button optionsBtn;
     private Button quitBtn;
@@ -46,6 +49,15 @@ public class TitleScreen extends Screen {
         super.init(width, height);
         logoRenderer.init();
 
+        splashLabel = new Label(currentSplash, 0, 0, 200, 10, 0xffff00, true, 1.0f, Label.Alignment.LEFT);
+        addWidget(splashLabel);
+
+        leftFooterLabel = new Label("Journal-MC v1.0.0 — Voxel Engine", 0, 0, 200, 10, TextStyle.CAPTION.withColor(0xcccccc).withShadow(true), Label.Alignment.LEFT);
+        addWidget(leftFooterLabel);
+
+        rightFooterLabel = new Label("Java 21 + OpenGL 3.3", 0, 0, 200, 10, TextStyle.CAPTION.withColor(0xcccccc).withShadow(true), Label.Alignment.RIGHT);
+        addWidget(rightFooterLabel);
+
         singleplayerBtn = new Button(1, "Singleplayer", 0, 0, 200, 20, () -> {
             if (app != null) app.setScreen(new WorldSelectScreen(app));
         });
@@ -53,7 +65,7 @@ public class TitleScreen extends Screen {
         focusManager.setFocus(singleplayerBtn);
 
         optionsBtn = new Button(2, "Options...", 0, 0, 98, 20, () -> {
-            if (app != null) app.setScreen(new OptionsScreen(app, this));
+            if (app != null) app.pushScreen(new OptionsScreen(app, this));
         });
         addWidget(optionsBtn);
 
@@ -71,6 +83,26 @@ public class TitleScreen extends Screen {
         int btnHeight = 20;
         int centerX = GuiLayout.centerX(width, btnWidth);
         int startY = Math.max(70, height / 2 - 5);
+
+        if (splashLabel != null) {
+            int logoW = Math.min(260, width - 20);
+            int logoH = Math.round(logoW * logoRenderer.getAspectRatio());
+            int logoX = GuiLayout.centerX(width, logoW);
+            int logoY = Math.max(8, height / 2 - 90);
+            int splashW = Math.min(200, Math.max(40, width - 12));
+            int splashX = Math.max(6, Math.min(logoX + logoW - Math.round(splashW * 0.65f) - 5, width - splashW - 6));
+            splashLabel.setPosition(splashX, logoY + logoH - 4);
+            splashLabel.setSize(splashW, 10);
+        }
+
+        if (leftFooterLabel != null) {
+            leftFooterLabel.setPosition(GuiLayout.anchorLeft(4), GuiLayout.anchorBottom(height, 10, 2));
+            leftFooterLabel.setSize(Math.max(100, width / 2 - 4), 10);
+        }
+        if (rightFooterLabel != null) {
+            rightFooterLabel.setPosition(width / 2, GuiLayout.anchorBottom(height, 10, 2));
+            rightFooterLabel.setSize(Math.max(100, width / 2 - 4), 10);
+        }
 
         if (singleplayerBtn != null) {
             singleplayerBtn.setPosition(centerX, startY);
@@ -107,31 +139,29 @@ public class TitleScreen extends Screen {
         // 1. Soft darkened vignette overlay over the live 3D background
         gui.drawRect(0, 0, width, height, 0.0f, 0.0f, 0.0f, 0.25f);
 
-        // 2. Render Stylized Journal-MC Title Logo
+        // 2. Render Stylized Journal-MC Title Logo (preserving true texture aspect ratio)
         int logoW = Math.min(260, width - 20);
-        int logoH = (int) (logoW * (140.0f / 512.0f));
+        int logoH = Math.round(logoW * logoRenderer.getAspectRatio());
         int logoX = GuiLayout.centerX(width, logoW);
-        int logoY = Math.max(8, height / 2 - 95);
+        int logoY = Math.max(8, height / 2 - 90);
 
         logoRenderer.render(gui, logoX, logoY, logoW, logoH);
 
-        // 3. Pulsing Yellow Splash Text
-        float scalePulse = 0.52f + (float) Math.sin(splashTimer) * 0.04f;
-        float splashW = font.getStringWidth(currentSplash, scalePulse);
-        float splashX = logoX + logoW - (splashW * 0.65f) - 5;
-        float splashY = logoY + logoH - 6;
+        // 3. Update pulsing yellow splash Label widget
+        if (splashLabel != null) {
+            float scalePulse = 1.0f + (float) Math.sin(splashTimer) * 0.08f;
+            String displaySplash = font.ellipsize(currentSplash, Math.max(40.0f, width - 12.0f), scalePulse);
+            float splashW = font.getStringWidth(displaySplash, scalePulse);
+            float splashX = Math.min(logoX + logoW - (splashW * 0.65f) - 5, width - splashW - 6);
+            splashX = Math.max(6, splashX);
+            float splashY = logoY + logoH - 4;
+            splashLabel.setText(displaySplash);
+            splashLabel.setScale(scalePulse);
+            splashLabel.setPosition(splashX, splashY);
+            splashLabel.setSize(splashW, font.getFontHeight(scalePulse));
+        }
 
-        font.drawString(gui, currentSplash, splashX, splashY, scalePulse, 0xffff00, true);
-
-        // 4. Authentic Journal-MC Corner Footers
-        String leftFooter = "Journal-MC v1.0.0 — Voxel Engine";
-        font.drawString(gui, leftFooter, GuiLayout.anchorLeft(4), GuiLayout.anchorBottom(height, 10, 2), 0.45f, 0xcccccc, true);
-
-        String rightFooter = "Java 26 + OpenGL 3.3";
-        float rightW = font.getStringWidth(rightFooter, 0.45f);
-        font.drawString(gui, rightFooter, GuiLayout.anchorRight(width, (int) rightW, 4), GuiLayout.anchorBottom(height, 10, 2), 0.45f, 0xcccccc, true);
-
-        // 5. Render Buttons and Tooltips
+        // 4. Render global widgets (splash, footers, buttons, tooltips)
         super.render(gui, font, mouseX, mouseY, deltaTime);
     }
 
