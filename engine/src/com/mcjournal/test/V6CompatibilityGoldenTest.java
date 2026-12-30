@@ -71,12 +71,12 @@ public class V6CompatibilityGoldenTest {
     }
 
     private static void testV7GateInactiveAndV1ToV6Isolation() {
-        System.out.print("[E5.5-S1-01] V7 gate inactive (CURRENT==6) & V1-V6 flags isolated... ");
+        System.out.print("[E5.5-S1-01] V7 gate active (CURRENT==7) & V1-V6 flags isolated... ");
         assert WorldConfiguration.HYDROLOGY_GENERATION_VERSION == 7;
         assert WorldConfiguration.GEOGRAPHY_BIOME_GENERATION_VERSION == 6;
-        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 6
-            : "CURRENT_GENERATION_VERSION must stay 6 until Stage 7 approval";
-        assert WorldConfiguration.createCurrent(20261223L).generationVersion() == 6;
+        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 7
+            : "CURRENT_GENERATION_VERSION must be 7 after Stage 7 activation";
+        assert WorldConfiguration.createCurrent(20261223L).generationVersion() == 7;
 
         for (int ver = 1; ver <= 6; ver++) {
             WorldBounds b = new WorldBounds(WorldConfiguration.createWithGenerationVersion(20261223L, ver));

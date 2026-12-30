@@ -241,10 +241,10 @@ public class WorldSession implements WorldContextProvider {
 
         com.mcjournal.world.WorldConfiguration worldConfig;
         if (existingSave == null) {
-            // Newly created worlds opt into CURRENT_GENERATION_VERSION (V6 as of E5.4 Stage 9).
+            // Newly created worlds opt into CURRENT_GENERATION_VERSION (V7 as of E5.5 Stage 7).
             worldConfig = com.mcjournal.world.WorldConfiguration.createCurrent(seed);
         } else if (!existingSave.isLegacy()) {
-            // Existing V4+ format saves strictly preserve their persisted generationVersion (e.g. 1..5).
+            // Existing V4+ format saves strictly preserve their persisted generationVersion (e.g. 1..6).
             worldConfig = existingSave.toWorldConfiguration();
         } else {
             // Pre-V4 legacy worlds remain pinned to V1 generation parity.

@@ -93,9 +93,10 @@ public class V2ToV5CompatibilityGoldenTest {
     private static void testV6InactiveAndVersionGateRouting() {
         System.out.print("[E5.4-S2-01] V6 active via CURRENT while V1-V5 stay frozen... ");
         assert WorldConfiguration.GEOGRAPHY_BIOME_GENERATION_VERSION == 6;
-        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 6
-            : "CURRENT_GENERATION_VERSION must be 6 after E5.4 Stage 9 activation";
-        assert WorldConfiguration.createCurrent(20261223L).generationVersion() == 6;
+        assert WorldConfiguration.HYDROLOGY_GENERATION_VERSION == 7;
+        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 7
+            : "CURRENT_GENERATION_VERSION must be 7 after E5.5 Stage 7 activation";
+        assert WorldConfiguration.createCurrent(20261223L).generationVersion() == 7;
 
         for (int ver : new int[]{1, 2, 3, 4, 5}) {
             WorldBounds b = new WorldBounds(WorldConfiguration.createWithGenerationVersion(20261223L, ver));

@@ -34,8 +34,8 @@ import java.util.concurrent.Future;
  * every §6B calibration objective transparently without weakening thresholds or hiding
  * unresolved follow-ups from Stage 5.</p>
  *
- * <p><strong>Scope:</strong> Verifies active V6 ({@code CURRENT_GENERATION_VERSION == 6}
- * as of E5.4 Stage 9). Does not run Stage 8 visual/performance benchmarks.</p>
+ * <p><strong>Scope:</strong> Verifies frozen V6 ({@code GEOGRAPHY_BIOME_GENERATION_VERSION == 6};
+ * {@code CURRENT_GENERATION_VERSION == 7} as of E5.5 Stage 7). Does not run Stage 8 visual/performance benchmarks.</p>
  */
 public class GeographyBiomeV6Test {
 
@@ -77,9 +77,10 @@ public class GeographyBiomeV6Test {
     }
 
     private static void testVersionGateMemoryAndStage5Config() {
-        System.out.print("[S7-01] Version gate (CURRENT==6), memory payload & Stage 5 config... ");
-        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 6
-            : "CURRENT_GENERATION_VERSION must be 6 after E5.4 Stage 9 activation";
+        System.out.print("[S7-01] Version gate (CURRENT==7, V6==6), memory payload & Stage 5 config... ");
+        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 7
+            : "CURRENT_GENERATION_VERSION must be 7 after E5.5 Stage 7 activation";
+        assert WorldConfiguration.HYDROLOGY_GENERATION_VERSION == 7;
         assert WorldConfiguration.GEOGRAPHY_BIOME_GENERATION_VERSION == 6;
         assert MIN_NINE_BIOME_CELLS == 158 : "Expected ceil(63001 * 0.0025) == 158, got " + MIN_NINE_BIOME_CELLS;
 

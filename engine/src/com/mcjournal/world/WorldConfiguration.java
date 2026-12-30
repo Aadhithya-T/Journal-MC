@@ -37,10 +37,10 @@ public record WorldConfiguration(
     public static final int HYBRID_TERRAIN_GENERATION_VERSION = 5;
     /** V6 geography-coupled biome classification and distribution (activated in E5.4 Stage 9). */
     public static final int GEOGRAPHY_BIOME_GENERATION_VERSION = 6;
-    /** V7 hydrology-coupled water surfaces, drainage routing, rivers, and lakes (inactive until E5.5 Stage 7). */
+    /** V7 hydrology-coupled water surfaces, drainage routing, rivers, and lakes (activated in E5.5 Stage 7). */
     public static final int HYDROLOGY_GENERATION_VERSION = 7;
-    /** Generation version assigned to newly created worlds (V6 active as of E5.4 Stage 9). */
-    public static final int CURRENT_GENERATION_VERSION = GEOGRAPHY_BIOME_GENERATION_VERSION;
+    /** Generation version assigned to newly created worlds (V7 active as of E5.5 Stage 7). */
+    public static final int CURRENT_GENERATION_VERSION = HYDROLOGY_GENERATION_VERSION;
     /**
      * Kept at {@link #LEGACY_GENERATION_VERSION} so {@code WorldBounds.DEFAULT}, legacy migrations,
      * and existing V1 tests retain exact bit-for-bit parity with pre-V1 worlds.

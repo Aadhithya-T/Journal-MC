@@ -52,11 +52,12 @@ public class FloraEcologyModelTest {
         assert WorldConfiguration.ECOLOGY_GENERATION_VERSION == 4;
         assert WorldConfiguration.HYBRID_TERRAIN_GENERATION_VERSION == 5;
         assert WorldConfiguration.GEOGRAPHY_BIOME_GENERATION_VERSION == 6;
-        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 6;
+        assert WorldConfiguration.HYDROLOGY_GENERATION_VERSION == 7;
+        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 7;
         assert WorldConfiguration.DEFAULT_GENERATION_VERSION == 1;
 
         assert WorldConfiguration.createDefault(PRIMARY_SEED).generationVersion() == 1;
-        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 6;
+        assert WorldConfiguration.createCurrent(PRIMARY_SEED).generationVersion() == 7;
         assert WorldConfiguration.createWithGenerationVersion(PRIMARY_SEED, 2).generationVersion() == 2;
         assert WorldConfiguration.createWithGenerationVersion(PRIMARY_SEED, 3).generationVersion() == 3;
         assert WorldConfiguration.createWithGenerationVersion(PRIMARY_SEED, 4).generationVersion() == 4;

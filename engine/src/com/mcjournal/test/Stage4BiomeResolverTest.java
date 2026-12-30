@@ -528,8 +528,8 @@ public class Stage4BiomeResolverTest {
     }
 
     private static void testV5ConsumerBehaviorUnchanged() {
-        System.out.print("[S4-06] V5 visual palette untouched & CURRENT_GENERATION_VERSION==6... ");
-        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 6;
+        System.out.print("[S4-06] V5 visual palette untouched & CURRENT_GENERATION_VERSION==7... ");
+        assert WorldConfiguration.CURRENT_GENERATION_VERSION == 7;
         WorldBounds b5 = new WorldBounds(WorldConfiguration.createWithGenerationVersion(20261223L, 5));
         TerrainGenerator g5 = new TerrainGenerator(20261223L, b5);
         BiomeVisualPalette.BlendedTints viaGen = new BiomeVisualPalette.BlendedTints();
