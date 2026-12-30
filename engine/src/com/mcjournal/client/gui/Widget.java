@@ -58,6 +58,10 @@ public abstract class Widget {
         return false;
     }
 
+    public boolean mouseClicked(double mouseX, double mouseY, int button, int mods) {
+        return mouseClicked(mouseX, mouseY, button);
+    }
+
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         return false;
     }
@@ -103,23 +107,32 @@ public abstract class Widget {
             return;
         }
 
-        float textW = font.getStringWidth(tooltipText, 1.0f);
-        float boxW = textW + 10;
-        float boxH = 15;
-
-        float tipX = (float) mouseX + 8;
-        float tipY = (float) mouseY - 14;
-
-        if (tipX + boxW > screenWidth) {
-            tipX = Math.max(2, screenWidth - boxW - 2);
+        String[] lines = tooltipText.split("\n", -1);
+        float maxW = 0.0f;
+        for (String line : lines) {
+            maxW = Math.max(maxW, font.getStringWidth(line, 1.0f));
         }
-        if (tipY < 2) {
-            tipY = (float) mouseY + 14;
+        float lineH = Math.max(1.0f, Math.round(font.getFontHeight(1.0f)));
+        float padX = 5.0f;
+        float padY = 3.0f;
+        float boxW = maxW + padX * 2.0f;
+        float boxH = lines.length * lineH + padY * 2.0f;
+
+        float tipX = (float) mouseX + 8.0f;
+        float tipY = (float) mouseY - boxH - 2.0f;
+
+        if (tipX + boxW > screenWidth - 2.0f) {
+            tipX = Math.max(2.0f, screenWidth - boxW - 2.0f);
+        }
+        if (tipY < 2.0f) {
+            tipY = Math.min(Math.max(2.0f, screenHeight - boxH - 2.0f), (float) mouseY + 12.0f);
         }
 
         // Minecraft style purple bevel tooltip box
         gui.drawBevelBox(tipX, tipY, boxW, boxH, 0x100010, 0x5000ff, 0x28007f);
-        font.drawString(gui, tooltipText, tipX + 5, tipY + 3, 1.0f, 0xFFFFFF, true);
+        for (int i = 0; i < lines.length; i++) {
+            font.drawString(gui, lines[i], tipX + padX, tipY + padY + i * lineH, 1.0f, 0xFFFFFF, true);
+        }
     }
 
     // --- Getters & Setters ---
@@ -219,6 +232,16 @@ public abstract class Widget {
     }
 
     public void setFocused(boolean focused) {
+        if (focusManager != null) {
+            if (focused) {
+                focusManager.setFocus(this);
+            } else if (focusManager.getFocusedWidget() == this) {
+                focusManager.clearFocus();
+            } else if (this.isFocused) {
+                onFocusLost();
+            }
+            return;
+        }
         if (this.isFocused != focused) {
             if (focused) onFocusGained(); else onFocusLost();
         }
