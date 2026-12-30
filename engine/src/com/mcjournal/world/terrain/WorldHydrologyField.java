@@ -19,18 +19,18 @@ import java.util.Map;
 import java.util.TreeSet;
 
 /**
- * Immutable, deterministic E5.5 hydrology field (generation version 7; Stages 1-3 implemented).
+ * Immutable, deterministic E5.5 hydrology field (generation version 7; Stages 1-4 implemented).
  *
  * <p>Implements Pass 1 (8-connected minimax Priority-Flood &amp; candidate discovery), Pass 2
  * (nested-safe atomic 4-connected lake/sea registration with 8-neighbor cardinal &amp; diagonal
  * containment, full Voronoi-tile coarse ownership projection, {@code MULTI_BODY_DIVIDE}, and
  * compact {@link WaterBlockBucket} runtime storage releasing temporary full-world ownership arrays),
- * and Pass 3 (block-level sill spillway proof {@link SpillwayTraceRecord} + authoritative
+ * Pass 3 (block-level sill spillway proof {@link SpillwayTraceRecord} + authoritative
  * partitioned D8 routing, collision-proof {@link SinkRecord} table, Kahn accumulation,
- * Beven-Kirkby specific-catchment TWI, and {@code O(N)} reverse-tree HAND).</p>
- *
- * <p><strong>Scope note:</strong> Stage 4 (physical spillway carving/reconciliation, rivers,
- * Pass 4b {@code WETLAND_POOL}) and Stage 5 ({@code generateChunkV7}) are not yet implemented.</p>
+ * Beven-Kirkby specific-catchment TWI, and {@code O(N)} reverse-tree HAND), and Pass 4
+ * (physical spillway realization + fixed-point reconciliation, unified {@code riverBodyId}
+ * networks, {@code corridor(S)} smoothing/rasterization, 9-check merged-world validation,
+ * and Pass 4b Static Moor {@code WETLAND_POOL} registration).</p>
  */
 public final class WorldHydrologyField {
 
@@ -50,7 +50,7 @@ public final class WorldHydrologyField {
     public static final int MIN_LAKE_BLOCKS = 64;
     public static final int SECONDARY_SEA_MIN_BLOCKS = 500;
     public static final int SECONDARY_SEA_MIN_DEPTH = 2;
-    public static final int MAX_SPILLWAY_SEARCH_BLOCKS = 16;
+    public static final int MAX_SPILLWAY_SEARCH_BLOCKS = 32;
 
     private static final int[] DX4 = {1, -1, 0, 0};
     private static final int[] DZ4 = {0, 0, 1, -1};
@@ -92,6 +92,132 @@ public final class WorldHydrologyField {
     @FunctionalInterface
     public interface BlockHeightSampler {
         int sampleBaseYInt(int wx, int wz);
+    }
+
+    @FunctionalInterface
+    public interface StaticMoorPredicate {
+        boolean isStaticMoor(int wx, int wz);
+    }
+
+    public record RawWaterQuery(
+        WaterBodyKind kind,
+        int bodyId,
+        int segmentId,
+        int waterSurfaceY,
+        int hydroBedTargetY,
+        int bankHeightY,
+        boolean isChannelCore
+    ) {
+        public static final int NO_WATER = Integer.MIN_VALUE;
+    }
+
+    public record WaterSample(
+        WaterBodyKind kind,
+        int bodyId,
+        int segmentId,
+        int waterSurfaceY,
+        int baseYInt,
+        int finalTerrainY,
+        int waterDepth,
+        int bankHeightY,
+        boolean isWetted
+    ) {}
+
+    public record RiverSegment(
+        int segmentId,
+        int riverBodyId,
+        int parentSegmentId,
+        int watershedSinkId,
+        boolean isSpillwayConnector,
+        int minWaterY,
+        int maxWaterY,
+        double maxAccumRunoff,
+        List<Integer> coarsePath
+    ) {}
+
+    public static final java.util.Set<String> VALID_INVARIANT_CODES = java.util.Set.of(
+        "DISCONNECTED_SEGMENT", "UPHILL_STEP", "UNSUPPORTED_WATER",
+        "LEAK_EXPOSED_WALL", "LEAK_DIAGONAL_BRIDGE", "INVERTED_CONFLUENCE",
+        "UNCARVED_OUTLET", "WATERSHED_CROSSING", "UNREGISTERED_MERGE",
+        "CHUNK_BORDER_MISMATCH", "GRAPH_MASK_DIVERGENCE"
+    );
+
+    public record HydrologyValidationDiagnostic(
+        int bodyId,
+        int componentId,
+        int sinkId,
+        int riverNetworkId,
+        int segmentId,
+        String invariantCode,
+        int wx, int wy, int wz,
+        int terrainY,
+        int waterSurfaceY,
+        String detail
+    ) {
+        public HydrologyValidationDiagnostic {
+            if (invariantCode == null || !VALID_INVARIANT_CODES.contains(invariantCode)) {
+                throw new IllegalArgumentException("Invalid invariantCode: " + invariantCode);
+            }
+            if (detail == null || detail.isBlank()) {
+                throw new IllegalArgumentException("HydrologyValidationDiagnostic.detail must be non-empty");
+            }
+        }
+    }
+
+    /**
+     * Compact immutable sparse 32x32 overlay bucket for river, carved-spillway, bank/levee,
+     * and {@code WETLAND_POOL} block overrides (~16 B per modified block; {@code null} when empty).
+     */
+    public static final class HydroOverlayBucket {
+        private final short[] localIdx; // sorted ascending (lz << 5) | lx
+        private final byte[] kind;
+        private final int[] bodyId;
+        private final int[] segmentId;
+        private final short[] waterY;   // Short.MIN_VALUE == NO_WATER
+        private final short[] targetY;
+        private final byte[] flags;
+
+        HydroOverlayBucket(short[] localIdx, byte[] kind, int[] bodyId, int[] segmentId,
+                           short[] waterY, short[] targetY, byte[] flags) {
+            this.localIdx = localIdx;
+            this.kind = kind;
+            this.bodyId = bodyId;
+            this.segmentId = segmentId;
+            this.waterY = waterY;
+            this.targetY = targetY;
+            this.flags = flags;
+        }
+
+        int size() { return localIdx.length; }
+        int find(int packedLocal) { return Arrays.binarySearch(localIdx, (short) packedLocal); }
+        int localIdxAt(int i) { return localIdx[i] & 0xFFFF; }
+        byte kindAt(int i) { return kind[i]; }
+        int bodyIdAt(int i) { return bodyId[i]; }
+        int segmentIdAt(int i) { return segmentId[i]; }
+        int waterYAt(int i) { return (waterY[i] == Short.MIN_VALUE) ? RawWaterQuery.NO_WATER : waterY[i]; }
+        int targetYAt(int i) { return targetY[i]; }
+        byte flagsAt(int i) { return flags[i]; }
+
+        public long estimatedArrayBytes() {
+            return (long) localIdx.length * 16L;
+        }
+
+        public long estimatedObjectGraphBytes() {
+            // 12B obj header + 7 refs (28B) + 8-aligned = 40B; 7 array headers (7*16 = 112B) + padded arrays
+            long bytes = 40L + 7L * 16L;
+            bytes += align8((long) localIdx.length * 2L);
+            bytes += align8((long) kind.length);
+            bytes += align8((long) bodyId.length * 4L);
+            bytes += align8((long) segmentId.length * 4L);
+            bytes += align8((long) waterY.length * 2L);
+            bytes += align8((long) targetY.length * 2L);
+            bytes += align8((long) flags.length);
+            return bytes;
+        }
+    }
+
+    private static long align8(long size) {
+        return (size + 7L) & ~7L;
     }
 
     public record WaterBodyRecord(
@@ -203,6 +329,16 @@ public final class WorldHydrologyField {
             if (shortIdx != null) bytes += (long) shortIdx.length * 2L;
             return bytes;
         }
+
+        public long estimatedObjectGraphBytes() {
+            // Compressed-oops: 12B header + 2 ints (8B) + 4 refs (16B) = 36B -> 40B aligned
+            long bytes = 40L;
+            if (bitset != null) bytes += 16L + align8(bitset.length);
+            if (palette != null) bytes += 16L + align8((long) palette.length * 4L);
+            if (byteIdx != null) bytes += 16L + align8(byteIdx.length);
+            if (shortIdx != null) bytes += 16L + align8((long) shortIdx.length * 2L);
+            return bytes;
+        }
     }
 
     /** Internal candidate basin passed into Pass 2 atomic block registration. */
@@ -259,12 +395,16 @@ public final class WorldHydrologyField {
 
     // Compact immutable 32x32 block-ownership buckets (replaces 23.84 MiB int[])
     private final WaterBlockBucket[] ownershipBuckets;
+    // Compact immutable sparse 32x32 river/spillway/bank/pool overlay buckets
+    private final HydroOverlayBucket[] overlayBuckets;
 
     // Immutable metadata registries
     private final List<WaterBodyRecord> waterBodies;
     private final List<BodyComponentRecord> bodyComponents;
     private final List<SinkRecord> sinks;
     private final List<SpillwayTraceRecord> spillwayTraces;
+    private final List<RiverSegment> riverSegments;
+    private final List<HydrologyValidationDiagnostic> validationDiagnostics;
     private final List<MultiBodyTileEntry> multiBodyTiles;
     private final List<LeakDiagnostic> leakDiagnostics;
 
@@ -272,6 +412,10 @@ public final class WorldHydrologyField {
     private final int geoOceanCellsUnclaimed;
     private final int multiBodyOutletSkipped;
     private final int negativeHandCount;
+    private final int wetlandPoolCount;
+    private final int prunedSegmentCount;
+    private final int spillwayDowngradeCount;
+    private final int reconciliationIterations;
 
     private WorldHydrologyField(
         int worldWidth, int worldDepth, int step, int gridW, int gridD,
@@ -280,11 +424,13 @@ public final class WorldHydrologyField {
         int[] accumCells, double[] accumRunoff, float[] twiNorm, float[] handRaw,
         int[] acceptedBodyId, byte[] drainKind, byte[] coarseOwnership,
         byte[] isRiverCell, byte[] isMultiBodyTile,
-        WaterBlockBucket[] ownershipBuckets,
+        WaterBlockBucket[] ownershipBuckets, HydroOverlayBucket[] overlayBuckets,
         List<WaterBodyRecord> waterBodies, List<BodyComponentRecord> bodyComponents,
         List<SinkRecord> sinks, List<SpillwayTraceRecord> spillwayTraces,
+        List<RiverSegment> riverSegments, List<HydrologyValidationDiagnostic> validationDiagnostics,
         List<MultiBodyTileEntry> multiBodyTiles, List<LeakDiagnostic> leakDiagnostics,
-        int geoOceanCellsUnclaimed, int multiBodyOutletSkipped, int negativeHandCount
+        int geoOceanCellsUnclaimed, int multiBodyOutletSkipped, int negativeHandCount,
+        int wetlandPoolCount, int prunedSegmentCount, int spillwayDowngradeCount, int reconciliationIterations
     ) {
         this.worldWidth = worldWidth;
         this.worldDepth = worldDepth;
@@ -309,26 +455,153 @@ public final class WorldHydrologyField {
         this.isRiverCell = isRiverCell;
         this.isMultiBodyTile = isMultiBodyTile;
         this.ownershipBuckets = ownershipBuckets;
+        this.overlayBuckets = overlayBuckets;
         this.waterBodies = List.copyOf(waterBodies);
         this.bodyComponents = List.copyOf(bodyComponents);
         this.sinks = List.copyOf(sinks);
         this.spillwayTraces = List.copyOf(spillwayTraces);
+        this.riverSegments = List.copyOf(riverSegments);
+        this.validationDiagnostics = List.copyOf(validationDiagnostics);
         this.multiBodyTiles = List.copyOf(multiBodyTiles);
         this.leakDiagnostics = List.copyOf(leakDiagnostics);
         this.geoOceanCellsUnclaimed = geoOceanCellsUnclaimed;
         this.multiBodyOutletSkipped = multiBodyOutletSkipped;
         this.negativeHandCount = negativeHandCount;
+        this.wetlandPoolCount = wetlandPoolCount;
+        this.prunedSegmentCount = prunedSegmentCount;
+        this.spillwayDowngradeCount = spillwayDowngradeCount;
+        this.reconciliationIterations = reconciliationIterations;
     }
 
     /**
-     * Builds the Stage 3 hydrology field directly from a frozen {@link WorldGeographyField}
-     * and V7 terrain/climate samplers.
+     * Construction-local unsigned-byte height memo cache for {@code [1..255]} (sentinel {@code 0}).
+     * Values outside {@code [1..255]} bypass the cache so exact {@code int} returns are preserved.
+     * Always released via {@link #release()} before {@link #build} returns (zero retained memory).
+     */
+    private static final class HeightMemoSampler implements BlockHeightSampler {
+        private final int worldWidth;
+        private final BlockHeightSampler delegate;
+        private byte[] cache;
+
+        HeightMemoSampler(int worldWidth, int worldDepth, BlockHeightSampler delegate) {
+            long total = (long) worldWidth * (long) worldDepth;
+            if (total > Integer.MAX_VALUE) {
+                throw new IllegalArgumentException("World block count exceeds array limit: " + total);
+            }
+            this.worldWidth = worldWidth;
+            this.delegate = delegate;
+            this.cache = new byte[(int) total];
+        }
+
+        @Override
+        public int sampleBaseYInt(int wx, int wz) {
+            int bi = wz * worldWidth + wx;
+            int cv = cache[bi] & 0xFF;
+            if (cv != 0) return cv;
+            int y = delegate.sampleBaseYInt(wx, wz);
+            if (y >= 1 && y <= 255) {
+                cache[bi] = (byte) y;
+            }
+            return y;
+        }
+
+        void release() {
+            this.cache = null;
+        }
+    }
+
+    /**
+     * Reusable primitive local-window BFS scratch for {@code proveBlockLevelOutlet(...)}.
+     * Avoids allocating {@code ArrayDeque}, {@code HashMap}, boxed keys, and copied path arrays
+     * per sill candidate while preserving exact FIFO BFS order and tie-breaking.
+     */
+    private static final class SpillwayBfsScratch {
+        final int maxSteps;
+        final int side;
+        final int[] seenEpoch;
+        final int[] qX;
+        final int[] qZ;
+        final int[] qDist;
+        final int[] qY;
+        final int[] qParent;
+        final long[] bestPathBuf;
+        int epoch = 0;
+
+        SpillwayBfsScratch(int maxSteps) {
+            this.maxSteps = maxSteps;
+            this.side = maxSteps * 2 + 1;
+            int winSize = side * side;
+            this.seenEpoch = new int[winSize];
+            this.qX = new int[winSize];
+            this.qZ = new int[winSize];
+            this.qDist = new int[winSize];
+            this.qY = new int[winSize];
+            this.qParent = new int[winSize];
+            this.bestPathBuf = new long[maxSteps + 1];
+        }
+
+        int nextEpoch() {
+            if (epoch == Integer.MAX_VALUE) {
+                Arrays.fill(seenEpoch, 0);
+                epoch = 1;
+            } else {
+                epoch++;
+            }
+            return epoch;
+        }
+    }
+
+    /**
+     * Builds the Stage 3/4 hydrology field directly from a frozen {@link WorldGeographyField}
+     * and V7 terrain/climate samplers using the default {@link #MAX_SPILLWAY_SEARCH_BLOCKS}
+     * (without Pass 4b {@code WETLAND_POOL} biome predicate).
      */
     public static WorldHydrologyField build(
         WorldGeographyField geo,
         ClimateSampler climateSampler,
         BlockHeightSampler blockHeightSampler
     ) {
+        return build(geo, climateSampler, blockHeightSampler, null, MAX_SPILLWAY_SEARCH_BLOCKS, false);
+    }
+
+    /**
+     * Builds the Stage 3 hydrology field with an explicit spillway BFS search cap (Pass 1-3,
+     * keeping Stage 3b hash comparison isolated from Stage 4 rivers).
+     */
+    public static WorldHydrologyField build(
+        WorldGeographyField geo,
+        ClimateSampler climateSampler,
+        BlockHeightSampler blockHeightSampler,
+        int maxSpillwaySearchBlocks
+    ) {
+        return build(geo, climateSampler, blockHeightSampler, null, maxSpillwaySearchBlocks, false);
+    }
+
+    /**
+     * Full E5.5 V7 world hydrology builder executing Pass 1, Pass 2, Pass 3, Pass 4a
+     * (spillway realization, rivers, {@code corridor(S)}, 9-check validator), and Pass 4b
+     * (Static Moor {@code WETLAND_POOL}s when {@code staticMoorPredicate != null}).
+     */
+    public static WorldHydrologyField buildFullV7(
+        WorldGeographyField geo,
+        ClimateSampler climateSampler,
+        BlockHeightSampler blockHeightSampler,
+        StaticMoorPredicate staticMoorPredicate
+    ) {
+        return build(geo, climateSampler, blockHeightSampler, staticMoorPredicate, MAX_SPILLWAY_SEARCH_BLOCKS, true);
+    }
+
+    private static WorldHydrologyField build(
+        WorldGeographyField geo,
+        ClimateSampler climateSampler,
+        BlockHeightSampler blockHeightSampler,
+        StaticMoorPredicate staticMoorPredicate,
+        int maxSpillwaySearchBlocks,
+        boolean enablePass4
+    ) {
+        if (maxSpillwaySearchBlocks < 1) {
+            throw new IllegalArgumentException("maxSpillwaySearchBlocks must be >= 1, got " + maxSpillwaySearchBlocks);
+        }
         int worldWidth = geo.getWorldWidth();
         int worldDepth = geo.getWorldDepth();
         int step = geo.getStep();
@@ -361,24 +634,31 @@ public final class WorldHydrologyField {
             }
         }
 
-        // Pass 1: 8-connected minimax Priority-Flood + candidate basin discovery
-        PriorityFloodResult pf = HydrologyRouter.computePriorityFlood8(gridW, gridD, baseY, primarySeed, SEA_LEVEL);
-        List<BasinCandidate> candidates = extractCandidates(
-            worldWidth, worldDepth, step, gridW, gridD,
-            baseY, pf.filledY(), secondaryFlag, alpineT3Flag, inlandDepFlag,
-            geo, blockHeightSampler
-        );
+        // Construction-local temporary byte[] height cache (5.96 MiB at 2500x2500), always released pre-return.
+        HeightMemoSampler memoSampler = new HeightMemoSampler(worldWidth, worldDepth, blockHeightSampler);
+        try {
+            // Pass 1: 8-connected minimax Priority-Flood + candidate basin discovery
+            PriorityFloodResult pf = HydrologyRouter.computePriorityFlood8(gridW, gridD, baseY, primarySeed, SEA_LEVEL);
+            List<BasinCandidate> candidates = extractCandidates(
+                worldWidth, worldDepth, step, gridW, gridD,
+                baseY, pf.filledY(), secondaryFlag, alpineT3Flag, inlandDepFlag,
+                geo, memoSampler
+            );
 
-        return buildFromInputs(
-            worldWidth, worldDepth, step, gridW, gridD,
-            baseY, pf.filledY(), pf.hasPrimaryOcean(), primarySeed,
-            moisture, slope, candidates, blockHeightSampler
-        );
+            return buildFromInputsInternal(
+                worldWidth, worldDepth, step, gridW, gridD,
+                baseY, pf.filledY(), pf.hasPrimaryOcean(), primarySeed,
+                moisture, slope, candidates, memoSampler, maxSpillwaySearchBlocks,
+                geo, staticMoorPredicate, enablePass4
+            );
+        } finally {
+            memoSampler.release();
+        }
     }
 
     /**
      * Builds the Stage 3 hydrology field directly from synthetic arrays and candidates
-     * (used by permanent Stage 3 unit tests).
+     * (used by permanent Stage 3 unit tests) using the default {@link #MAX_SPILLWAY_SEARCH_BLOCKS}.
      */
     public static WorldHydrologyField buildFromInputs(
         int worldWidth, int worldDepth, int step, int gridW, int gridD,
@@ -386,6 +666,56 @@ public final class WorldHydrologyField {
         float[] moisture, float[] slope, List<BasinCandidate> candidatesInput,
         BlockHeightSampler blockHeightSampler
     ) {
+        return buildFromInputs(
+            worldWidth, worldDepth, step, gridW, gridD,
+            baseY, filledY, hasPrimaryOcean, primaryOceanCellMask,
+            moisture, slope, candidatesInput, blockHeightSampler, MAX_SPILLWAY_SEARCH_BLOCKS
+        );
+    }
+
+    /**
+     * Builds the Stage 3 hydrology field directly from synthetic arrays and candidates with an
+     * explicit spillway BFS search cap.
+     */
+    public static WorldHydrologyField buildFromInputs(
+        int worldWidth, int worldDepth, int step, int gridW, int gridD,
+        float[] baseY, float[] filledY, boolean hasPrimaryOcean, boolean[] primaryOceanCellMask,
+        float[] moisture, float[] slope, List<BasinCandidate> candidatesInput,
+        BlockHeightSampler blockHeightSampler, int maxSpillwaySearchBlocks
+    ) {
+        return buildFromInputsInternal(
+            worldWidth, worldDepth, step, gridW, gridD,
+            baseY, filledY, hasPrimaryOcean, primaryOceanCellMask,
+            moisture, slope, candidatesInput, blockHeightSampler, maxSpillwaySearchBlocks,
+            null, null, false
+        );
+    }
+
+    /** Builds synthetic Pass 1-4a worlds for Stage 4 unit tests (spillway realization, rivers, validator). */
+    public static WorldHydrologyField buildFullFromInputs(
+        int worldWidth, int worldDepth, int step, int gridW, int gridD,
+        float[] baseY, float[] filledY, boolean hasPrimaryOcean, boolean[] primaryOceanCellMask,
+        float[] moisture, float[] slope, List<BasinCandidate> candidatesInput,
+        BlockHeightSampler blockHeightSampler, int maxSpillwaySearchBlocks
+    ) {
+        return buildFromInputsInternal(
+            worldWidth, worldDepth, step, gridW, gridD,
+            baseY, filledY, hasPrimaryOcean, primaryOceanCellMask,
+            moisture, slope, candidatesInput, blockHeightSampler, maxSpillwaySearchBlocks,
+            null, null, true
+        );
+    }
+
+    private static WorldHydrologyField buildFromInputsInternal(
+        int worldWidth, int worldDepth, int step, int gridW, int gridD,
+        float[] baseY, float[] filledY, boolean hasPrimaryOcean, boolean[] primaryOceanCellMask,
+        float[] moisture, float[] slope, List<BasinCandidate> candidatesInput,
+        BlockHeightSampler blockHeightSampler, int maxSpillwaySearchBlocks,
+        WorldGeographyField geo, StaticMoorPredicate staticMoorPredicate, boolean enablePass4
+    ) {
+        if (maxSpillwaySearchBlocks < 1) {
+            throw new IllegalArgumentException("maxSpillwaySearchBlocks must be >= 1, got " + maxSpillwaySearchBlocks);
+        }
         int n = gridW * gridD;
         long totalBlocks = (long) worldWidth * (long) worldDepth;
         if (totalBlocks > Integer.MAX_VALUE) {
@@ -657,15 +987,22 @@ public final class WorldHydrologyField {
 
         // Pre-partition components matching HydrologyRouter strictly so traceIds match componentId asc
         List<int[]> preComps = prePartitionBodyComponents(gridW, gridD, routeFilledY, acceptedBodyId, isMultiBodyBool);
+        SpillwayBfsScratch bfsScratch = null;
         for (int cId = 0; cId < preComps.size(); cId++) {
             int[] cells = preComps.get(cId);
             int owner = acceptedBodyId[cells[0]];
             if (owner <= PRIMARY_OCEAN_BODY_ID) continue; // PRIMARY_OCEAN is always terminal
             int waterY = bodies.get(owner).waterSurfaceY();
+            if (!hasEligibleOutletNeighbor(cells, waterY, gridW, gridD, coarseOwnership, acceptedBodyId, routeFilledY)) {
+                continue; // Zero eligible Case A or Case B coarse 8-neighbors -> no valid outlet possible
+            }
+            if (bfsScratch == null) {
+                bfsScratch = new SpillwayBfsScratch(maxSpillwaySearchBlocks);
+            }
             SpillwayTraceRecord trace = proveBlockLevelOutlet(
                 cId, owner, waterY, cells, worldWidth, worldDepth, step, gridW, gridD,
                 coarseOwnership, acceptedBodyId, routeFilledY,
-                buckets, bucketW, blockHeightSampler, spillwayTraces.size()
+                buckets, bucketW, blockHeightSampler, spillwayTraces.size(), bfsScratch
             );
             if (trace != null) {
                 spillwayTraces.add(trace);
@@ -674,6 +1011,7 @@ public final class WorldHydrologyField {
                 ));
             }
         }
+        bfsScratch = null;
 
         OutletLookup outletLookup = (cId, bodyId, cells) -> provenByComp.get(cId);
         byte[] isRiverCell = new byte[n]; // Stage 4 populates active streams
@@ -701,14 +1039,24 @@ public final class WorldHydrologyField {
             ));
         }
 
+        HydrologyPass4Builder.Pass4Result p4 = HydrologyPass4Builder.buildPass4(
+            worldWidth, worldDepth, step, gridW, gridD, bucketW, bucketD, oceanActuallyPresent,
+            baseY, routeFilledY, acceptedBodyId, isMultiBodyBool, coarseOwnership,
+            moisture, slope, bodySinkKindArr, buckets, finalBodies, spillwayTraces, routed,
+            blockHeightSampler, geo, staticMoorPredicate, enablePass4
+        );
+
+        RoutingResult fr = p4.routing();
         return new WorldHydrologyField(
             worldWidth, worldDepth, step, gridW, gridD, bucketW, bucketD, oceanActuallyPresent,
-            routeFilledY, routed.receiver(), routed.cellComponentId(), routed.cellSinkId(),
-            routed.accumCells(), routed.accumRunoff(), routed.twiNorm(), routed.handRaw(),
-            acceptedBodyId, routed.drainKind(), coarseOwnership, isRiverCell, isMultiBodyTile,
-            buckets, finalBodies, routed.bodyComponents(), routed.sinks(), spillwayTraces,
+            routeFilledY, fr.receiver(), fr.cellComponentId(), fr.cellSinkId(),
+            fr.accumCells(), fr.accumRunoff(), fr.twiNorm(), fr.handRaw(),
+            acceptedBodyId, fr.drainKind(), coarseOwnership, p4.isRiverCell(), isMultiBodyTile,
+            buckets, p4.overlayBuckets(), p4.waterBodies(), p4.bodyComponents(), fr.sinks(),
+            p4.spillwayTraces(), p4.riverSegments(), p4.diagnostics(),
             multiBodyTiles, leakDiagnostics, geoOceanCellsUnclaimed, multiBodyOutletSkipped,
-            routed.negativeHandCount()
+            fr.negativeHandCount(), p4.wetlandPoolCount(), p4.prunedSegmentCount(),
+            p4.spillwayDowngradeCount(), p4.reconciliationIterations()
         );
     }
 
@@ -895,12 +1243,42 @@ public final class WorldHydrologyField {
         return (wx < current.wx()) ? new LeakDiagnostic(order, wx, wz, rimY, cardinal) : current;
     }
 
+    /**
+     * Exact component-level early rejection guard: a valid Case A or Case B outlet requires an
+     * 8-neighbor {@code v} of some cell {@code u} in {@code compCells} that is either
+     * (A) {@code UNOWNED} with {@code routeFilledY[v] < waterSurfaceY}, or
+     * (B) {@code PRIMARY_OCEAN} when {@code waterSurfaceY == SEA_LEVEL}.
+     */
+    private static boolean hasEligibleOutletNeighbor(
+        int[] compCells, int waterSurfaceY, int gridW, int gridD,
+        byte[] coarseOwnership, int[] acceptedBodyId, float[] routeFilledY
+    ) {
+        byte unownedOrd = (byte) CoarseCellOwnership.UNOWNED.ordinal();
+        for (int u : compCells) {
+            int ux = u % gridW;
+            int uz = u / gridW;
+            for (int d = 0; d < 8; d++) {
+                int vx = ux + DX8[d];
+                int vz = uz + DZ8[d];
+                if (vx < 0 || vx >= gridW || vz < 0 || vz >= gridD) continue;
+                int v = vz * gridW + vx;
+                if (coarseOwnership[v] == unownedOrd && routeFilledY[v] < waterSurfaceY) {
+                    return true;
+                }
+                if (waterSurfaceY == SEA_LEVEL && acceptedBodyId[v] == PRIMARY_OCEAN_BODY_ID) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static SpillwayTraceRecord proveBlockLevelOutlet(
         int componentId, int bodyId, int waterSurfaceY, int[] compCells,
         int worldWidth, int worldDepth, int step, int gridW, int gridD,
         byte[] coarseOwnership, int[] acceptedBodyId,
         float[] routeFilledY, WaterBlockBucket[] buckets, int bucketW,
-        BlockHeightSampler blockHeightSampler, int nextTraceId
+        BlockHeightSampler blockHeightSampler, int nextTraceId, SpillwayBfsScratch scratch
     ) {
         // Winning tuple: (dist asc, baseYInt(e) asc, routeFilledY[v] asc, originU asc, v asc, r_z asc, r_x asc, e_z asc, e_x asc)
         int bestDist = Integer.MAX_VALUE;
@@ -910,9 +1288,19 @@ public final class WorldHydrologyField {
         int bestRz = Integer.MAX_VALUE, bestRx = Integer.MAX_VALUE;
         int bestEz = Integer.MAX_VALUE, bestEx = Integer.MAX_VALUE;
         boolean bestTargetsOcean = false;
-        List<Long> bestPath = null;
+        int bestPathLen = 0;
 
         byte unownedOrd = (byte) CoarseCellOwnership.UNOWNED.ordinal();
+        int maxSteps = scratch.maxSteps;
+        int side = scratch.side;
+        int[] seenEpoch = scratch.seenEpoch;
+        int[] qX = scratch.qX;
+        int[] qZ = scratch.qZ;
+        int[] qDist = scratch.qDist;
+        int[] qY = scratch.qY;
+        int[] qParent = scratch.qParent;
+        long[] bestPathBuf = scratch.bestPathBuf;
+        int startLocal = maxSteps * side + maxSteps;
 
         for (int u : compCells) {
             int ux = u % gridW;
@@ -932,84 +1320,95 @@ public final class WorldHydrologyField {
                         int ry = blockHeightSampler.sampleBaseYInt(rx, rz);
                         if (ry != waterSurfaceY) continue; // exact sill crest == W required!
 
-                        // Bounded 4-connected non-rising BFS from (rx, rz)
-                        record TraceNode(int x, int z, int dist, int curY, long[] path) {}
-                        ArrayDeque<TraceNode> q = new ArrayDeque<>();
-                        Map<Long, Integer> seen = new HashMap<>();
-                        long startKey = packCoord(rx, rz);
-                        seen.put(startKey, 1);
-                        q.addLast(new TraceNode(rx, rz, 1, ry, new long[]{packCoord(wx, wz), startKey}));
+                        // Bounded 4-connected non-rising BFS in reusable primitive window centered at (rx, rz)
+                        int epoch = scratch.nextEpoch();
+                        int localBaseX = rx - maxSteps;
+                        int localBaseZ = rz - maxSteps;
+                        seenEpoch[startLocal] = epoch;
+                        qX[0] = rx;
+                        qZ[0] = rz;
+                        qDist[0] = 1;
+                        qY[0] = ry;
+                        qParent[0] = -1;
+                        int head = 0, tail = 1;
 
-                        while (!q.isEmpty()) {
-                            TraceNode cur = q.pollFirst();
-                            if (cur.dist > bestDist) continue; // cannot beat bestDist
+                        while (head < tail) {
+                            int qIdx = head++;
+                            int curDist = qDist[qIdx];
+                            if (curDist > bestDist) break; // FIFO queue is monotonically non-decreasing in dist
 
-                            int vx = coarseIndex(cur.x, step, gridW);
-                            int vz = coarseIndex(cur.z, step, gridD);
+                            int curX = qX[qIdx];
+                            int curZ = qZ[qIdx];
+                            int curY = qY[qIdx];
+
+                            int vx = coarseIndex(curX, step, gridW);
+                            int vz = coarseIndex(curZ, step, gridD);
                             int v = vz * gridW + vx;
                             boolean is8Nbr = Math.abs(vx - ux) <= 1 && Math.abs(vz - uz) <= 1 && v != u;
 
                             if (is8Nbr) {
-                                int eOwner = lookupBucket(buckets, bucketW, cur.x, cur.z);
+                                int eOwner = lookupBucket(buckets, bucketW, curX, curZ);
                                 boolean caseA = (eOwner == -1)
-                                    && cur.curY < waterSurfaceY
+                                    && curY < waterSurfaceY
                                     && coarseOwnership[v] == unownedOrd
                                     && routeFilledY[v] < waterSurfaceY;
                                 boolean caseB = (waterSurfaceY == SEA_LEVEL)
                                     && (eOwner == PRIMARY_OCEAN_BODY_ID)
                                     && acceptedBodyId[v] == PRIMARY_OCEAN_BODY_ID
-                                    && cur.dist >= 2; // traversed >= 1 unclaimed baseY==62 sill block
+                                    && curDist >= 2; // traversed >= 1 unclaimed baseY==62 sill block
 
                                 if (caseA || caseB) {
-                                    int candDist = cur.dist;
-                                    int candEndY = cur.curY;
                                     float candRouteY = routeFilledY[v];
                                     if (isBetterOutlet(
-                                        candDist, candEndY, candRouteY, u, v, rz, rx, cur.z, cur.x,
+                                        curDist, curY, candRouteY, u, v, rz, rx, curZ, curX,
                                         bestDist, bestEndY, bestTargetRouteY, bestU, bestV, bestRz, bestRx, bestEz, bestEx
                                     )) {
-                                        bestDist = candDist;
-                                        bestEndY = candEndY;
+                                        bestDist = curDist;
+                                        bestEndY = curY;
                                         bestTargetRouteY = candRouteY;
                                         bestU = u;
                                         bestV = v;
                                         bestRz = rz;
                                         bestRx = rx;
-                                        bestEz = cur.z;
-                                        bestEx = cur.x;
+                                        bestEz = curZ;
+                                        bestEx = curX;
                                         bestTargetsOcean = caseB;
-                                        List<Long> lp = new ArrayList<>(cur.path.length);
-                                        for (long p : cur.path) lp.add(p);
-                                        bestPath = List.copyOf(lp);
+                                        for (int pIdx = qIdx, pos = curDist; pIdx != -1; pIdx = qParent[pIdx], pos--) {
+                                            bestPathBuf[pos] = packCoord(qX[pIdx], qZ[pIdx]);
+                                        }
+                                        bestPathBuf[0] = packCoord(wx, wz);
+                                        bestPathLen = curDist + 1;
                                     }
                                     continue;
                                 }
                             }
 
-                            if (cur.dist >= MAX_SPILLWAY_SEARCH_BLOCKS) continue;
+                            if (curDist >= maxSteps || curDist >= bestDist) continue;
 
+                            int nextDist = curDist + 1;
                             for (int nd = 0; nd < 4; nd++) {
-                                int nx = cur.x + DX4[nd];
-                                int nz = cur.z + DZ4[nd];
+                                int nx = curX + DX4[nd];
+                                int nz = curZ + DZ4[nd];
                                 if (nx < 0 || nx >= worldWidth || nz < 0 || nz >= worldDepth) continue;
                                 int nOwner = lookupBucket(buckets, bucketW, nx, nz);
                                 boolean oceanTargetStep = (waterSurfaceY == SEA_LEVEL
                                     && nOwner == PRIMARY_OCEAN_BODY_ID
-                                    && cur.curY == SEA_LEVEL);
+                                    && curY == SEA_LEVEL);
                                 if (nOwner != -1 && !oceanTargetStep) continue;
 
                                 int ny = oceanTargetStep ? SEA_LEVEL : blockHeightSampler.sampleBaseYInt(nx, nz);
-                                if (!oceanTargetStep && ny > cur.curY) continue; // monotonically non-increasing!
+                                if (!oceanTargetStep && ny > curY) continue; // monotonically non-increasing!
 
-                                long nKey = packCoord(nx, nz);
-                                Integer prevDist = seen.get(nKey);
-                                int nextDist = cur.dist + 1;
-                                if (prevDist != null && prevDist <= nextDist) continue;
-                                seen.put(nKey, nextDist);
+                                int lIdx = (nz - localBaseZ) * side + (nx - localBaseX);
+                                if (seenEpoch[lIdx] == epoch) continue;
+                                seenEpoch[lIdx] = epoch;
 
-                                long[] nextPath = Arrays.copyOf(cur.path, cur.path.length + 1);
-                                nextPath[cur.path.length] = nKey;
-                                q.addLast(new TraceNode(nx, nz, nextDist, ny, nextPath));
+                                qX[tail] = nx;
+                                qZ[tail] = nz;
+                                qDist[tail] = nextDist;
+                                qY[tail] = ny;
+                                qParent[tail] = qIdx;
+                                tail++;
                             }
                         }
                     }
@@ -1017,10 +1416,14 @@ public final class WorldHydrologyField {
             }
         }
 
-        if (bestPath == null) return null;
+        if (bestPathLen == 0) return null;
+        List<Long> bestPath = new ArrayList<>(bestPathLen);
+        for (int i = 0; i < bestPathLen; i++) {
+            bestPath.add(bestPathBuf[i]);
+        }
         return new SpillwayTraceRecord(
             nextTraceId, componentId, bodyId, bestU, bestV, bestTargetsOcean,
-            false, waterSurfaceY, bestPath, -1
+            false, waterSurfaceY, List.copyOf(bestPath), -1
         );
     }
 
@@ -1331,16 +1734,53 @@ public final class WorldHydrologyField {
     public boolean isRiverCell(int idx) { return isRiverCell[idx] != 0; }
     public boolean isMultiBodyTile(int idx) { return isMultiBodyTile[idx] != 0; }
 
+    /**
+     * Authoritative V7 raw water query enforcing overlap precedence:
+     * {@code PRIMARY_OCEAN -> INLAND_SEA -> INLAND_LAKE -> RIVER -> WETLAND_POOL -> NONE}.
+     * Zero allocations on dry columns and scalar record return on modified columns.
+     */
+    public RawWaterQuery queryRawWater(int wx, int wz, int baseYInt) {
+        if (wx < 0 || wx >= worldWidth || wz < 0 || wz >= worldDepth) {
+            return new RawWaterQuery(WaterBodyKind.NONE, -1, -1, RawWaterQuery.NO_WATER, baseYInt, baseYInt, false);
+        }
+        int owner = lookupBucket(ownershipBuckets, bucketW, wx, wz);
+        if (owner >= 0) {
+            WaterBodyRecord wb = waterBodies.get(owner);
+            return new RawWaterQuery(wb.kind(), owner, -1, wb.waterSurfaceY(), baseYInt, baseYInt, false);
+        }
+        HydroOverlayBucket ob = overlayBuckets[(wz >>> 5) * bucketW + (wx >>> 5)];
+        if (ob != null) {
+            int idx = ob.find(((wz & 31) << 5) | (wx & 31));
+            if (idx >= 0) {
+                WaterBodyKind k = WaterBodyKind.values()[ob.kindAt(idx) & 0xFF];
+                int wy = ob.waterYAt(idx);
+                int ty = ob.targetYAt(idx);
+                boolean core = (ob.flagsAt(idx) & HydrologyPass4Builder.FLAG_CORE) != 0;
+                if (k == WaterBodyKind.NONE) {
+                    return new RawWaterQuery(WaterBodyKind.NONE, -1, -1, RawWaterQuery.NO_WATER, ty, ty, false);
+                }
+                return new RawWaterQuery(k, ob.bodyIdAt(idx), ob.segmentIdAt(idx), wy, ty, baseYInt, core);
+            }
+        }
+        return new RawWaterQuery(WaterBodyKind.NONE, -1, -1, RawWaterQuery.NO_WATER, baseYInt, baseYInt, false);
+    }
+
     public List<WaterBodyRecord> getWaterBodies() { return waterBodies; }
     public List<BodyComponentRecord> getBodyComponents() { return bodyComponents; }
     public List<SinkRecord> getSinks() { return sinks; }
     public List<SpillwayTraceRecord> getSpillwayTraces() { return spillwayTraces; }
+    public List<RiverSegment> getRiverSegments() { return riverSegments; }
+    public List<HydrologyValidationDiagnostic> getValidationDiagnostics() { return validationDiagnostics; }
     public List<MultiBodyTileEntry> getMultiBodyTiles() { return multiBodyTiles; }
     public List<LeakDiagnostic> getLeakDiagnostics() { return leakDiagnostics; }
 
     public int getGeoOceanCellsUnclaimed() { return geoOceanCellsUnclaimed; }
     public int getMultiBodyOutletSkipped() { return multiBodyOutletSkipped; }
     public int getNegativeHandCount() { return negativeHandCount; }
+    public int getWetlandPoolCount() { return wetlandPoolCount; }
+    public int getPrunedSegmentCount() { return prunedSegmentCount; }
+    public int getSpillwayDowngradeCount() { return spillwayDowngradeCount; }
+    public int getReconciliationIterations() { return reconciliationIterations; }
 
     public long estimatedRetainedArrayBytes() {
         long coarse = (long) cellCount * (8L * 4L + 8L + 4L);
@@ -1348,7 +1788,43 @@ public final class WorldHydrologyField {
         for (WaterBlockBucket b : ownershipBuckets) {
             if (b != null) bucketsBytes += b.estimatedArrayBytes();
         }
-        return coarse + bucketsBytes;
+        long overlayBytes = (long) overlayBuckets.length * 4L;
+        for (HydroOverlayBucket b : overlayBuckets) {
+            if (b != null) overlayBytes += b.estimatedArrayBytes();
+        }
+        return coarse + bucketsBytes + overlayBytes;
+    }
+
+    /**
+     * Estimates total retained {@code WorldHydrologyField} Java object-graph size assuming
+     * compressed oops (12 B object headers, 16 B array headers, 4 B refs, 8 B alignment).
+     */
+    public long estimateFullObjectGraphBytes() {
+        long bytes = 128L; // WorldHydrologyField shell
+        bytes += 13L * 16L; // 13 coarse primitive arrays
+        bytes += align8((long) cellCount * 4L) * 8L;
+        bytes += align8((long) cellCount * 8L);
+        bytes += align8((long) cellCount) * 4L;
+        bytes += 16L + align8((long) ownershipBuckets.length * 4L);
+        for (WaterBlockBucket b : ownershipBuckets) {
+            if (b != null) bytes += b.estimatedObjectGraphBytes();
+        }
+        bytes += 16L + align8((long) overlayBuckets.length * 4L);
+        for (HydroOverlayBucket b : overlayBuckets) {
+            if (b != null) bytes += b.estimatedObjectGraphBytes();
+        }
+        // Immutable record lists + elements (conservative per-record sizes)
+        bytes += 40L + align8((long) waterBodies.size() * 4L) + (long) waterBodies.size() * 96L;
+        bytes += 40L + align8((long) bodyComponents.size() * 4L) + (long) bodyComponents.size() * 56L;
+        bytes += 40L + align8((long) sinks.size() * 4L) + (long) sinks.size() * 40L;
+        bytes += 40L + align8((long) spillwayTraces.size() * 4L) + (long) spillwayTraces.size() * 96L;
+        for (SpillwayTraceRecord t : spillwayTraces) bytes += (long) t.blockPath().size() * 28L;
+        bytes += 40L + align8((long) riverSegments.size() * 4L) + (long) riverSegments.size() * 80L;
+        for (RiverSegment rs : riverSegments) bytes += (long) rs.coarsePath().size() * 20L;
+        bytes += 40L + align8((long) multiBodyTiles.size() * 4L) + (long) multiBodyTiles.size() * 48L;
+        bytes += 40L + align8((long) leakDiagnostics.size() * 4L) + (long) leakDiagnostics.size() * 40L;
+        bytes += 40L + align8((long) validationDiagnostics.size() * 4L) + (long) validationDiagnostics.size() * 96L;
+        return bytes;
     }
 
     /** Computes deterministic SHA-256 over all coarse arrays, metadata lists, spillway traces, and diagnostics. */
@@ -1388,7 +1864,12 @@ public final class WorldHydrologyField {
             meta.putInt(bodyComponents.size());
             meta.putInt(sinks.size());
             meta.putInt(spillwayTraces.size());
+            meta.putInt(riverSegments.size());
             meta.putInt(multiBodyTiles.size());
+            meta.putInt(wetlandPoolCount);
+            meta.putInt(prunedSegmentCount);
+            meta.putInt(spillwayDowngradeCount);
+            meta.putInt(reconciliationIterations);
             updateAndClear(md, meta);
 
             for (WaterBodyRecord wb : waterBodies) {
@@ -1401,6 +1882,12 @@ public final class WorldHydrologyField {
                 for (int cid : wb.componentIds()) {
                     ensurePut(md, meta, 4);
                     meta.putInt(cid);
+                }
+                ensurePut(md, meta, 4);
+                meta.putInt(wb.segmentIds().size());
+                for (int sid : wb.segmentIds()) {
+                    ensurePut(md, meta, 4);
+                    meta.putInt(sid);
                 }
             }
             for (BodyComponentRecord bc : bodyComponents) {
@@ -1424,6 +1911,17 @@ public final class WorldHydrologyField {
                 for (long p : t.blockPath()) {
                     ensurePut(md, meta, 8);
                     meta.putLong(p);
+                }
+            }
+            for (RiverSegment rs : riverSegments) {
+                ensurePut(md, meta, 44);
+                meta.putInt(rs.segmentId()).putInt(rs.riverBodyId()).putInt(rs.parentSegmentId())
+                    .putInt(rs.watershedSinkId()).put((byte) (rs.isSpillwayConnector() ? 1 : 0))
+                    .putInt(rs.minWaterY()).putInt(rs.maxWaterY()).putDouble(rs.maxAccumRunoff())
+                    .putInt(rs.coarsePath().size());
+                for (int c : rs.coarsePath()) {
+                    ensurePut(md, meta, 4);
+                    meta.putInt(c);
                 }
             }
             for (MultiBodyTileEntry e : multiBodyTiles) {
