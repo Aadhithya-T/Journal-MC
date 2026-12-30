@@ -24,7 +24,8 @@ public class FontRenderer {
     private static final int GLYPH_COUNT = 512;
 
     // Special mapped glyph slots
-    public static final int SLOT_PLAY = 256;   // ▶ (U+25B6)
+    public static final int SLOT_PLAY = 256;    // ▶ (U+25B6)
+    public static final int SLOT_EM_DASH = 257; // — (U+2014)
 
     // Standard 16 Color Table (§0 - §f)
     private static final int[] COLOR_CODE_TABLE = {
@@ -153,6 +154,7 @@ public class FontRenderer {
      */
     public static int getGlyphIndex(char ch) {
         if (ch == '▶' || ch == 9654) return SLOT_PLAY;
+        if (ch == '—' || ch == 0x2014) return SLOT_EM_DASH;
         if (ch >= 32 && ch < 256) return (int) ch;
 
         if (ch > 255 && WARNED_CHARS.add(ch)) {
@@ -245,7 +247,8 @@ public class FontRenderer {
 
         // 2. Populate Special Symbol Slots
         int[][] specialSlots = {
-                {SLOT_PLAY, '▶'}
+                {SLOT_PLAY, '▶'},
+                {SLOT_EM_DASH, '—'}
         };
 
         for (int[] slot : specialSlots) {
@@ -321,6 +324,8 @@ public class FontRenderer {
             int[] px = {x + 1, x + w - 1, x + 1};
             int[] py = {y + 2, y + h / 2, y + h - 2};
             g.fillPolygon(px, py, 3);
+        } else if (slot == SLOT_EM_DASH) {
+            g.fillRect(x, y + h / 2, w, Math.max(1, h / 10));
         } else {
             g.drawRect(x + 1, y + 1, w - 2, h - 2);
         }
@@ -328,9 +333,19 @@ public class FontRenderer {
 
     // --- Typography Metric Accessors ---
 
+    private static float normalizeScale(float scale) {
+        if (Float.isNaN(scale) || scale <= 0.0f) return 1.0f;
+        float clamped = Math.max(0.5f, scale);
+        float nearestInt = Math.round(clamped);
+        if (Math.abs(clamped - nearestInt) < 0.001f) {
+            return Math.max(1.0f, nearestInt);
+        }
+        return clamped;
+    }
+
     public float getAscent(float scale) {
-        int intScale = Math.max(1, Math.round(scale));
-        return (baseAscent > 0 ? baseAscent : 8.0f) * intScale;
+        float effScale = normalizeScale(scale);
+        return (baseAscent > 0 ? baseAscent : 8.0f) * effScale;
     }
 
     public float getAscent(TextStyle style) {
@@ -338,8 +353,8 @@ public class FontRenderer {
     }
 
     public float getCapHeight(float scale) {
-        int intScale = Math.max(1, Math.round(scale));
-        return (baseCapHeight > 0 ? baseCapHeight : 7.0f) * intScale;
+        float effScale = normalizeScale(scale);
+        return (baseCapHeight > 0 ? baseCapHeight : 7.0f) * effScale;
     }
 
     public float getCapHeight(TextStyle style) {
@@ -347,8 +362,8 @@ public class FontRenderer {
     }
 
     public float getLineHeight(float scale) {
-        int intScale = Math.max(1, Math.round(scale));
-        return (baseLineHeight > 0 ? baseLineHeight : 10.0f) * intScale;
+        float effScale = normalizeScale(scale);
+        return (baseLineHeight > 0 ? baseLineHeight : 10.0f) * effScale;
     }
 
     public float getLineHeight(TextStyle style) {
@@ -370,16 +385,20 @@ public class FontRenderer {
     }
 
     public float width(String text, float scale) {
+        return width(text, scale, true);
+    }
+
+    public float width(String text, float scale, boolean parseFormatting) {
         if (text == null || text.isEmpty()) return 0.0f;
 
-        int intScale = Math.max(1, Math.round(scale));
-        int totalWidth = 0;
+        float effScale = normalizeScale(scale);
+        float totalWidth = 0.0f;
 
         for (int i = 0; i < text.length(); i++) {
             char ch = text.charAt(i);
 
-            // Formatting codes (§.) do not occupy visual width
-            if (ch == '§' && i + 1 < text.length()) {
+            // Formatting codes (§.) do not occupy visual width when parsing is enabled
+            if (parseFormatting && ch == '§' && i + 1 < text.length()) {
                 i++;
                 continue;
             }
@@ -387,19 +406,23 @@ public class FontRenderer {
             // Treat supplementary surrogate pairs as single glyph fallback
             if (Character.isHighSurrogate(ch) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
                 i++;
-                totalWidth += glyphWidth[32] * intScale;
+                totalWidth += glyphWidth[32] * effScale;
                 continue;
             }
 
             int c = getGlyphIndex(ch);
-            totalWidth += glyphWidth[c] * intScale;
+            totalWidth += glyphWidth[c] * effScale;
         }
 
-        return (float) totalWidth;
+        return totalWidth;
     }
 
     public float getStringWidth(String text, float scale) {
-        return width(text, scale);
+        return width(text, scale, true);
+    }
+
+    public float getStringWidth(String text, float scale, boolean parseFormatting) {
+        return width(text, scale, parseFormatting);
     }
 
     public float getStringWidth(String text, int scale) {
@@ -443,33 +466,43 @@ public class FontRenderer {
     }
 
     public void drawString(GuiRenderer gui, String text, float x, float y, float scale, int colorHex, boolean shadow) {
-        if (text == null || text.isEmpty()) return;
+        drawString(gui, text, x, y, scale, colorHex, shadow, 1.0f);
+    }
 
-        int intScale = Math.max(1, Math.round(scale));
-        int drawX = Math.round(x);
-        int drawY = Math.round(y);
+    public void drawString(GuiRenderer gui, String text, float x, float y, float scale, int colorHex, boolean shadow, float alpha) {
+        drawString(gui, text, x, y, scale, colorHex, shadow, alpha, true);
+    }
+
+    public void drawString(GuiRenderer gui, String text, float x, float y, float scale, int colorHex, boolean shadow, float alpha, boolean parseFormatting) {
+        if (text == null || text.isEmpty()) return;
+        float clampedAlpha = Math.clamp(alpha, 0.0f, 1.0f);
+        if (clampedAlpha <= 0.001f) return;
+
+        float effScale = normalizeScale(scale);
+        float drawX = Math.round(x);
+        float drawY = Math.round(y);
 
         if (shadow) {
-            int shadowOffset = intScale;
-            renderText(gui, text, drawX + shadowOffset, drawY + shadowOffset, intScale, colorHex, true);
+            float shadowOffset = Math.max(1.0f, Math.round(effScale));
+            renderText(gui, text, drawX + shadowOffset, drawY + shadowOffset, effScale, colorHex, true, clampedAlpha, parseFormatting);
         }
 
-        renderText(gui, text, drawX, drawY, intScale, colorHex, false);
+        renderText(gui, text, drawX, drawY, effScale, colorHex, false, clampedAlpha, parseFormatting);
     }
 
     public void drawString(GuiRenderer gui, String text, float x, float y, int scale, int colorHex, boolean shadow) {
-        drawString(gui, text, x, y, (float) scale, colorHex, shadow);
+        drawString(gui, text, x, y, (float) scale, colorHex, shadow, 1.0f, true);
     }
 
-    private void renderText(GuiRenderer gui, String text, int x, int y, int intScale, int defaultColor, boolean isShadow) {
-        int curX = x;
+    private void renderText(GuiRenderer gui, String text, float x, float y, float effScale, int defaultColor, boolean isShadow, float alpha, boolean parseFormatting) {
+        float curX = x;
         int activeColor = defaultColor;
 
         for (int i = 0; i < text.length(); i++) {
             char ch = text.charAt(i);
 
-            // Handle Formatting Codes (§0-§f, §r)
-            if (ch == '§' && i + 1 < text.length()) {
+            // Handle Formatting Codes (§0-§f, §r) only when parseFormatting is enabled
+            if (parseFormatting && ch == '§' && i + 1 < text.length()) {
                 char code = Character.toLowerCase(text.charAt(i + 1));
                 if (code >= '0' && code <= '9') {
                     activeColor = COLOR_CODE_TABLE[code - '0'];
@@ -486,20 +519,20 @@ public class FontRenderer {
             if (Character.isHighSurrogate(ch) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
                 i++;
                 int c = 32;
-                int w = glyphWidth[c] * intScale;
-                int h = glyphHeight[c] * intScale;
+                float w = glyphWidth[c] * effScale;
+                float h = glyphHeight[c] * effScale;
                 int effectiveColor = isShadow ? (((activeColor & 0xFCFCFC) >> 2) | 0x111111) : activeColor;
                 float r = ((effectiveColor >> 16) & 0xFF) / 255.0f;
                 float g = ((effectiveColor >> 8) & 0xFF) / 255.0f;
                 float b = (effectiveColor & 0xFF) / 255.0f;
-                gui.drawTexturedQuad(textureId, curX, y, w, h, glyphU0[c], glyphV0[c], glyphU1[c], glyphV1[c], r, g, b, 1.0f);
+                gui.drawTexturedQuad(textureId, curX, y, w, h, glyphU0[c], glyphV0[c], glyphU1[c], glyphV1[c], r, g, b, alpha);
                 curX += w;
                 continue;
             }
 
             int c = getGlyphIndex(ch);
-            int w = glyphWidth[c] * intScale;
-            int h = glyphHeight[c] * intScale;
+            float w = glyphWidth[c] * effScale;
+            float h = glyphHeight[c] * effScale;
 
             int effectiveColor;
             if (isShadow) {
@@ -517,7 +550,7 @@ public class FontRenderer {
                     textureId,
                     curX, y, w, h,
                     glyphU0[c], glyphV0[c], glyphU1[c], glyphV1[c],
-                    r, g, b, 1.0f
+                    r, g, b, alpha
             );
 
             curX += w;
@@ -544,21 +577,31 @@ public class FontRenderer {
 
         int len = text.length();
         while (len > 0) {
+            len -= Character.charCount(text.codePointBefore(len));
             String candidate = text.substring(0, len) + ellipsis;
             if (width(candidate, scale) <= maxWidth) {
                 return candidate;
             }
-            len--;
         }
         return ellipsis;
     }
 
     /**
-     * Strips all color formatting codes (§.) from the string.
+     * Strips all formatting codes (§ followed by any single char), matching width() and renderText().
      */
     public static String stripFormatting(String text) {
-        if (text == null) return null;
-        return text.replaceAll("§[0-9a-fk-or]", "");
+        if (text == null || text.isEmpty()) return text;
+        if (text.indexOf('§') < 0) return text;
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '§' && i + 1 < text.length()) {
+                i++;
+                continue;
+            }
+            sb.append(ch);
+        }
+        return sb.toString();
     }
 
     public void cleanup() {
