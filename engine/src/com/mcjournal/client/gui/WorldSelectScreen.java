@@ -9,13 +9,18 @@ import java.util.List;
 
 /**
  * World selection screen supporting multiple UUID-isolated worlds using logical coordinates,
- * shared content column geometry, centralized input dispatch, and safe confirmation dialogs.
+ * global widgets (ListRow, Label, TextField, Button), shared content column geometry,
+ * centralized input dispatch, and safe confirmation dialogs.
  */
 public class WorldSelectScreen extends Screen {
     private List<WorldSaveManager.SavedWorld> allWorlds = new ArrayList<>();
     private WorldSaveManager.SavedWorld currentWorld;
     private String selectedWorldId = null;
     private boolean isWorldSelected = false;
+    private Label titleLabel;
+    private Label emptyTitleLabel;
+    private Label emptyHintLabel;
+    private final List<ListRow> worldRows = new ArrayList<>();
     private TextField searchField;
     private Button playBtn;
     private Button createBtn;
@@ -23,6 +28,7 @@ public class WorldSelectScreen extends Screen {
     private Button deleteBtn;
     private Button cancelBtn;
     private long lastCardClickTime = 0;
+    private boolean worldsLoadedFromCtor = false;
 
     // Cached layout geometry computed in init() and shared across render() and mouseClicked()
     private int colX;
@@ -32,11 +38,18 @@ public class WorldSelectScreen extends Screen {
     private int cardW;
     private int cardH;
     private int listBottomY;
+    private float scrollOffset = 0.0f;
+    private float maxScrollOffset = 0.0f;
+    private boolean isDraggingScrollbar = false;
     private static final int CARD_GAP = 4;
+    private static final int SCROLLBAR_WIDTH = 4;
+    private static final int SCROLLBAR_GUTTER = 2;
+    private static final float SCROLL_STEP = 28.0f;
 
     public WorldSelectScreen(MCJournalApp app) {
         super(app);
         reloadWorlds();
+        this.worldsLoadedFromCtor = true;
     }
 
     private void reloadWorlds() {
@@ -108,7 +121,24 @@ public class WorldSelectScreen extends Screen {
         boolean wasFocused = (searchField != null && focusManager.getFocusedWidget() == searchField);
 
         super.init(width, height);
-        reloadWorlds();
+        worldRows.clear();
+        if (worldsLoadedFromCtor) {
+            worldsLoadedFromCtor = false;
+        } else {
+            reloadWorlds();
+        }
+
+        // 0. Header & Empty State Labels
+        titleLabel = new Label("Select World", 0, 8, width, 20, TextStyle.TITLE, Label.Alignment.CENTER);
+        addWidget(titleLabel);
+
+        emptyTitleLabel = new Label("", 0, 0, width, 20, TextStyle.TITLE.withColor(0xcccccc), Label.Alignment.CENTER);
+        emptyTitleLabel.setVisible(false);
+        addWidget(emptyTitleLabel);
+
+        emptyHintLabel = new Label("", 0, 0, width, 10, TextStyle.CAPTION, Label.Alignment.CENTER);
+        emptyHintLabel.setVisible(false);
+        addWidget(emptyHintLabel);
 
         // 1. Search Field
         searchField = new TextField(1, 0, 0, 100, 18);
@@ -117,6 +147,11 @@ public class WorldSelectScreen extends Screen {
             searchField.setText(savedQuery);
             searchField.setCaretPosition(savedCaret);
         }
+        searchField.setOnTextChanged(text -> {
+            scrollOffset = 0.0f;
+            rebuildWorldRows();
+            updateActionButtonStates();
+        });
         addWidget(searchField);
         if (wasFocused) {
             focusManager.setFocus(searchField);
@@ -132,7 +167,7 @@ public class WorldSelectScreen extends Screen {
         addWidget(createBtn);
 
         editBtn = new Button(4, "Edit", 0, 0, 100, GuiLayout.ROW_HEIGHT, () -> {
-            if (currentWorld != null && app != null) {
+            if (isCurrentWorldVisible() && app != null) {
                 app.setScreen(new WorldEditScreen(app, currentWorld));
             }
         });
@@ -182,7 +217,6 @@ public class WorldSelectScreen extends Screen {
         if (playBtn != null) {
             playBtn.setPosition(r1[0].x(), row1Y);
             playBtn.setSize(r1[0].width(), btnH);
-            playBtn.setEnabled(isPlayable());
         }
 
         if (createBtn != null) {
@@ -195,18 +229,165 @@ public class WorldSelectScreen extends Screen {
         if (editBtn != null) {
             editBtn.setPosition(r2[0].x(), row2Y);
             editBtn.setSize(r2[0].width(), btnH);
-            editBtn.setEnabled(currentWorld != null);
         }
 
         if (deleteBtn != null) {
             deleteBtn.setPosition(r2[1].x(), row2Y);
             deleteBtn.setSize(r2[1].width(), btnH);
-            deleteBtn.setEnabled(currentWorld != null);
         }
 
         if (cancelBtn != null) {
             cancelBtn.setPosition(r2[2].x(), row2Y);
             cancelBtn.setSize(r2[2].width(), btnH);
+        }
+
+        if (titleLabel != null) {
+            titleLabel.setPosition(0, 8);
+            titleLabel.setSize(width, 20);
+        }
+        if (emptyTitleLabel != null) {
+            emptyTitleLabel.setPosition(0, height / 2 - 20);
+            emptyTitleLabel.setSize(width, 20);
+        }
+        if (emptyHintLabel != null) {
+            emptyHintLabel.setPosition(0, height / 2);
+            emptyHintLabel.setSize(width, 10);
+        }
+
+        rebuildWorldRows();
+        updateActionButtonStates();
+    }
+
+    private void updateActionButtonStates() {
+        boolean visibleSelection = isCurrentWorldVisible();
+        if (playBtn != null) {
+            playBtn.setEnabled(visibleSelection);
+        }
+        if (editBtn != null) {
+            editBtn.setEnabled(visibleSelection);
+        }
+        if (deleteBtn != null) {
+            deleteBtn.setEnabled(visibleSelection);
+        }
+    }
+
+    private boolean isCurrentWorldVisible() {
+        if (currentWorld == null || !isWorldSelected) return false;
+        if (searchField == null) return true;
+        String query = searchField.getText().trim().toLowerCase();
+        if (query.isEmpty()) return true;
+        return currentWorld.name != null && currentWorld.name.toLowerCase().contains(query);
+    }
+
+    private void updateScrollMetrics(int itemCount) {
+        int totalHeight = (itemCount <= 0) ? 0 : (itemCount * cardH + (itemCount - 1) * CARD_GAP);
+        int visibleHeight = Math.max(0, listBottomY - cardY);
+        maxScrollOffset = Math.max(0.0f, totalHeight - visibleHeight);
+        scrollOffset = Math.clamp(scrollOffset, 0.0f, maxScrollOffset);
+    }
+
+    private void updateRowPositions() {
+        int rowW = (maxScrollOffset > 0.0f) ? Math.max(40, cardW - SCROLLBAR_WIDTH - SCROLLBAR_GUTTER) : cardW;
+        for (int i = 0; i < worldRows.size(); i++) {
+            ListRow row = worldRows.get(i);
+            int y = Math.round(cardY + i * (cardH + CARD_GAP) - scrollOffset);
+            row.setPosition(cardX, y);
+            row.setSize(rowW, cardH);
+            row.setVisible(y + cardH > cardY && y < listBottomY);
+        }
+    }
+
+    private void rebuildWorldRows() {
+        for (ListRow row : worldRows) {
+            removeWidget(row);
+        }
+        worldRows.clear();
+
+        List<WorldSaveManager.SavedWorld> filtered = getFilteredWorlds();
+        updateScrollMetrics(filtered.size());
+
+        if (filtered.isEmpty()) {
+            if (emptyTitleLabel != null) {
+                emptyTitleLabel.setText(allWorlds.isEmpty() ? "No Worlds Found" : "No Matching Worlds");
+                emptyTitleLabel.setVisible(true);
+            }
+            if (emptyHintLabel != null) {
+                emptyHintLabel.setText(allWorlds.isEmpty()
+                        ? "Click 'Create New World' to begin your adventure."
+                        : "Check your search query or clear the filter.");
+                emptyHintLabel.setVisible(true);
+            }
+            return;
+        }
+
+        if (emptyTitleLabel != null) emptyTitleLabel.setVisible(false);
+        if (emptyHintLabel != null) emptyHintLabel.setVisible(false);
+
+        int rowW = (maxScrollOffset > 0.0f) ? Math.max(40, cardW - SCROLLBAR_WIDTH - SCROLLBAR_GUTTER) : cardW;
+        int idx = 0;
+        for (WorldSaveManager.SavedWorld world : filtered) {
+            int y = Math.round(cardY + idx * (cardH + CARD_GAP) - scrollOffset);
+            String worldName = world.name != null ? world.name : "World";
+            String createdDate = (world.createdAt != null && !world.createdAt.isEmpty())
+                    ? world.createdAt
+                    : "Saved";
+            String timeStr = createdDate + " · Seed: " + world.seed;
+            String modeStr = (world.isLegacy() || world.worldWidth <= 0 || world.worldDepth <= 0)
+                    ? "Legacy · Unbounded"
+                    : (world.worldWidth + " × " + world.worldDepth + " · Finite World");
+
+            final WorldSaveManager.SavedWorld rowWorld = world;
+            ListRow row = new ListRow(idx, worldName, timeStr, cardX, y, rowW, cardH, () -> onWorldRowClicked(rowWorld));
+            row.setTertiaryText(modeStr);
+            row.setSecondaryColor(0x888888);
+            row.setTertiaryColor(0xaaaaaa);
+            row.setIcon(36.0f, WorldSelectScreen::renderWorldThumbnail);
+            row.setSelected(currentWorld != null && world.worldId != null && world.worldId.equals(currentWorld.worldId) && isWorldSelected);
+            row.setVisible(y + cardH > cardY && y < listBottomY);
+
+            worldRows.add(row);
+            addWidget(row);
+            idx++;
+        }
+    }
+
+    private void onWorldRowClicked(WorldSaveManager.SavedWorld world) {
+        boolean wasSame = (currentWorld != null && world.worldId != null && world.worldId.equals(currentWorld.worldId));
+        currentWorld = world;
+        selectedWorldId = world.worldId;
+        isWorldSelected = true;
+        for (ListRow row : worldRows) {
+            row.setSelected(false);
+        }
+        List<WorldSaveManager.SavedWorld> filtered = getFilteredWorlds();
+        for (int i = 0; i < worldRows.size() && i < filtered.size(); i++) {
+            if (filtered.get(i).worldId != null && filtered.get(i).worldId.equals(selectedWorldId)) {
+                worldRows.get(i).setSelected(true);
+            }
+        }
+        updateActionButtonStates();
+        long now = System.currentTimeMillis();
+        if (wasSame && (now - lastCardClickTime) < 300) {
+            launchSelectedWorld();
+            return;
+        }
+        lastCardClickTime = now;
+    }
+
+    private static void renderWorldThumbnail(GuiRenderer gui, FontRenderer font,
+                                             float iconX, float iconY, float iconSize,
+                                             boolean isHovered, boolean isSelected) {
+        gui.drawRect(iconX, iconY, iconSize, 16, 0.45f, 0.65f, 0.92f, 1.0f);        // Sky
+        gui.drawRect(iconX, iconY + 16, iconSize, 6, 0.35f, 0.68f, 0.22f, 1.0f);    // Grass
+        gui.drawRect(iconX, iconY + 22, iconSize, 14, 0.52f, 0.36f, 0.22f, 1.0f);   // Dirt
+
+        // Mini tree
+        gui.drawRect(iconX + 16, iconY + 10, 4, 12, 0.40f, 0.26f, 0.12f, 1.0f);    // Trunk
+        gui.drawRect(iconX + 12, iconY + 4, 12, 8, 0.28f, 0.58f, 0.18f, 1.0f);     // Leaves
+
+        if (isHovered) {
+            gui.drawRect(iconX, iconY, iconSize, iconSize, 0.0f, 0.0f, 0.0f, 0.40f);
+            font.drawString(gui, "▶", iconX + 12, iconY + 8, TextStyle.TITLE);
         }
     }
 
@@ -222,11 +403,19 @@ public class WorldSelectScreen extends Screen {
     }
 
     private boolean isPlayable() {
-        if (currentWorld == null || !isWorldSelected) return false;
-        if (searchField == null) return true;
-        String query = searchField.getText().trim().toLowerCase();
-        if (query.isEmpty()) return true;
-        return currentWorld.name != null && currentWorld.name.toLowerCase().contains(query);
+        return isCurrentWorldVisible();
+    }
+
+    public float getScrollOffset() {
+        return scrollOffset;
+    }
+
+    public float getMaxScrollOffset() {
+        return maxScrollOffset;
+    }
+
+    public int getListBottomY() {
+        return listBottomY;
     }
 
     public void launchSelectedWorld() {
@@ -236,7 +425,7 @@ public class WorldSelectScreen extends Screen {
     }
 
     public void promptDeleteWorld() {
-        if (currentWorld == null) return;
+        if (!isCurrentWorldVisible()) return;
 
         final String targetId = currentWorld.worldId;
         String worldName = currentWorld.name != null ? currentWorld.name : "this world";
@@ -244,11 +433,21 @@ public class WorldSelectScreen extends Screen {
 
         ConfirmScreen confirm = new ConfirmScreen(app, "Delete World?", prompt, "Delete", "Cancel", true,
                 () -> {
-                    WorldSaveManager.deleteWorld(targetId);
-                    currentWorld = null;
-                    selectedWorldId = null;
-                    if (app != null) {
-                        app.setScreen(new WorldSelectScreen(app));
+                    try {
+                        WorldSaveManager.deleteWorld(targetId);
+                        currentWorld = null;
+                        selectedWorldId = null;
+                        if (app != null) {
+                            app.setScreen(new WorldSelectScreen(app));
+                        }
+                    } catch (Exception e) {
+                        System.err.println("[WorldSelectScreen] Failed to delete world '" + targetId + "': " + e.getMessage());
+                        if (app != null) {
+                            app.popScreen();
+                            app.pushScreen(new ConfirmScreen(app, "Delete Failed",
+                                    "Could not delete '" + worldName + "'.\n" + e.getMessage(),
+                                    "OK", "Close", true, app::popScreen, app::popScreen));
+                        }
                     }
                 },
                 () -> {
@@ -267,119 +466,154 @@ public class WorldSelectScreen extends Screen {
     }
 
     @Override
+    public void update(double mouseX, double mouseY) {
+        syncLegacyButtons();
+        boolean inListBounds = mouseX >= cardX && mouseX <= cardX + cardW && mouseY >= cardY && mouseY <= listBottomY;
+        for (Widget widget : widgets) {
+            if (widget instanceof ListRow && !inListBounds) {
+                widget.update(-1, -1);
+            } else {
+                widget.update(mouseX, mouseY);
+            }
+        }
+    }
+
+    private void renderScrollbar(GuiRenderer gui) {
+        if (maxScrollOffset <= 0.0f) return;
+        int trackX = cardX + cardW - SCROLLBAR_WIDTH;
+        int trackY = cardY;
+        int trackH = Math.max(1, listBottomY - cardY);
+        gui.drawRect(trackX, trackY, SCROLLBAR_WIDTH, trackH, 0.06f, 0.06f, 0.08f, 0.80f);
+
+        float totalH = trackH + maxScrollOffset;
+        float thumbH = Math.max(16.0f, trackH * (trackH / totalH));
+        float scrollableTrack = Math.max(1.0f, trackH - thumbH);
+        float thumbY = trackY + (scrollOffset / maxScrollOffset) * scrollableTrack;
+        gui.drawRect(trackX, thumbY, SCROLLBAR_WIDTH, thumbH, 0.55f, 0.55f, 0.62f, 0.90f);
+    }
+
+    private void updateScrollFromMouseY(double mouseY) {
+        if (maxScrollOffset <= 0.0f) return;
+        int trackH = Math.max(1, listBottomY - cardY);
+        float totalH = trackH + maxScrollOffset;
+        float thumbH = Math.max(16.0f, trackH * (trackH / totalH));
+        float scrollableTrack = Math.max(1.0f, trackH - thumbH);
+        float rel = (float) Math.clamp(mouseY - cardY - thumbH / 2.0f, 0.0, scrollableTrack);
+        scrollOffset = (rel / scrollableTrack) * maxScrollOffset;
+        updateRowPositions();
+    }
+
+    @Override
     public void render(GuiRenderer gui, FontRenderer font, double mouseX, double mouseY, float deltaTime) {
+        if (font != null) { this.font = font; }
+        syncLegacyButtons();
+
         // 1. Semi-transparent backdrop and header/footer strips
         gui.drawRect(0, 0, width, height, 0.0f, 0.0f, 0.0f, 0.40f);
         gui.drawMenuHeaderFooterStrips(width, height, 48, 56);
 
-        // 2. Header Title
-        String title = "Select World";
-        font.drawCentered(gui, title, width / 2.0f, 8, TextStyle.TITLE);
-
-        // 3. World List Cards (using cached layout geometry)
-        List<WorldSaveManager.SavedWorld> filtered = getFilteredWorlds();
-
-        if (!filtered.isEmpty()) {
-            int y = cardY;
-            for (WorldSaveManager.SavedWorld world : filtered) {
-                if (y + cardH > listBottomY) break;
-                boolean isSelected = (currentWorld != null && world.worldId != null && world.worldId.equals(currentWorld.worldId) && isWorldSelected);
-                boolean isHovered = mouseX >= cardX && mouseX <= cardX + cardW && mouseY >= y && mouseY <= y + cardH;
-
-                // Card background & border
-                if (isSelected) {
-                    gui.drawRect(cardX - 1, y - 1, cardW + 2, cardH + 2, 1.0f, 1.0f, 1.0f, 0.90f);
-                    gui.drawRect(cardX, y, cardW, cardH, 0.14f, 0.14f, 0.18f, 0.95f);
-                } else if (isHovered) {
-                    gui.drawRect(cardX, y, cardW, cardH, 0.20f, 0.20f, 0.24f, 0.85f);
-                } else {
-                    gui.drawRect(cardX, y, cardW, cardH, 0.10f, 0.10f, 0.12f, 0.75f);
-                }
-
-                // Thumbnail Icon (36x36)
-                int iconSize = 36;
-                int iconX = cardX + 8;
-                int iconY = y + 8;
-
-                gui.drawRect(iconX, iconY, iconSize, 16, 0.45f, 0.65f, 0.92f, 1.0f);        // Sky
-                gui.drawRect(iconX, iconY + 16, iconSize, 6, 0.35f, 0.68f, 0.22f, 1.0f);    // Grass
-                gui.drawRect(iconX, iconY + 22, iconSize, 14, 0.52f, 0.36f, 0.22f, 1.0f);   // Dirt
-
-                // Mini tree
-                gui.drawRect(iconX + 16, iconY + 10, 4, 12, 0.40f, 0.26f, 0.12f, 1.0f);    // Trunk
-                gui.drawRect(iconX + 12, iconY + 4, 12, 8, 0.28f, 0.58f, 0.18f, 1.0f);     // Leaves
-
-                if (isHovered) {
-                    gui.drawRect(iconX, iconY, iconSize, iconSize, 0.0f, 0.0f, 0.0f, 0.40f);
-                    font.drawString(gui, "▶", iconX + 12, iconY + 8, TextStyle.TITLE);
-                }
-
-                // Authentic metadata extracted from world
-                int textX = iconX + iconSize + 10;
-                String worldName = world.name != null ? world.name : "World";
-                font.drawString(gui, worldName, textX, y + 8, TextStyle.BODY);
-
-                String createdDate = (world.createdAt != null && !world.createdAt.isEmpty())
-                        ? world.createdAt
-                        : "Saved";
-                String timeStr = createdDate + " · Seed: " + world.seed;
-                font.drawString(gui, timeStr, textX, y + 22, TextStyle.CAPTION);
-
-                int wW = world.worldWidth > 0 ? world.worldWidth : 2500;
-                int wD = world.worldDepth > 0 ? world.worldDepth : 2500;
-                String modeStr = wW + " × " + wD + " · Finite World";
-                font.drawString(gui, modeStr, textX, y + 34, TextStyle.CAPTION.withColor(0xaaaaaa));
-
-                y += cardH + CARD_GAP;
+        // 2. Render non-row widgets (title, search, empty state, buttons)
+        for (Widget widget : widgets) {
+            if (widget.isVisible() && !(widget instanceof ListRow)) {
+                widget.render(gui, font, mouseX, mouseY, deltaTime);
             }
-        } else {
-            // Empty state
-            String emptyTitle = allWorlds.isEmpty() ? "No Worlds Found" : "No Matching Worlds";
-            font.drawCentered(gui, emptyTitle, width / 2.0f, height / 2 - 20, TextStyle.TITLE.withColor(0xcccccc));
-
-            String emptyHint = allWorlds.isEmpty()
-                    ? "Click 'Create New World' to begin your adventure."
-                    : "Check your search query or clear the filter.";
-            font.drawCentered(gui, emptyHint, width / 2.0f, height / 2, TextStyle.CAPTION);
         }
 
-        // 4. Render Action Buttons & Tooltips
-        super.render(gui, font, mouseX, mouseY, deltaTime);
+        // 3. Render scrollable ListRow world cards clipped to list viewport
+        if (!worldRows.isEmpty() && listBottomY > cardY) {
+            gui.beginScissor(cardX - 2, cardY - 1, cardW + 4, listBottomY - cardY + 2);
+            try {
+                for (ListRow row : worldRows) {
+                    if (row.isVisible()) {
+                        row.render(gui, font, mouseX, mouseY, deltaTime);
+                    }
+                }
+            } finally {
+                gui.endScissor();
+            }
+            renderScrollbar(gui);
+        }
+
+        // 4. Render tooltips on top of all widgets
+        for (Widget widget : widgets) {
+            if (widget.isVisible() && widget.isHovered()) {
+                widget.renderTooltip(gui, font, mouseX, mouseY, width, height);
+            }
+        }
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (super.mouseClicked(mouseX, mouseY, button)) {
-            return true;
-        }
+        syncLegacyButtons();
 
-        // Reuse cached geometry across filtered world cards
-        List<WorldSaveManager.SavedWorld> filtered = getFilteredWorlds();
-        int y = cardY;
-        for (WorldSaveManager.SavedWorld world : filtered) {
-            if (y + cardH > listBottomY) break;
-            if (mouseX >= cardX && mouseX <= cardX + cardW && mouseY >= y && mouseY <= y + cardH) {
-                boolean wasSame = (currentWorld != null && world.worldId != null && world.worldId.equals(currentWorld.worldId));
-                currentWorld = world;
-                selectedWorldId = world.worldId;
-                isWorldSelected = true;
-                long now = System.currentTimeMillis();
-                if (button == 0 && wasSame && (now - lastCardClickTime) < 300) {
-                    launchSelectedWorld();
-                    return true;
-                }
-                lastCardClickTime = now;
+        if (button == 0 && maxScrollOffset > 0.0f) {
+            int trackX = cardX + cardW - SCROLLBAR_WIDTH;
+            if (mouseX >= trackX && mouseX <= trackX + SCROLLBAR_WIDTH && mouseY >= cardY && mouseY <= listBottomY) {
+                isDraggingScrollbar = true;
+                updateScrollFromMouseY(mouseY);
                 return true;
             }
-            y += cardH + CARD_GAP;
         }
-        return false;
+
+        boolean inListBounds = mouseX >= cardX && mouseX <= cardX + cardW && mouseY >= cardY && mouseY <= listBottomY;
+        if (!inListBounds) {
+            // Skip clipped ListRows when clicking outside the list viewport
+            List<Widget> nonRowWidgets = new ArrayList<>();
+            for (Widget w : widgets) {
+                if (!(w instanceof ListRow)) nonRowWidgets.add(w);
+            }
+            focusManager.handleClick(nonRowWidgets, mouseX, mouseY);
+            for (int i = nonRowWidgets.size() - 1; i >= 0; i--) {
+                Widget widget = nonRowWidgets.get(i);
+                if (widget.isVisible() && widget.isEnabled() && widget.isMouseOver(mouseX, mouseY)) {
+                    if (widget.mouseClicked(mouseX, mouseY, button)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (button == 0 && isDraggingScrollbar) {
+            isDraggingScrollbar = false;
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (button == 0 && isDraggingScrollbar) {
+            updateScrollFromMouseY(mouseY);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollDelta) {
+        if (maxScrollOffset > 0.0f && mouseX >= cardX && mouseX <= cardX + cardW && mouseY >= cardY && mouseY <= listBottomY) {
+            scrollOffset = Math.clamp(scrollOffset - (float) (scrollDelta * SCROLL_STEP), 0.0f, maxScrollOffset);
+            updateRowPositions();
+            return true;
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollDelta);
     }
 
     @Override
     public void keyPressed(int keyCode, int scanCode, int action, int mods) {
         if (action == GLFW.GLFW_PRESS || action == GLFW.GLFW_REPEAT) {
             if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                Widget focused = focusManager.getFocusedWidget();
+                if (focused instanceof Button || focused instanceof ListRow) {
+                    super.keyPressed(keyCode, scanCode, action, mods);
+                    return;
+                }
                 if (isPlayable()) {
                     launchSelectedWorld();
                     return;
