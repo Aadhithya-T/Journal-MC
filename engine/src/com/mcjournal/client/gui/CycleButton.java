@@ -83,13 +83,19 @@ public class CycleButton<T> extends Widget {
         }
 
         String label = getDisplayString();
-        float maxAllowedW = width - 14.0f;
+        float maxAllowedW = Math.max(0.0f, width - 14.0f);
         float desiredScale = height >= 38 ? 2.0f : 1.0f;
-        float textW = font.getStringWidth(label, desiredScale);
         float scale = desiredScale;
-        if (textW > maxAllowedW && textW > 0) {
-            scale = Math.max(1.0f, desiredScale * (maxAllowedW / textW));
-            textW = font.getStringWidth(label, scale);
+        float textW = font.getStringWidth(label, scale);
+        if (textW > maxAllowedW) {
+            if (desiredScale > 1.0f) {
+                scale = 1.0f;
+                textW = font.getStringWidth(label, scale);
+            }
+            if (textW > maxAllowedW) {
+                label = font.ellipsize(label, maxAllowedW, scale);
+                textW = font.getStringWidth(label, scale);
+            }
         }
 
         float textX = Math.round(x + (width - textW) / 2.0f);
@@ -102,11 +108,17 @@ public class CycleButton<T> extends Widget {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        return mouseClicked(mouseX, mouseY, button, 0);
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button, int mods) {
         if (!isEnabled || !isHovered) return false;
 
+        boolean isShift = (mods & GLFW.GLFW_MOD_SHIFT) != 0;
         if (button == 0) {
-            // Left click: forward cycle
-            cycle(1);
+            // Left click: forward cycle (Shift+Left click: reverse cycle)
+            cycle(isShift ? -1 : 1);
             return true;
         } else if (button == 1) {
             // Right click: reverse cycle
