@@ -13,6 +13,9 @@ import static org.lwjgl.system.MemoryStack.*;
 import static org.lwjgl.system.MemoryUtil.*;
 
 public class Window {
+    public static final int MIN_WINDOW_WIDTH = 420;
+    public static final int MIN_WINDOW_HEIGHT = 240;
+
     private long handle;
     private int windowWidth;
     private int windowHeight;
@@ -50,6 +53,7 @@ public class Window {
         if (handle == NULL) {
             throw new RuntimeException("Failed to create the GLFW window");
         }
+        glfwSetWindowSizeLimits(handle, MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, GLFW_DONT_CARE, GLFW_DONT_CARE);
 
         glfwSetWindowSizeCallback(handle, (window, w, h) -> {
             this.windowWidth = Math.max(1, w);
