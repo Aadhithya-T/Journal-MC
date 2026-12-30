@@ -71,10 +71,19 @@ public class Slider extends Widget {
         if (!isEnabled || width <= 0) return;
         double knobWidth = 8.0;
         double trackWidth = width - knobWidth;
+        if (trackWidth <= 0.0) return;
         double relX = Math.clamp(mouseX - (x + knobWidth / 2.0), 0.0, trackWidth);
         double ratio = relX / trackWidth;
         double targetVal = min + ratio * (max - min);
         setValue(targetVal, true);
+    }
+
+    @Override
+    public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        if (!enabled) {
+            isDragging = false;
+        }
     }
 
     @Override
