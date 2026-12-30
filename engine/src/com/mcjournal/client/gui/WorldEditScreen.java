@@ -10,10 +10,18 @@ import org.lwjgl.glfw.GLFW;
  */
 public class WorldEditScreen extends Screen {
     private final WorldSaveManager.SavedWorld world;
+    private Label titleLabel;
+    private Label nameLabel;
+    private Label validationErrorLabel;
+    private Panel infoCard;
+    private Label modeLine;
+    private Label seedLine;
+    private Label boundsLine;
     private TextField nameField;
     private Button saveBtn;
     private Button deleteBtn;
     private Button cancelBtn;
+    private String validationError = null;
 
     private int formX;
     private int formW;
@@ -43,6 +51,10 @@ public class WorldEditScreen extends Screen {
         return (nameField != null) ? nameField.getText() : (world != null ? world.name : "New Adventure");
     }
 
+    public String getValidationError() {
+        return validationError;
+    }
+
     public int getFormX() { return formX; }
     public int getFormW() { return formW; }
     public int getNameLabelY() { return nameLabelY; }
@@ -57,6 +69,42 @@ public class WorldEditScreen extends Screen {
 
         super.init(width, height);
 
+        // 0. Header, Label & World Info Card Panel
+        titleLabel = new Label("Edit World", 0, GuiLayout.TITLE_Y, width, 20, TextStyle.TITLE, Label.Alignment.CENTER);
+        addWidget(titleLabel);
+
+        nameLabel = new Label("World Name", 0, 0, 100, 10, TextStyle.BODY.withColor(0xaaaaaa), Label.Alignment.LEFT);
+        addWidget(nameLabel);
+
+        infoCard = new Panel(0, 0, 100, 48);
+        if (world != null) {
+            String biome = world.biome != null ? world.biome : "Multi-Biome";
+            String createdDate = (world.createdAt != null && !world.createdAt.isEmpty()) ? world.createdAt : "Saved";
+            String boundsText = (world.isLegacy() || world.worldWidth <= 0 || world.worldDepth <= 0)
+                    ? "Bounds: Legacy (Unbounded)"
+                    : ("Bounds: " + world.worldWidth + " × " + world.worldDepth + " × " + (world.worldHeight > 0 ? world.worldHeight : 256) + " (Finite)");
+
+            modeLine = new Label("Biome: " + biome + " (Exploration)", 0, 0, 100, 10, TextStyle.BODY, Label.Alignment.LEFT);
+            modeLine.setEllipsize(true);
+            seedLine = new Label("Seed: " + world.seed + " · Created: " + createdDate, 0, 0, 100, 10, TextStyle.CAPTION, Label.Alignment.LEFT);
+            seedLine.setEllipsize(true);
+            boundsLine = new Label(boundsText, 0, 0, 100, 10, TextStyle.CAPTION.withColor(0x777777), Label.Alignment.LEFT);
+            boundsLine.setEllipsize(true);
+            infoCard.addLabel(modeLine);
+            infoCard.addLabel(seedLine);
+            infoCard.addLabel(boundsLine);
+        } else {
+            infoCard.setVisible(false);
+        }
+        addWidget(infoCard);
+
+        validationErrorLabel = new Label("", 0, 0, width, 12, TextStyle.BODY.withColor(0xff4444), Label.Alignment.CENTER);
+        validationErrorLabel.setVisible(validationError != null);
+        if (validationError != null) {
+            validationErrorLabel.setText(validationError);
+        }
+        addWidget(validationErrorLabel);
+
         // 1. World Name TextField
         nameField = new TextField(1, 0, 0, 100, GuiLayout.ROW_HEIGHT);
         nameField.setPlaceholder("Enter world name...");
@@ -66,6 +114,14 @@ public class WorldEditScreen extends Screen {
         if (savedName != null) {
             nameField.setCaretPosition(savedCaret);
         }
+        nameField.setOnTextChanged(text -> {
+            if (validationError != null && !text.trim().isEmpty()) {
+                validationError = null;
+                if (validationErrorLabel != null) {
+                    validationErrorLabel.setVisible(false);
+                }
+            }
+        });
         nameField.setOnEnterPressed(this::saveAndExit);
         addWidget(nameField);
         if (wasFocused || savedName == null) {
@@ -127,6 +183,36 @@ public class WorldEditScreen extends Screen {
             cancelBtn.setPosition(slots[2].x(), btnY);
             cancelBtn.setSize(slots[2].width(), btnH);
         }
+
+        if (titleLabel != null) {
+            titleLabel.setPosition(0, GuiLayout.TITLE_Y);
+            titleLabel.setSize(width, 20);
+        }
+        if (nameLabel != null) {
+            nameLabel.setPosition(formX, nameLabelY);
+            nameLabel.setSize(100, 10);
+        }
+        if (infoCard != null) {
+            infoCard.setPosition(formX, cardY);
+            infoCard.setSize(formW, cardH);
+            int cardTextW = Math.max(20, formW - 16);
+            if (modeLine != null) {
+                modeLine.setPosition(formX + 8, cardY + padY);
+                modeLine.setSize(cardTextW, bodyH);
+            }
+            if (seedLine != null) {
+                seedLine.setPosition(formX + 8, cardY + padY + bodyH + 4);
+                seedLine.setSize(cardTextW, capH);
+            }
+            if (boundsLine != null) {
+                boundsLine.setPosition(formX + 8, cardY + padY + bodyH + 4 + capH + 4);
+                boundsLine.setSize(cardTextW, capH);
+            }
+        }
+        if (validationErrorLabel != null) {
+            validationErrorLabel.setPosition(0, cardY + cardH + 8);
+            validationErrorLabel.setSize(width, bodyH);
+        }
     }
 
     @Override
@@ -142,10 +228,28 @@ public class WorldEditScreen extends Screen {
 
     public void saveAndExit() {
         String enteredName = (nameField != null) ? nameField.getText().trim() : "";
-        String finalName = enteredName.isEmpty() ? "New Adventure" : enteredName;
+        if (enteredName.isEmpty()) {
+            validationError = "World name cannot be empty!";
+            if (validationErrorLabel != null) {
+                validationErrorLabel.setText(validationError);
+                validationErrorLabel.setVisible(true);
+            }
+            return;
+        }
+        String finalName = enteredName;
         if (world != null && world.worldId != null && !world.worldId.isBlank()) {
-            WorldSaveManager.renameWorld(world.worldId, finalName);
-            world.name = finalName;
+            try {
+                WorldSaveManager.renameWorld(world.worldId, finalName);
+                world.name = finalName;
+            } catch (Exception e) {
+                System.err.println("[WorldEditScreen] Failed to rename world '" + world.worldId + "': " + e.getMessage());
+                if (app != null) {
+                    app.pushScreen(new ConfirmScreen(app, "Save Failed",
+                            "Could not rename world.\n" + e.getMessage(),
+                            "OK", "Close", true, app::popScreen, app::popScreen));
+                }
+                return;
+            }
         }
         if (app != null) {
             app.setScreen(new WorldSelectScreen(app));
@@ -159,11 +263,21 @@ public class WorldEditScreen extends Screen {
 
         ConfirmScreen confirm = new ConfirmScreen(app, "Delete World?", msg, "Delete", "Cancel", true,
                 () -> {
-                    if (targetId != null && !targetId.isBlank()) {
-                        WorldSaveManager.deleteWorld(targetId);
-                    }
-                    if (app != null) {
-                        app.setScreen(new WorldSelectScreen(app));
+                    try {
+                        if (targetId != null && !targetId.isBlank()) {
+                            WorldSaveManager.deleteWorld(targetId);
+                        }
+                        if (app != null) {
+                            app.setScreen(new WorldSelectScreen(app));
+                        }
+                    } catch (Exception e) {
+                        System.err.println("[WorldEditScreen] Failed to delete world '" + targetId + "': " + e.getMessage());
+                        if (app != null) {
+                            app.popScreen();
+                            app.pushScreen(new ConfirmScreen(app, "Delete Failed",
+                                    "Could not delete '" + targetName + "'.\n" + e.getMessage(),
+                                    "OK", "Close", true, app::popScreen, app::popScreen));
+                        }
                     }
                 },
                 () -> {
@@ -189,36 +303,7 @@ public class WorldEditScreen extends Screen {
         gui.drawRect(0, 0, width, height, 0.0f, 0.0f, 0.0f, 0.45f);
         gui.drawMenuHeaderFooterStrips(width, height, 32, 42);
 
-        // 2. Header Title
-        font.drawCentered(gui, "Edit World", width / 2.0f, GuiLayout.TITLE_Y, TextStyle.TITLE);
-
-        // 3. Section Label
-        font.drawString(gui, "World Name", formX, nameLabelY, TextStyle.BODY.withColor(0xaaaaaa));
-
-        // 4. World Info Card
-        if (world != null) {
-            int padY = 6;
-            int bodyH = Math.round(font.getLineHeight(TextStyle.BODY));
-            int capH = Math.round(font.getLineHeight(TextStyle.CAPTION));
-
-            gui.drawBevelBox(formX, cardY, formW, cardH, 0x18181c, 0x484852, 0x202024);
-
-            String biome = world.biome != null ? world.biome : "Multi-Biome";
-            String modeStr = "Biome: " + biome + " (Exploration)";
-            font.drawString(gui, modeStr, formX + 8, cardY + padY, TextStyle.BODY);
-
-            String createdDate = (world.createdAt != null && !world.createdAt.isEmpty()) ? world.createdAt : "Saved";
-            String seedStr = "Seed: " + world.seed + " · Created: " + createdDate;
-            font.drawString(gui, seedStr, formX + 8, cardY + padY + bodyH + 4, TextStyle.CAPTION);
-
-            int wW = world.worldWidth > 0 ? world.worldWidth : 2500;
-            int wD = world.worldDepth > 0 ? world.worldDepth : 2500;
-            int wH = world.worldHeight > 0 ? world.worldHeight : 256;
-            String boundsStr = "Bounds: " + wW + " × " + wD + " × " + wH + " (Finite)";
-            font.drawString(gui, boundsStr, formX + 8, cardY + padY + bodyH + 4 + capH + 4, TextStyle.CAPTION.withColor(0x777777));
-        }
-
-        // 5. Render Widgets & Tooltips
+        // 2. Render global widgets (titleLabel, nameLabel, infoCard Panel, nameField, Buttons, tooltips)
         super.render(gui, font, mouseX, mouseY, deltaTime);
     }
 
