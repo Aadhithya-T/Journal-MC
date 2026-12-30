@@ -10,8 +10,9 @@ import java.util.function.Consumer;
 /**
  * Modal confirmation dialog widget screen.
  * Used for irreversible actions such as world deletion, quitting without saving, etc.
- * Supports logical coordinates, keyboard navigation (Enter = Confirm, Escape = Cancel),
- * multi-line prompt messages, and optional danger styling.
+ * Supports logical coordinates, keyboard navigation (Enter activates the focused button,
+ * which defaults to Cancel in danger mode; Escape cancels), multi-line prompt messages,
+ * and danger styling.
  */
 public class ConfirmScreen extends Screen {
     private final String title;
@@ -21,6 +22,8 @@ public class ConfirmScreen extends Screen {
     private final boolean dangerMode;
     private final Runnable onConfirm;
     private final Runnable onCancel;
+    private Label titleLabel;
+    private Panel messageCard;
     private Button confirmBtn;
     private Button cancelBtn;
 
@@ -78,6 +81,12 @@ public class ConfirmScreen extends Screen {
     public void init(int width, int height) {
         super.init(width, height);
 
+        messageCard = new Panel(0, 0, 300, 48);
+        addWidget(messageCard);
+
+        titleLabel = new Label(title, 0, GuiLayout.TITLE_Y, width, 20, TextStyle.TITLE, Label.Alignment.CENTER);
+        addWidget(titleLabel);
+
         confirmBtn = new Button(1, confirmText, 0, 0, 100, GuiLayout.ROW_HEIGHT, this::handleConfirm);
         addWidget(confirmBtn);
 
@@ -99,6 +108,20 @@ public class ConfirmScreen extends Screen {
         int btnH = GuiLayout.ROW_HEIGHT;
         int btnY = height - GuiLayout.BOTTOM_MARGIN;
         GuiLayout.ButtonSlot[] slots = GuiLayout.distributeRow(col.x, col.width, 2, 8);
+
+        if (titleLabel != null) {
+            titleLabel.setPosition(0, GuiLayout.TITLE_Y);
+            titleLabel.setSize(width, 20);
+        }
+
+        if (messageCard != null) {
+            int cardW = Math.min(Math.max(120, width - 24), 300);
+            int cardH = Math.min(48, Math.max(24, height - 88));
+            int cardX = (width - cardW) / 2;
+            int cardY = 36 + Math.max(4, (height - 80 - cardH) / 2);
+            messageCard.setPosition(cardX, cardY);
+            messageCard.setSize(cardW, cardH);
+        }
 
         if (confirmBtn != null) {
             confirmBtn.setPosition(slots[0].x(), btnY);
@@ -138,26 +161,75 @@ public class ConfirmScreen extends Screen {
         }
     }
 
-    private List<String> getWrappedLines(FontRenderer font, float maxLineWidth) {
-        List<String> wrapped = new ArrayList<>();
-        if (message == null || message.isEmpty()) return wrapped;
-        String[] rawLines = message.split("\n", -1);
-        for (String raw : rawLines) {
-            String trimmed = raw.trim();
+    private record StyledLine(String text, TextStyle style) {}
+
+    private List<String> breakLongWord(String word, FontRenderer font, float maxLineWidth) {
+        List<String> chunks = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        int i = 0;
+        while (i < word.length()) {
+            int next = word.offsetByCodePoints(i, 1);
+            String ch = word.substring(i, next);
+            String test = current + ch;
+            float testW = font != null ? font.getStringWidth(test, 1.0f) : (test.length() * 6.0f);
+            if (current.length() > 0 && testW > maxLineWidth) {
+                chunks.add(current.toString());
+                current = new StringBuilder(ch);
+            } else {
+                current.append(ch);
+            }
+            i = next;
+        }
+        if (current.length() > 0) {
+            chunks.add(current.toString());
+        }
+        return chunks;
+    }
+
+    private List<StyledLine> getStyledWrappedLines(FontRenderer font, float maxLineWidth) {
+        List<StyledLine> result = new ArrayList<>();
+        if (message == null || message.isEmpty()) return result;
+
+        String[] paragraphs = message.split("\n", -1);
+        for (int p = 0; p < paragraphs.length; p++) {
+            String trimmed = paragraphs[p].trim();
             if (trimmed.isEmpty()) {
-                wrapped.add("");
+                result.add(new StyledLine("", TextStyle.BODY));
                 continue;
             }
+
+            String lower = trimmed.toLowerCase();
+            TextStyle style;
+            if (trimmed.startsWith("'")) {
+                style = TextStyle.BODY.withColor(0xffe066);
+            } else if (lower.contains("undone") || lower.contains("erase") || lower.contains("warning")
+                    || lower.contains("cannot") || lower.contains("could not") || lower.contains("failed")) {
+                style = TextStyle.CAPTION.withColor(dangerMode ? 0xff7777 : 0xaaaaaa);
+            } else if (p == 0) {
+                style = TextStyle.BODY;
+            } else {
+                style = TextStyle.BODY.withColor(0xdddddd);
+            }
+
             float w = font != null ? font.getStringWidth(trimmed, 1.0f) : (trimmed.length() * 6.0f);
             if (w <= maxLineWidth) {
-                wrapped.add(trimmed);
+                result.add(new StyledLine(trimmed, style));
                 continue;
             }
-            // Word wrap at natural word boundaries
+
             String[] words = trimmed.split(" ");
             StringBuilder sb = new StringBuilder();
             for (String word : words) {
-                if (sb.length() == 0) {
+                float wordW = font != null ? font.getStringWidth(word, 1.0f) : (word.length() * 6.0f);
+                if (wordW > maxLineWidth) {
+                    if (sb.length() > 0) {
+                        result.add(new StyledLine(sb.toString(), style));
+                        sb = new StringBuilder();
+                    }
+                    for (String part : breakLongWord(word, font, maxLineWidth)) {
+                        result.add(new StyledLine(part, style));
+                    }
+                } else if (sb.length() == 0) {
                     sb.append(word);
                 } else {
                     String test = sb + " " + word;
@@ -165,16 +237,16 @@ public class ConfirmScreen extends Screen {
                     if (testW <= maxLineWidth) {
                         sb.append(" ").append(word);
                     } else {
-                        wrapped.add(sb.toString());
+                        result.add(new StyledLine(sb.toString(), style));
                         sb = new StringBuilder(word);
                     }
                 }
             }
             if (sb.length() > 0) {
-                wrapped.add(sb.toString());
+                result.add(new StyledLine(sb.toString(), style));
             }
         }
-        return wrapped;
+        return result;
     }
 
     @Override
@@ -183,54 +255,54 @@ public class ConfirmScreen extends Screen {
         gui.drawRect(0, 0, width, height, 0.0f, 0.0f, 0.0f, 0.45f);
         gui.drawMenuHeaderFooterStrips(width, height, 36, 44);
 
-        // 2. Header Title
-        font.drawCentered(gui, title, width / 2.0f, GuiLayout.TITLE_Y, TextStyle.TITLE);
+        // 2. Sync dynamic wrapped lines & messageCard Panel geometry (clamped to content region)
+        if (messageCard != null) {
+            int padX = 24;
+            int padY = 12;
+            int lineGap = 6;
+            int bodyH = (int) Math.round(font.getLineHeight(TextStyle.BODY));
+            float maxAllowedTextW = Math.max(120.0f, Math.min(360.0f, width - 24 - padX * 2));
+            List<StyledLine> lines = getStyledWrappedLines(font, maxAllowedTextW);
 
-        // 3. Compute dynamic wrapped lines & card geometry
-        float maxAllowedTextW = Math.max(260.0f, width - 64.0f);
-        List<String> lines = getWrappedLines(font, Math.min(360.0f, maxAllowedTextW));
-
-        float maxLineW = 0.0f;
-        for (String line : lines) {
-            if (!line.isEmpty()) {
-                maxLineW = Math.max(maxLineW, font.getStringWidth(line, 1.0f));
+            int maxCardH = Math.max(padY * 2 + bodyH, height - 88);
+            int maxLines = Math.max(1, (maxCardH - padY * 2 + lineGap) / (bodyH + lineGap));
+            if (lines.size() > maxLines) {
+                List<StyledLine> truncated = new ArrayList<>(lines.subList(0, maxLines));
+                StyledLine last = truncated.get(maxLines - 1);
+                String ellipsized = font.ellipsize(last.text() + "...", maxAllowedTextW, 1.0f);
+                truncated.set(maxLines - 1, new StyledLine(ellipsized, last.style()));
+                lines = truncated;
             }
-        }
 
-        int padX = 24;
-        int cardW = Math.min(width - 24, Math.max(300, (int) Math.ceil(maxLineW) + padX * 2));
-        int cardX = (width - cardW) / 2;
-
-        int bodyH = (int) Math.round(font.getLineHeight(TextStyle.BODY));
-        int padY = 12;
-        int lineGap = 6;
-        int cardH = padY * 2 + lines.size() * bodyH + Math.max(0, lines.size() - 1) * lineGap;
-        int cardY = 36 + Math.max(8, (height - 80 - cardH) / 2);
-
-        gui.drawBevelBox(cardX, cardY, cardW, cardH, 0x18181c, 0x484852, 0x202024);
-
-        // 4. Message Lines
-        int textY = cardY + padY;
-        for (int i = 0; i < lines.size(); i++) {
-            String line = lines.get(i);
-            if (!line.isEmpty()) {
-                if (line.startsWith("'") && (line.endsWith("'") || line.endsWith("'?") || line.contains("'"))) {
-                    // Highlighted world / target entity name in soft gold
-                    font.drawCentered(gui, line, width / 2.0f, textY, TextStyle.BODY.withColor(0xffe066));
-                } else if (i == 0) {
-                    // Primary prompt / question in clean white
-                    font.drawCentered(gui, line, width / 2.0f, textY, TextStyle.BODY);
-                } else if (line.toLowerCase().contains("undone") || line.toLowerCase().contains("erase") || dangerMode) {
-                    // Warning / consequence details in soft danger red
-                    font.drawCentered(gui, line, width / 2.0f, textY, TextStyle.CAPTION.withColor(dangerMode ? 0xff7777 : 0xaaaaaa));
-                } else {
-                    font.drawCentered(gui, line, width / 2.0f, textY, TextStyle.BODY.withColor(0xdddddd));
+            float maxLineW = 0.0f;
+            for (StyledLine line : lines) {
+                if (!line.text().isEmpty()) {
+                    maxLineW = Math.max(maxLineW, font.getStringWidth(line.text(), 1.0f));
                 }
             }
-            textY += bodyH + lineGap;
+
+            int cardW = Math.min(width - 24, Math.max(300, (int) Math.ceil(maxLineW) + padX * 2));
+            int cardX = (width - cardW) / 2;
+            int cardH = padY * 2 + lines.size() * bodyH + Math.max(0, lines.size() - 1) * lineGap;
+            int cardY = 36 + Math.max(4, (height - 80 - cardH) / 2);
+
+            messageCard.setPosition(cardX, cardY);
+            messageCard.setSize(cardW, cardH);
+            messageCard.clearLabels();
+
+            int textY = cardY + padY;
+            float innerW = Math.max(20.0f, cardW - 16.0f);
+            for (StyledLine line : lines) {
+                if (!line.text().isEmpty()) {
+                    Label lbl = new Label(line.text(), cardX + 8, textY, innerW, bodyH, line.style(), Label.Alignment.CENTER);
+                    lbl.setEllipsize(true);
+                    messageCard.addLabel(lbl);
+                }
+                textY += bodyH + lineGap;
+            }
         }
 
-        // 5. Render Buttons and Tooltips
+        // 3. Render global widgets (messageCard Panel, titleLabel, Buttons, tooltips)
         super.render(gui, font, mouseX, mouseY, deltaTime);
     }
 
