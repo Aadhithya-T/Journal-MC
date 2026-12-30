@@ -63,15 +63,19 @@ public class GuiPhase3VerificationTest {
         assert confirm.getMessage().contains("This cannot be undone!");
 
         confirm.init(320, 240);
-        assert confirm.getWidgets().size() == 2 : "Must have 2 action buttons";
+        java.util.List<Button> confirmButtons = confirm.getWidgets().stream()
+                .filter(w -> w instanceof Button)
+                .map(w -> (Button) w)
+                .toList();
+        assert confirmButtons.size() == 2 : "Must have 2 action buttons";
 
         // Test Confirm via Button
-        Button confirmBtn = (Button) confirm.getWidgets().get(0);
+        Button confirmBtn = confirmButtons.get(0);
         confirmBtn.activate();
         assert confirmed.get() : "Confirm button must trigger onConfirm callback";
 
         // Test Cancel via Button
-        Button cancelBtn = (Button) confirm.getWidgets().get(1);
+        Button cancelBtn = confirmButtons.get(1);
         cancelBtn.activate();
         assert cancelled.get() : "Cancel button must trigger onCancel callback";
 
@@ -89,8 +93,12 @@ public class GuiPhase3VerificationTest {
         ConfirmScreen dangerConfirm = new ConfirmScreen(null, "Delete World?", "Permanently delete?",
                 "Delete", "Cancel", true, null, null);
         dangerConfirm.init(320, 240);
+        java.util.List<Button> dangerButtons = dangerConfirm.getWidgets().stream()
+                .filter(w -> w instanceof Button)
+                .map(w -> (Button) w)
+                .toList();
         assert dangerConfirm.isDangerMode() : "Must report dangerMode = true";
-        assert dangerConfirm.getFocusedWidget() == dangerConfirm.getWidgets().get(1) :
+        assert dangerConfirm.getFocusedWidget() == dangerButtons.get(1) :
                 "Danger mode must focus Cancel button by default for safety";
 
         System.out.println("PASSED");
@@ -206,19 +214,26 @@ public class GuiPhase3VerificationTest {
         assert escape.usesLogicalCoordinates() : "EscapeMenuScreen must use logical coordinates";
 
         escape.init(320, 240);
-        assert escape.getWidgets().size() == 4 : "Must have 4 buttons (Resume, Journal, Options, Save & Quit)";
+        java.util.List<Button> escapeButtons = escape.getWidgets().stream()
+                .filter(w -> w instanceof Button)
+                .map(w -> (Button) w)
+                .toList();
+        assert escapeButtons.size() == 5 : "Must have 5 buttons (Resume, Journal, Options, Save & Quit to Worlds, Save & Quit to Title)";
 
-        Button resumeBtn = (Button) escape.getWidgets().get(0);
+        Button resumeBtn = escapeButtons.get(0);
         assert resumeBtn.getText().equals("Back to Game");
 
-        Button journalBtn = (Button) escape.getWidgets().get(1);
+        Button journalBtn = escapeButtons.get(1);
         assert journalBtn.getText().equals("Journal & Stats");
 
-        Button optionsBtn = (Button) escape.getWidgets().get(2);
+        Button optionsBtn = escapeButtons.get(2);
         assert optionsBtn.getText().equals("Options...");
 
-        Button quitBtn = (Button) escape.getWidgets().get(3);
+        Button quitBtn = escapeButtons.get(3);
         assert quitBtn.getText().equals("Save and Quit to Worlds");
+
+        Button quitTitleBtn = escapeButtons.get(4);
+        assert quitTitleBtn.getText().equals("Save and Quit to Title");
 
         System.out.println("PASSED");
     }
@@ -235,10 +250,20 @@ public class GuiPhase3VerificationTest {
         assert statsScreen.getParentScreen() == title : "Must track parent screen";
 
         statsScreen.init(320, 240);
-        assert statsScreen.getWidgets().size() == 1 : "Must have Back button";
-
-        Button backBtn = (Button) statsScreen.getWidgets().get(0);
+        long panelCount = statsScreen.getWidgets().stream().filter(w -> w instanceof Panel).count();
+        assert panelCount == 3 : "Must have 3 Panel cards";
+        Button backBtn = statsScreen.getWidgets().stream()
+                .filter(w -> w instanceof Button b && b.getText().equals("Back"))
+                .map(w -> (Button) w)
+                .findFirst().orElse(null);
+        assert backBtn != null : "Must have Back button";
         assert backBtn.getText().equals("Back");
+        long tabBtnCount = statsScreen.getWidgets().stream()
+                .filter(w -> w instanceof Button b &&
+                        (b.getText().equals("Overview") || b.getText().equals("Entries")
+                                || b.getText().equals("Landmarks") || b.getText().equals("Fauna")))
+                .count();
+        assert tabBtnCount == 4 : "Must have 4 journal tab buttons, got: " + tabBtnCount;
 
         // Verify 24,000 tick solar cycle math
         double mockTicks = 72000.0; // Exactly 3 full days
@@ -258,7 +283,9 @@ public class GuiPhase3VerificationTest {
         assert options.usesLogicalCoordinates() : "OptionsScreen must use logical coordinates";
 
         options.init(320, 240);
-        assert options.getWidgets().size() == 7 : "Must have 6 setting buttons + 1 Done button";
+        long cycleCount = options.getWidgets().stream().filter(w -> w instanceof CycleButton<?>).count();
+        assert cycleCount == 11 : "Must have 11 CycleButton setting widgets, got: " + cycleCount;
+        assert options.getWidgets().stream().anyMatch(w -> w instanceof Panel) : "Must have controls Panel card";
 
         Button doneBtn = (Button) options.getWidgets().stream()
                 .filter(w -> w instanceof Button b && b.getText().equals("Done"))
@@ -280,15 +307,19 @@ public class GuiPhase3VerificationTest {
         assert !title.getCurrentSplash().isEmpty() : "Must have non-empty splash text";
 
         title.init(320, 240);
-        assert title.getWidgets().size() == 3 : "Must have Singleplayer, Options, and Quit buttons";
+        java.util.List<Button> titleButtons = title.getWidgets().stream()
+                .filter(w -> w instanceof Button)
+                .map(w -> (Button) w)
+                .toList();
+        assert titleButtons.size() == 3 : "Must have Singleplayer, Options, and Quit buttons";
 
-        Button spBtn = (Button) title.getWidgets().get(0);
+        Button spBtn = titleButtons.get(0);
         assert spBtn.getText().equals("Singleplayer");
 
-        Button optBtn = (Button) title.getWidgets().get(1);
+        Button optBtn = titleButtons.get(1);
         assert optBtn.getText().equals("Options...");
 
-        Button quitBtn = (Button) title.getWidgets().get(2);
+        Button quitBtn = titleButtons.get(2);
         assert quitBtn.getText().equals("Quit Game");
 
         System.out.println("PASSED");

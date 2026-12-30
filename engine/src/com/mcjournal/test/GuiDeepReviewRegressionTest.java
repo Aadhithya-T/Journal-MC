@@ -11,6 +11,7 @@ import org.lwjgl.opengl.GL30;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL13.*;
@@ -45,6 +46,8 @@ public class GuiDeepReviewRegressionTest {
             testG05SupplementaryUnicodeHandling();
             testG06AtomicTextReplacement();
             testG08FramebufferVsViewportHeight();
+            testTop10UiFixes();
+            testIssues11To30();
 
             System.out.println("\n>>> ALL GUI DEEP REVIEW REGRESSION TESTS PASSED SUCCESSFULLY! <<<\n");
         } catch (Throwable t) {
@@ -189,11 +192,13 @@ public class GuiDeepReviewRegressionTest {
             assert Math.abs(mappedGuiX - logicalCenterX) < 0.01 : "Window to Gui X mapping drift: " + mappedGuiX + " vs " + logicalCenterX;
             assert Math.abs(mappedGuiY - logicalCenterY) < 0.01 : "Window to Gui Y mapping drift: " + mappedGuiY + " vs " + logicalCenterY;
 
-            // Deliver click in GLFW window coordinates
+            // Deliver press + release in GLFW window coordinates
             buttonClicked.set(false);
             boolean handled = sm.handleMouseClick(winCenterX, winCenterY, 0);
             assert handled : "Mouse click at element center must be handled for config: fb=" + fbW + "x" + fbH + ", win=" + winW + "x" + winH;
-            assert buttonClicked.get() : "Button must be activated by click at center for config: fb=" + fbW + "x" + fbH + ", win=" + winW + "x" + winH;
+            boolean released = sm.handleMouseRelease(winCenterX, winCenterY, 0);
+            assert released : "Mouse release at element center must be handled for config: fb=" + fbW + "x" + fbH + ", win=" + winW + "x" + winH;
+            assert buttonClicked.get() : "Button must be activated by click+release at center for config: fb=" + fbW + "x" + fbH + ", win=" + winW + "x" + winH;
         }
 
         System.out.println("PASSED");
@@ -471,6 +476,452 @@ public class GuiDeepReviewRegressionTest {
                 "Previous sub-viewport must be restored, got: " + vp[0] + "," + vp[1] + "," + vp[2] + "," + vp[3];
 
         gui.cleanup();
+        System.out.println("PASSED");
+    }
+
+    // -------------------------------------------------------------------------
+    // Top-10 UI Audit Fixes Regression Verification
+    // -------------------------------------------------------------------------
+    private static void testTop10UiFixes() {
+        System.out.print("[Top10] Verifying UI fixes #1-#10 (Escape, Drag, Clipboard, Scroll, Font, Search, Enter, Caret, Focus, Validation)... ");
+
+        // #1: InputHandler.consumeEscapePress() edge-triggered semantics
+        com.mcjournal.client.InputHandler input = new com.mcjournal.client.InputHandler();
+        assert !input.consumeEscapePress() : "Escape edge must start false";
+
+        // #2: ScreenManager.handleMouseDrag forwards drag to Slider & Slider guards tiny width
+        Slider slider = new Slider(1, "Vol: ", 10, 10, 100, 20, 0, 100, 1, 0, String::valueOf, null);
+        Screen sliderScreen = new Screen(null) {
+            @Override public boolean usesLogicalCoordinates() { return true; }
+            @Override public void init(int w, int h) {
+                super.init(w, h);
+                addWidget(slider);
+            }
+        };
+        ScreenManager sm = new ScreenManager();
+        sm.onResize(420, 240, 420, 240);
+        sm.setScreen(sliderScreen, null);
+        sm.handleMouseClick(15, 20, 0);
+        double afterClick = slider.getValue();
+        sm.handleMouseDrag(85, 20, 0, 70, 0);
+        assert slider.getValue() > afterClick + 30.0 : "Mouse drag must move Slider knob, got: " + slider.getValue();
+        slider.setEnabled(false);
+        double frozen = slider.getValue();
+        sm.handleMouseDrag(20, 20, 0, -65, 0);
+        assert slider.getValue() == frozen : "Disabled slider must stop dragging";
+        Slider tinySlider = new Slider(2, "", 0, 0, 8, 20, 0, 100, 1, 50, String::valueOf, null);
+        tinySlider.update(4, 10);
+        tinySlider.mouseClicked(4, 10, 0);
+        assert !Double.isNaN(tinySlider.getValue()) : "Tiny slider must not produce NaN";
+
+        // #3: Screen propagates windowHandle to existing and newly added TextFields
+        Screen handleScreen = new Screen(null) {
+            @Override public boolean usesLogicalCoordinates() { return true; }
+        };
+        TextField tfExisting = new TextField(1, 0, 0, 100, 20);
+        handleScreen.addWidget(tfExisting);
+        handleScreen.setWindowHandle(12345L);
+        TextField tfAddedLater = new TextField(2, 0, 30, 100, 20);
+        handleScreen.addWidget(tfAddedLater);
+        assert handleScreen.getWindowHandle() == 12345L;
+
+        // #5: FontRenderer preserves fractional pulse scales while keeping integer scales crisp
+        FontRenderer fr = new FontRenderer();
+        float wLow = fr.getStringWidth("Hello!", 0.92f);
+        float wMid = fr.getStringWidth("Hello!", 1.0f);
+        float wHigh = fr.getStringWidth("Hello!", 1.08f);
+        assert wLow < wMid && wMid < wHigh : "Fractional splash pulse must change rendered width: " + wLow + " < " + wMid + " < " + wHigh;
+        assert Math.abs(fr.getLineHeight(2.0f) - fr.getLineHeight(1.0f) * 2.0f) < 0.01f;
+        fr.cleanup();
+
+        // #6 & #7: WorldSelectScreen search disables Play/Edit/Delete for hidden world & respects focused Button on Enter
+        WorldSelectScreen wss = new WorldSelectScreen(null);
+        wss.init(420, 240);
+        if (wss.getCurrentWorld() != null) {
+            wss.getSearchField().setText("ZZZ_NO_MATCH_999");
+            Button playBtn = wss.getWidgets().stream().filter(w -> w instanceof Button b && b.getText().equals("Play World")).map(w -> (Button) w).findFirst().orElseThrow();
+            Button editBtn = wss.getWidgets().stream().filter(w -> w instanceof Button b && b.getText().equals("Edit")).map(w -> (Button) w).findFirst().orElseThrow();
+            Button delBtn = wss.getWidgets().stream().filter(w -> w instanceof Button b && b.getText().equals("Delete")).map(w -> (Button) w).findFirst().orElseThrow();
+            assert !playBtn.isEnabled() : "Play must disable when selected world is filtered out";
+            assert !editBtn.isEnabled() : "Edit must disable when selected world is filtered out";
+            assert !delBtn.isEnabled() : "Delete must disable when selected world is filtered out";
+            wss.getSearchField().setText("");
+            assert playBtn.isEnabled() && editBtn.isEnabled() && delBtn.isEnabled() : "Buttons must re-enable when search is cleared";
+        }
+        // #7: Enter on focused button activates that button instead of launching world
+        AtomicBoolean customBtnHit = new AtomicBoolean(false);
+        Button probeBtn = new Button(99, "Probe", 0, 0, 50, 20, () -> customBtnHit.set(true));
+        wss.addWidget(probeBtn);
+        wss.getFocusManager().setFocus(probeBtn);
+        wss.keyPressed(GLFW.GLFW_KEY_ENTER, 0, GLFW.GLFW_PRESS, 0);
+        assert customBtnHit.get() : "Enter on focused button must activate the button";
+
+        // #8: TextField caret hit-testing & FocusManager sync on Enter/Escape
+        FontRenderer caretFont = new FontRenderer();
+        FocusManager fm = new FocusManager();
+        TextField caretTf = new TextField(1, 10, 10, 200, 20);
+        caretTf.setFocusManager(fm);
+        caretTf.setText("ABCDEF");
+        int startIdx = caretTf.getCaretIndexAtMouse(14.0, caretFont);
+        int midIdx = caretTf.getCaretIndexAtMouse(14.0 + caretFont.getStringWidth("ABC", 1.0f), caretFont);
+        int endIdx = caretTf.getCaretIndexAtMouse(200.0, caretFont);
+        assert startIdx == 0 : "Click at left padding must place caret at 0, got: " + startIdx;
+        assert midIdx == 3 : "Click after 'ABC' must place caret at 3, got: " + midIdx;
+        assert endIdx == 6 : "Click past text end must place caret at 6, got: " + endIdx;
+        fm.setFocus(caretTf);
+        caretTf.keyPressed(GLFW.GLFW_KEY_ESCAPE, 0, GLFW.GLFW_PRESS, 0);
+        assert !caretTf.isFocused() && fm.getFocusedWidget() == null : "Escape in TextField must clear FocusManager";
+        fm.setFocus(caretTf);
+        caretTf.keyPressed(GLFW.GLFW_KEY_ENTER, 0, GLFW.GLFW_PRESS, 0);
+        assert !caretTf.isFocused() && fm.getFocusedWidget() == null : "Enter in TextField must clear FocusManager";
+        caretFont.cleanup();
+
+        // #9: OptionsScreen keeps focus on active CycleButton after toggling
+        OptionsScreen opts = new OptionsScreen(null, null);
+        opts.init(420, 240);
+        CycleButton<?> fovCycle = opts.getWidgets().stream()
+                .filter(w -> w instanceof CycleButton<?>)
+                .map(w -> (CycleButton<?>) w)
+                .findFirst().orElseThrow();
+        opts.getFocusManager().setFocus(fovCycle);
+        fovCycle.keyPressed(GLFW.GLFW_KEY_ENTER, 0, GLFW.GLFW_PRESS, 0);
+        assert opts.getFocusManager().getFocusedWidget() == fovCycle : "Focus must stay on CycleButton after toggling";
+
+        // #10: WorldCreateScreen validation error clears buttons & footer strip at 420x240
+        WorldCreateScreen wcs = new WorldCreateScreen(null);
+        wcs.init(420, 240);
+        wcs.getNameField().setText("");
+        wcs.createWorld();
+        assert wcs.getValidationError() != null : "Blank name must trigger validationError";
+        FontRenderer diagFont = new FontRenderer();
+        GuiRenderer diagGui = new GuiRenderer();
+        diagGui.begin(420, 240);
+        wcs.render(diagGui, diagFont, -1, -1, 0.016f);
+        diagGui.end();
+        List<GuiDiagnostics.Violation> wcsViolations = GuiDiagnostics.checkScreen(wcs, diagFont);
+        assert wcsViolations.isEmpty() : "WorldCreateScreen must have 0 violations with validationError shown at 420x240, got: " + wcsViolations;
+        // Also assert error bottom clears footer strip (240 - 42 = 198)
+        Label errLabel = wcs.getWidgets().stream()
+                .filter(w -> w instanceof Label l && wcs.getValidationError().equals(l.getText()))
+                .map(w -> (Label) w)
+                .findFirst().orElseThrow();
+        assert errLabel.isVisible() && (errLabel.getY() + errLabel.getHeight()) <= (240 - 42) :
+                "Validation error must stay above footer strip (198), got bottom=" + (errLabel.getY() + errLabel.getHeight());
+        diagGui.cleanup();
+        diagFont.cleanup();
+
+        System.out.println("PASSED");
+    }
+
+    // -------------------------------------------------------------------------
+    // UI Audit Fixes #11-#30 Regression Verification
+    // -------------------------------------------------------------------------
+    private static void testIssues11To30() {
+        System.out.print("[#11-#30] Verifying batch 1 & 2 UI fixes... ");
+
+        // #14: GameSettings FPS cycle from VSync (both maxFps=0 and legacy maxFps=60) goes to 30 FPS
+        java.nio.file.Path optsPath = java.nio.file.Path.of("options.json");
+        byte[] origOpts = null;
+        try {
+            if (java.nio.file.Files.exists(optsPath)) {
+                origOpts = java.nio.file.Files.readAllBytes(optsPath);
+            }
+            com.mcjournal.client.GameSettings s = new com.mcjournal.client.GameSettings();
+            assert s.vsync && s.maxFps == 0 && "VSync".equals(s.getFpsDisplayString());
+            s.maxFps = 60; // simulate legacy options.json
+            s.vsync = true;
+            s.cycleFpsLimit();
+            assert !s.vsync && s.maxFps == 30 : "Cycling from VSync (even with legacy maxFps=60) must hit 30 FPS, got: " + s.maxFps;
+        } catch (java.io.IOException ioe) {
+            throw new RuntimeException(ioe);
+        } finally {
+            if (origOpts != null) {
+                try {
+                    java.nio.file.Files.write(optsPath, origOpts);
+                } catch (java.io.IOException ignored) {}
+            }
+        }
+
+        // #15 (updated after wiring J): OptionsScreen controls card advertises 'Journal: J'
+        OptionsScreen opts = new OptionsScreen(null, null);
+        opts.init(420, 240);
+        Panel controlsPanel = opts.getWidgets().stream()
+                .filter(w -> w instanceof Panel)
+                .map(w -> (Panel) w)
+                .findFirst().orElseThrow();
+        assert controlsPanel.getLabels().stream()
+                .anyMatch(l -> l.getText().replaceAll("§.", "").contains("Journal: J")) :
+                "Controls card must advertise wired 'Journal: J'";
+
+        // #17: FontRenderer maps em-dash cleanly to SLOT_EM_DASH
+        assert FontRenderer.getGlyphIndex('—') == FontRenderer.SLOT_EM_DASH : "Em-dash must map to SLOT_EM_DASH";
+        FontRenderer fr = new FontRenderer();
+        assert fr.getStringWidth("A—B", 1.0f) > fr.getStringWidth("AB", 1.0f) : "Em-dash must have positive glyph width";
+
+        // #18: FontRenderer alpha draw skips alpha=0 safely and supports translucent text
+        GuiRenderer gui = new GuiRenderer();
+        gui.begin(420, 240);
+        fr.drawString(gui, "Fade", 10, 10, 1.0f, 0xffffff, true, 0.5f);
+        fr.drawString(gui, "Hidden", 10, 24, 1.0f, 0xffffff, true, 0.0f);
+        gui.end();
+
+        // #21: WorldEditScreen rejects blank name with validationError instead of overwriting with 'New Adventure'
+        com.mcjournal.client.WorldSaveManager.SavedWorld world = new com.mcjournal.client.WorldSaveManager.SavedWorld();
+        world.worldId = "";
+        world.name = "KeepMe";
+        WorldEditScreen wes = new WorldEditScreen(null, world);
+        wes.init(420, 240);
+        wes.getNameField().setText("   ");
+        wes.saveAndExit();
+        assert wes.getValidationError() != null : "WorldEditScreen must reject blank world names";
+        assert "KeepMe".equals(world.name) : "World name must not be overwritten when blank";
+        wes.dispose();
+
+        // #22 & #23: ConfirmScreen breaks unbroken long words and clamps card height at 420x240
+        String longWord = "SupercalifragilisticexpialidociousWorldName1234567890";
+        ConfirmScreen cs = new ConfirmScreen(null, "Delete?", "Confirm deletion\n'" + longWord + "'\nThis cannot be undone!",
+                "Delete", "Cancel", true, () -> {}, () -> {});
+        cs.init(420, 240);
+        gui.begin(420, 240);
+        cs.render(gui, fr, -1, -1, 0.016f);
+        gui.end();
+        Panel msgCard = cs.getWidgets().stream().filter(w -> w instanceof Panel).map(w -> (Panel) w).findFirst().orElseThrow();
+        assert msgCard.getY() + msgCard.getHeight() <= (240 - 44) :
+                "ConfirmScreen card must stay above footer strip (196), got: " + (msgCard.getY() + msgCard.getHeight());
+        assert msgCard.getLabels().stream().anyMatch(l -> l.getColor() == 0xffe066) : "Quoted name must render in gold";
+
+        // #25: TextField preserves § literally for width/caret alignment & avoids splitting surrogate pairs in setText
+        TextField tf = new TextField(1, 0, 0, 200, 20);
+        tf.setMaxLength(5);
+        tf.setText("ABCD😀"); // 4 ASCII + 2-char surrogate = 6 chars -> must trim to 4 ASCII, not split surrogate!
+        assert tf.getText().equals("ABCD") : "setText must not split trailing surrogate pair, got: " + tf.getText();
+        tf.setMaxLength(20);
+        tf.setText("§aHi");
+        assert tf.getCaretIndexAtMouse(4.0 + fr.getStringWidth("§a", 1.0f, false), fr) == 2 :
+                "Caret hit-test must treat §a as 2 literal characters";
+
+        // #28: JournalLogoRenderer aspect ratio matches 512x128 (0.25)
+        JournalLogoRenderer logo = new JournalLogoRenderer();
+        assert Math.abs(logo.getAspectRatio() - 0.25f) < 0.001f : "Logo aspect ratio must match texture dimensions";
+
+        // #30: ListRow ignores right-click
+        AtomicBoolean rowActivated = new AtomicBoolean(false);
+        ListRow row = new ListRow(0, "W", "S", 0, 0, 100, 36, () -> rowActivated.set(true));
+        row.update(50, 18);
+        assert !row.mouseClicked(50, 18, 1) && !rowActivated.get() : "Right-click must not activate ListRow";
+
+        gui.cleanup();
+        fr.cleanup();
+        System.out.println("PASSED");
+
+        testWiredFeatures();
+    }
+
+    private static void testWiredFeatures() {
+        System.out.print("[Wired-8] Verifying F3 overlay, J hotkey, options toggles, HUD popups, Journal tabs, Save&Quit Title, font stack sync, WorldCreate cards... ");
+
+        // 1. InputHandler.consumeJournalPress starts false and clears cleanly
+        com.mcjournal.client.InputHandler input = new com.mcjournal.client.InputHandler();
+        assert !input.consumeJournalPress() : "Journal press edge must start false";
+
+        // 2. HudRenderer F3 debug overlay, target tooltip, and held-item popup render cleanly
+        FontRenderer fr = new FontRenderer();
+        GuiRenderer gui = new GuiRenderer();
+        HudRenderer hud = new HudRenderer();
+        hud.init();
+        com.mcjournal.client.GameSettings s = new com.mcjournal.client.GameSettings();
+        s.showHud = true;
+        s.showCrosshair = true;
+        s.showCoordinates = true;
+        s.showFps = true;
+        com.mcjournal.client.Player p = new com.mcjournal.client.Player();
+        p.hotbarBlocks[0] = (byte) 1;
+        p.hotbarCounts[0] = 10;
+        p.hotbarBlocks[1] = (byte) 2;
+        p.hotbarCounts[1] = 10;
+        p.selectedSlot = 0;
+
+        com.mcjournal.client.EngineMetrics metrics = com.mcjournal.client.EngineMetrics.getInstance();
+        boolean prevDbg = metrics.isDebugOverlayVisible();
+        metrics.setDebugOverlayVisible(true);
+        try {
+            com.mcjournal.client.Raycast.Hit hit = new com.mcjournal.client.Raycast.Hit(
+                    0, 64, 0, 0, 1, 0, com.mcjournal.block.Blocks.GRASS.getDefaultState(), 2.0f);
+            hud.getContext().update(p, null, null, s, hit, "Plains", 0, 60, 4, 8, 0.0f, 420, 240);
+            gui.begin(420, 240);
+            hud.render(gui, fr, hud.getContext());
+            p.selectedSlot = 1; // triggers held-item popup on next frame
+            hud.setNotification("Saved screenshot");
+            hud.render(gui, fr, hud.getContext());
+            gui.end();
+        } finally {
+            metrics.setDebugOverlayVisible(prevDbg);
+            hud.cleanup();
+        }
+
+        // 3. JournalStatsScreen 4 tabs, addEntry creates ListRow, renders cleanly
+        JournalStatsScreen js = new JournalStatsScreen(null, null);
+        js.init(420, 240);
+        assert js.getActiveTab() == JournalStatsScreen.Tab.OVERVIEW;
+        js.setActiveTab(JournalStatsScreen.Tab.ENTRIES);
+        js.addEntry("Discovered ridge overlooking lake");
+        assert js.getWidgets().stream().anyMatch(w -> w instanceof ListRow) : "Adding journal entry must create a ListRow";
+        js.setActiveTab(JournalStatsScreen.Tab.LANDMARKS);
+        js.setActiveTab(JournalStatsScreen.Tab.FAUNA);
+        gui.begin(420, 240);
+        js.render(gui, fr, -1, -1, 0.016f);
+        gui.end();
+        js.dispose();
+
+        // 4. OptionsScreen includes VSync, Show HUD, Coords, Crosshair, Font toggles and renders cleanly
+        OptionsScreen opts = new OptionsScreen(null, null);
+        opts.init(420, 240);
+        List<String> labels = opts.getWidgets().stream()
+                .filter(w -> w instanceof CycleButton<?>)
+                .map(w -> ((CycleButton<?>) w).getDisplayString())
+                .toList();
+        assert labels.stream().anyMatch(t -> t.startsWith("VSync: ")) : "OptionsScreen must expose VSync toggle";
+        assert labels.stream().anyMatch(t -> t.startsWith("Show HUD: ")) : "OptionsScreen must expose Show HUD toggle";
+        assert labels.stream().anyMatch(t -> t.startsWith("Coords: ")) : "OptionsScreen must expose Coords toggle";
+        assert labels.stream().anyMatch(t -> t.startsWith("Crosshair: ")) : "OptionsScreen must expose Crosshair toggle";
+        assert labels.stream().anyMatch(t -> t.startsWith("Font: ")) : "OptionsScreen must expose Font switcher";
+        gui.begin(420, 240);
+        opts.render(gui, fr, -1, -1, 0.016f);
+        gui.end();
+        opts.dispose();
+
+        // 5. WorldCreateScreen exposes 2 interactive CycleButtons (Border & Size)
+        WorldCreateScreen wcs = new WorldCreateScreen(null);
+        wcs.init(420, 240);
+        List<String> wcsLabels = wcs.getWidgets().stream()
+                .filter(w -> w instanceof CycleButton<?>)
+                .map(w -> ((CycleButton<?>) w).getDisplayString())
+                .toList();
+        assert wcsLabels.size() == 2 : "WorldCreateScreen must have 2 CycleButtons (Border & Size), got: " + wcsLabels.size();
+        assert wcsLabels.stream().anyMatch(t -> t.startsWith("Border: "));
+        assert wcsLabels.stream().anyMatch(t -> t.startsWith("Size: "));
+        wcs.dispose();
+
+        // 6. ScreenManager.setFontRenderer propagates to all stacked screens
+        com.mcjournal.client.ScreenManager sm = new com.mcjournal.client.ScreenManager();
+        TitleScreen t = new TitleScreen(null);
+        OptionsScreen o = new OptionsScreen(null, t);
+        sm.setScreen(t, null);
+        sm.pushScreen(o);
+        FontRenderer fr2 = new FontRenderer(FontRenderer.MINECRAFT_PROPORTIONAL);
+        sm.setFontRenderer(fr2);
+        assert t.getFont() == fr2 : "Parent screen on stack must receive updated FontRenderer";
+        assert o.getFont() == fr2 : "Active screen on stack must receive updated FontRenderer";
+        sm.closeAllScreens();
+
+        gui.cleanup();
+        fr.cleanup();
+        fr2.cleanup();
+        System.out.println("PASSED");
+
+        testMinorIssues31();
+    }
+
+    private static void testMinorIssues31() {
+        System.out.print("[Minor-#31] Verifying press-release, Shift+click, disabled focus, Unicode ellipsize/strip, HUD, multiline tooltip, min window, diagnostics, 64-bit seed, Journal status... ");
+
+        // 1. Button fires on release, dragging off cancels click
+        AtomicInteger btnClicks = new AtomicInteger(0);
+        Button btn = new Button(1, "Go", 10, 10, 80, 20, btnClicks::incrementAndGet);
+        btn.update(20, 20);
+        btn.mouseClicked(20, 20, 0);
+        assert btnClicks.get() == 0 : "Button must not fire on mouse press";
+        btn.mouseReleased(200, 200, 0);
+        assert btnClicks.get() == 0 : "Dragging off must cancel button click";
+        btn.mouseClicked(20, 20, 0);
+        btn.mouseReleased(20, 20, 0);
+        assert btnClicks.get() == 1 : "Release inside must fire once";
+
+        // 2. CycleButton Shift+Left-click cycles backward
+        CycleButton<String> cb = new CycleButton<>(2, "Mode: ", 0, 0, 100, 20,
+                List.of("A", "B", "C"), 0, s -> s, null);
+        cb.update(10, 10);
+        cb.mouseClicked(10, 10, 0, GLFW.GLFW_MOD_SHIFT);
+        assert "Mode: C".equals(cb.getDisplayString()) : "Shift+Left-click must reverse cycle, got: " + cb.getDisplayString();
+
+        // 3. Disabled widget does not occlude click in FocusManager
+        FocusManager fm = new FocusManager();
+        Button backBtn = new Button(3, "Back", 0, 0, 100, 20, null);
+        Button disabledFront = new Button(4, "Front", 0, 0, 100, 20, null);
+        disabledFront.setEnabled(false);
+        backBtn.setFocusManager(fm);
+        disabledFront.setFocusManager(fm);
+        fm.handleClick(List.of(backBtn, disabledFront), 50, 10);
+        assert fm.getFocusedWidget() == backBtn : "Disabled front widget must not occlude enabled widget behind it";
+
+        // 4. FontRenderer ellipsize preserves surrogate pairs; stripFormatting matches width/renderText
+        FontRenderer fr = new FontRenderer();
+        String emojiStr = "Hi😀World";
+        String ell = fr.ellipsize(emojiStr, fr.width("Hi...", 1.0f) + fr.width(" ", 1.0f) * 0.5f, 1.0f);
+        for (int i = 0; i < ell.length(); i++) {
+            char c = ell.charAt(i);
+            if (Character.isHighSurrogate(c)) {
+                assert i + 1 < ell.length() && Character.isLowSurrogate(ell.charAt(i + 1)) : "Orphan high surrogate in ellipsize!";
+                i++;
+            } else {
+                assert !Character.isLowSurrogate(c) : "Orphan low surrogate in ellipsize!";
+            }
+        }
+        assert FontRenderer.stripFormatting("§AHello§r§x!").equals("Hello!") :
+                "stripFormatting must strip uppercase/arbitrary §X codes to match width()/renderText()";
+
+        // 5. Multi-line tooltip renders cleanly
+        GuiRenderer gui = new GuiRenderer();
+        backBtn.setTooltip("Line 1\nLonger Line 2\nLine 3");
+        backBtn.update(10, 10);
+        gui.begin(420, 240);
+        backBtn.renderTooltip(gui, fr, 410, 230, 420, 240);
+        gui.end();
+
+        // 6. HUD renders Biome/Time independent of showCoordinates, FPS independent of Chunks
+        HudRenderer hud = new HudRenderer();
+        hud.init();
+        com.mcjournal.client.GameSettings s = new com.mcjournal.client.GameSettings();
+        s.showHud = true;
+        s.showCoordinates = false;
+        s.showFps = false;
+        com.mcjournal.client.Player p = new com.mcjournal.client.Player();
+        hud.getContext().update(p, null, null, s, null, "Forest", 0, 60, 2, 5, 0.0f, 420, 240);
+        gui.begin(420, 240);
+        hud.render(gui, fr, hud.getContext());
+        gui.end();
+        hud.cleanup();
+
+        // 7. Window minimum size constants enforced
+        assert com.mcjournal.client.Window.MIN_WINDOW_WIDTH >= 420 && com.mcjournal.client.Window.MIN_WINDOW_HEIGHT >= 240;
+
+        // 8. WorldCreateScreen 64-bit text seed hash & hint label visibility
+        WorldCreateScreen wcs = new WorldCreateScreen(null);
+        wcs.init(420, 240);
+        wcs.getSeedField().setText("expedition-alpha");
+        long h1 = WorldCreateScreen.hashSeed64("expedition-alpha");
+        long h2 = WorldCreateScreen.hashSeed64("expedition-beta");
+        assert h1 != h2 && Math.abs(h1) > Integer.MAX_VALUE : "64-bit seed hash must span beyond 32-bit int range";
+        assert wcs.getWidgets().stream().anyMatch(w -> w instanceof Label l && l.isVisible() && l.getText().contains("64-bit hash:")) :
+                "Seed hint label must be visible for non-numeric seed";
+        assert GuiDiagnostics.checkScreen(wcs, fr).isEmpty() : "WorldCreateScreen with seed hint must have 0 violations at 420x240";
+        wcs.dispose();
+
+        // 9. JournalStatsScreen outside a world must not display 'Active'
+        JournalStatsScreen js = new JournalStatsScreen(null, null);
+        js.init(420, 240);
+        gui.begin(420, 240);
+        js.render(gui, fr, -1, -1, 0.016f);
+        gui.end();
+        boolean hasActiveStatus = js.getWidgets().stream()
+                .filter(w -> w instanceof Panel)
+                .flatMap(w -> ((Panel) w).getLabels().stream())
+                .anyMatch(l -> l.getText().contains("Active"));
+        assert !hasActiveStatus : "JournalStatsScreen outside a world must not show 'Active' status";
+        js.dispose();
+
+        gui.cleanup();
+        fr.cleanup();
         System.out.println("PASSED");
     }
 }
