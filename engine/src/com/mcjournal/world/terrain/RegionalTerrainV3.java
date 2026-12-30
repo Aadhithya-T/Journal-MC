@@ -56,6 +56,7 @@ public final class RegionalTerrainV3 {
     private final NoiseGenerator boundaryRidgeNoise;
 
     private final boolean hybridV5;
+    private final boolean hydrologyV7;
     private final double macroLow;
     private final double macroHigh;
     private final double oceanMaskLow;
@@ -113,7 +114,18 @@ public final class RegionalTerrainV3 {
      */
     public RegionalTerrainV3(long seed, WorldBounds bounds, NoiseConfig surfaceNoiseConfig,
                              HybridTerrainV5Config.TerrainEnvelopeConfig v5Terrain) {
+        this(seed, bounds, surfaceNoiseConfig, v5Terrain, false);
+    }
+
+    /**
+     * Creates a regional terrain model optionally enabling the V7 hydrology noise-river bypass.
+     * When {@code hydrologyV7} is {@code false}, behavior is bit-identical to frozen V3-V6 generation.
+     */
+    public RegionalTerrainV3(long seed, WorldBounds bounds, NoiseConfig surfaceNoiseConfig,
+                             HybridTerrainV5Config.TerrainEnvelopeConfig v5Terrain,
+                             boolean hydrologyV7) {
         this.bounds = (bounds != null) ? bounds : WorldBounds.DEFAULT;
+        this.hydrologyV7 = hydrologyV7;
         if (v5Terrain != null) {
             this.hybridV5 = true;
             this.macroLow = v5Terrain.macroEnvelopeLow();
@@ -173,6 +185,10 @@ public final class RegionalTerrainV3 {
 
         this.boundaryFbmNoise = fbm3.createGenerator(seed + 14009L);
         this.boundaryRidgeNoise = fbm2.createGenerator(seed + 15013L);
+    }
+
+    public boolean isHydrologyV7() {
+        return hydrologyV7;
     }
 
     /**
@@ -297,9 +313,9 @@ public final class RegionalTerrainV3 {
             height += foothills + massifBulk + ridgeLift - valleyDepth;
         }
 
-        // 4. Deterministic interior winding rivers (replaces fixed western-edge river)
+        // 4. Deterministic interior winding rivers (bypassed on V7 hydrology worlds)
         double edgeDist = bounds.isBounded() ? bounds.distanceToEdge(wx, wz) : Double.MAX_VALUE;
-        if (height < 110.0 && regionalMassif < 0.36 && edgeDist > 60.0) {
+        if (!hydrologyV7 && height < 110.0 && regionalMassif < 0.36 && edgeDist > 60.0) {
             double riverEdgeMask = bounds.isBounded() ? smoothstep(60.0, 200.0, edgeDist) : 1.0;
             double riverElevMask = 1.0 - smoothstep(72.0, 110.0, height);
             double riverMassifMask = 1.0 - smoothstep(0.08, 0.36, regionalMassif);
@@ -416,7 +432,7 @@ public final class RegionalTerrainV3 {
         double riverStrength = 0.0;
         boolean insideRiverChannel = false;
 
-        if (height < 110.0 && regionalMassif < 0.36 && edgeDist > 60.0) {
+        if (!hydrologyV7 && height < 110.0 && regionalMassif < 0.36 && edgeDist > 60.0) {
             double riverEdgeMask = bounds.isBounded() ? smoothstep(60.0, 200.0, edgeDist) : 1.0;
             double riverElevMask = 1.0 - smoothstep(72.0, 110.0, height);
             double riverMassifMask = 1.0 - smoothstep(0.08, 0.36, regionalMassif);

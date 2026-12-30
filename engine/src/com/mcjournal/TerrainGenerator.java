@@ -107,6 +107,7 @@ public class TerrainGenerator {
     private final boolean ecologyV4;
     private final boolean hybridV5;
     private final boolean geographyV6;
+    private final boolean hydrologyV7;
     private final GeographyBiomeV6Config geographyV6Config;
     private final WorldGeographyField geographyField;
     private final HybridTerrainV5Config hybridV5Config;
@@ -233,6 +234,7 @@ public class TerrainGenerator {
         this.hybridV5 = this.generationVersion >= WorldConfiguration.HYBRID_TERRAIN_GENERATION_VERSION;
         this.hybridV5Config = this.hybridV5 ? HybridTerrainV5Config.CAL_FINAL_UPL : null;
         this.geographyV6 = this.generationVersion >= WorldConfiguration.GEOGRAPHY_BIOME_GENERATION_VERSION;
+        this.hydrologyV7 = this.generationVersion >= WorldConfiguration.HYDROLOGY_GENERATION_VERSION;
         this.geographyV6Config = this.geographyV6 ? GeographyBiomeV6Config.DEFAULT : null;
         this.climateSampler = new ClimateSampler(
             seed, this.surfaceNoiseConfig, this.hybridV5 ? this.hybridV5Config.climate() : null
@@ -248,7 +250,7 @@ public class TerrainGenerator {
         this.structureManager = new StructurePlacementManager(seed, this.bounds, this, structReg);
         this.regionalTerrainV3 = isV3
             ? new RegionalTerrainV3(seed, this.bounds, this.surfaceNoiseConfig,
-                this.hybridV5 ? this.hybridV5Config.terrain() : null)
+                this.hybridV5 ? this.hybridV5Config.terrain() : null, this.hydrologyV7)
             : null;
         this.ecologyV4 = this.generationVersion >= WorldConfiguration.ECOLOGY_GENERATION_VERSION;
         this.floraEcologyModel = this.ecologyV4
@@ -303,6 +305,10 @@ public class TerrainGenerator {
 
     public boolean isGeographyV6() {
         return geographyV6;
+    }
+
+    public boolean isHydrologyV7() {
+        return hydrologyV7;
     }
 
     public GeographyBiomeV6Config getGeographyV6Config() {
