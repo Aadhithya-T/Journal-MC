@@ -7,9 +7,19 @@ import org.lwjgl.glfw.GLFW;
  * (e.g., world selection and options lists).
  */
 public class ListRow extends Widget {
+    @FunctionalInterface
+    public interface IconRenderer {
+        void render(GuiRenderer gui, FontRenderer font, float x, float y, float size, boolean isHovered, boolean isSelected);
+    }
+
     private final int index;
     private String primaryText;
     private String secondaryText;
+    private String tertiaryText = "";
+    private int secondaryColor = 0x888888;
+    private int tertiaryColor = 0xAAAAAA;
+    private IconRenderer iconRenderer = null;
+    private float iconSize = 0.0f;
     private boolean isSelected = false;
     private final Runnable onClick;
 
@@ -28,11 +38,22 @@ public class ListRow extends Widget {
 
         // Selection / Hover Background
         if (isSelected) {
-            gui.drawRect(x, y, width, height, 0.15f, 0.15f, 0.20f, 0.90f);
-            gui.drawRect(x, y, width, 1, 1.0f, 1.0f, 1.0f, 0.70f);
-            gui.drawRect(x, y + height - 1, width, 1, 1.0f, 1.0f, 1.0f, 0.70f);
+            if (iconRenderer != null || !tertiaryText.isEmpty()) {
+                gui.drawRect(x - 1, y - 1, width + 2, height + 2, 1.0f, 1.0f, 1.0f, 0.90f);
+                gui.drawRect(x, y, width, height, 0.14f, 0.14f, 0.18f, 0.95f);
+            } else {
+                gui.drawRect(x, y, width, height, 0.15f, 0.15f, 0.20f, 0.90f);
+                gui.drawRect(x, y, width, 1, 1.0f, 1.0f, 1.0f, 0.70f);
+                gui.drawRect(x, y + height - 1, width, 1, 1.0f, 1.0f, 1.0f, 0.70f);
+            }
         } else if (isHovered) {
-            gui.drawRect(x, y, width, height, 0.10f, 0.10f, 0.10f, 0.60f);
+            if (iconRenderer != null || !tertiaryText.isEmpty()) {
+                gui.drawRect(x, y, width, height, 0.20f, 0.20f, 0.24f, 0.85f);
+            } else {
+                gui.drawRect(x, y, width, height, 0.10f, 0.10f, 0.10f, 0.60f);
+            }
+        } else if (iconRenderer != null || !tertiaryText.isEmpty()) {
+            gui.drawRect(x, y, width, height, 0.10f, 0.10f, 0.12f, 0.75f);
         }
 
         // Focus indicator
@@ -40,18 +61,36 @@ public class ListRow extends Widget {
             gui.drawRect(x + 1, y + 1, 2, height - 2, 1.0f, 1.0f, 1.0f, 0.90f);
         }
 
-        // Text Rendering
-        float primaryScale = 0.55f;
-        float fontH = font.getFontHeight(primaryScale);
-        float primaryY = (secondaryText.isEmpty()) ? y + (height - fontH) / 2.0f : y + 3.0f;
+        // Optional leading thumbnail icon
+        float textX = x + 8.0f;
+        if (iconRenderer != null && iconSize > 0.0f) {
+            float iconX = x + 8.0f;
+            float iconY = y + (height - iconSize) / 2.0f;
+            iconRenderer.render(gui, font, iconX, iconY, iconSize, isHovered, isSelected);
+            textX = iconX + iconSize + 10.0f;
+        }
 
-        int textColor = isSelected ? 0xFFFFA0 : (isHovered ? 0xFFFFFF : 0xDDDDDD);
-        font.drawString(gui, primaryText, x + 8.0f, primaryY, primaryScale, textColor, true);
+        // Text Rendering (ellipsized cleanly to card width)
+        float maxTextW = Math.max(0.0f, width - (textX - x) - 6.0f);
+        if (!tertiaryText.isEmpty()) {
+            font.drawString(gui, font.ellipsize(primaryText, maxTextW, TextStyle.BODY), textX, y + 8.0f, TextStyle.BODY);
+            if (!secondaryText.isEmpty()) {
+                font.drawString(gui, font.ellipsize(secondaryText, maxTextW, TextStyle.CAPTION), textX, y + 22.0f, TextStyle.CAPTION.withColor(secondaryColor));
+            }
+            font.drawString(gui, font.ellipsize(tertiaryText, maxTextW, TextStyle.CAPTION), textX, y + 34.0f, TextStyle.CAPTION.withColor(tertiaryColor));
+        } else {
+            float primaryScale = TextStyle.BODY.getScale();
+            float fontH = font.getFontHeight(primaryScale);
+            float primaryY = (secondaryText.isEmpty()) ? y + (height - fontH) / 2.0f : y + 3.0f;
 
-        if (!secondaryText.isEmpty()) {
-            float secScale = 0.45f;
-            font.drawString(gui, secondaryText, x + 8.0f, y + height - font.getFontHeight(secScale) - 3.0f,
-                    secScale, 0x888888, true);
+            int textColor = isSelected ? 0xFFFFA0 : (isHovered ? 0xFFFFFF : 0xDDDDDD);
+            font.drawString(gui, font.ellipsize(primaryText, maxTextW, primaryScale), textX, primaryY, primaryScale, textColor, true);
+
+            if (!secondaryText.isEmpty()) {
+                float secScale = TextStyle.CAPTION.getScale();
+                font.drawString(gui, font.ellipsize(secondaryText, maxTextW, secScale), textX, y + height - font.getFontHeight(secScale) - 3.0f,
+                        secScale, secondaryColor, true);
+            }
         }
     }
 
@@ -97,6 +136,27 @@ public class ListRow extends Widget {
 
     public void setSecondaryText(String secondaryText) {
         this.secondaryText = (secondaryText != null) ? secondaryText : "";
+    }
+
+    public String getTertiaryText() {
+        return tertiaryText;
+    }
+
+    public void setTertiaryText(String tertiaryText) {
+        this.tertiaryText = (tertiaryText != null) ? tertiaryText : "";
+    }
+
+    public void setSecondaryColor(int secondaryColor) {
+        this.secondaryColor = secondaryColor;
+    }
+
+    public void setTertiaryColor(int tertiaryColor) {
+        this.tertiaryColor = tertiaryColor;
+    }
+
+    public void setIcon(float iconSize, IconRenderer iconRenderer) {
+        this.iconSize = Math.max(0.0f, iconSize);
+        this.iconRenderer = iconRenderer;
     }
 
     public boolean isSelected() {

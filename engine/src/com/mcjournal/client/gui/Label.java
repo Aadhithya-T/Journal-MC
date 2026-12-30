@@ -16,6 +16,7 @@ public class Label extends Widget {
     private boolean shadow;
     private float scale;
     private Alignment alignment;
+    private boolean ellipsize = false;
 
     public Label(String text, float x, float y, float width, float height,
                  int color, boolean shadow, float scale, Alignment alignment) {
@@ -23,20 +24,42 @@ public class Label extends Widget {
         this.text = (text != null) ? text : "";
         this.color = color;
         this.shadow = shadow;
-        this.scale = (scale > 0) ? scale : 0.50f;
+        this.scale = (scale > 0) ? scale : 1.0f;
         this.alignment = (alignment != null) ? alignment : Alignment.LEFT;
         this.isFocusable = false;
     }
 
     public Label(String text, float x, float y, int color) {
-        this(text, x, y, 200, 20, color, true, 0.50f, Alignment.LEFT);
+        this(text, x, y, 200, 20, color, true, 1.0f, Alignment.LEFT);
+    }
+
+    public Label(String text, float x, float y, float width, float height, TextStyle style, Alignment alignment) {
+        this(
+                text,
+                x,
+                y,
+                width,
+                height,
+                style != null ? style.getColorHex() : 0xFFFFFF,
+                style == null || style.hasShadow(),
+                style != null ? style.getScale() : 1.0f,
+                alignment
+        );
+    }
+
+    public void setStyle(TextStyle style) {
+        if (style == null) return;
+        this.color = style.getColorHex();
+        this.shadow = style.hasShadow();
+        this.scale = style.getScale();
     }
 
     @Override
     public void render(GuiRenderer gui, FontRenderer font, double mouseX, double mouseY, float deltaTime) {
         if (!isVisible || text == null || text.isEmpty()) return;
 
-        float textW = font.getStringWidth(text, scale);
+        String drawText = (ellipsize && width > 0.0f) ? font.ellipsize(text, width, scale) : text;
+        float textW = font.getStringWidth(drawText, scale);
         float fontH = font.getFontHeight(scale);
 
         float renderX = x;
@@ -47,7 +70,15 @@ public class Label extends Widget {
         }
 
         float renderY = y + (height - fontH) / 2.0f;
-        font.drawString(gui, text, renderX, renderY, scale, color, shadow);
+        font.drawString(gui, drawText, renderX, renderY, scale, color, shadow);
+    }
+
+    public boolean isEllipsize() {
+        return ellipsize;
+    }
+
+    public void setEllipsize(boolean ellipsize) {
+        this.ellipsize = ellipsize;
     }
 
     public String getText() {
