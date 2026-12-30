@@ -13,7 +13,7 @@ import static org.lwjgl.opengl.GL11.*;
 
 /**
  * Utility helper to capture and persist high-resolution in-game screenshots
- * to disk without blocking render loops.
+ * to disk right after the current frame has been rendered to the back buffer.
  */
 public final class ScreenshotHelper {
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH.mm.ss");
@@ -42,6 +42,7 @@ public final class ScreenshotHelper {
 
         ByteBuffer pixels = MemoryUtil.memAlloc(width * height * 4);
         try {
+            glReadBuffer(GL_BACK);
             glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
 
             BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
