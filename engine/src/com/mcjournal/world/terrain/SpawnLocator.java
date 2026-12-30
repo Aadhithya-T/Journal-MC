@@ -154,8 +154,13 @@ public final class SpawnLocator {
                     int wz = centerZ + dz;
 
                     int surfaceY = generator.computeHeight(wx, wz);
-                    // In V3, skip extreme alpine peaks and submerged columns when searching for natural starting ground
-                    if (isV3 && (surfaceY < TerrainGenerator.SEA_LEVEL + 2 || surfaceY > 112)) {
+                    // On V7, reject any locally wetted column (elevated lakes/rivers/pools) instead of SEA_LEVEL.
+                    // V3-V6 remain frozen on the legacy SEA_LEVEL + 2 filter.
+                    if (generator.isHydrologyV7()) {
+                        if (generator.sampleWaterAt(wx, wz).isWetted() || surfaceY > 112) {
+                            continue;
+                        }
+                    } else if (isV3 && (surfaceY < TerrainGenerator.SEA_LEVEL + 2 || surfaceY > 112)) {
                         continue;
                     }
                     int spawnY = surfaceY + 1; // Stand directly on top of surface block
@@ -202,7 +207,11 @@ public final class SpawnLocator {
                         int wz = centerZ + dz;
                         if (!bounds.isValidHorizontal(wx, wz)) continue;
                         int surfaceY = generator.computeHeight(wx, wz);
-                        if (surfaceY < TerrainGenerator.SEA_LEVEL + 2 || surfaceY > 110) continue;
+                        if (generator.isHydrologyV7()) {
+                            if (generator.sampleWaterAt(wx, wz).isWetted() || surfaceY > 110) continue;
+                        } else if (surfaceY < TerrainGenerator.SEA_LEVEL + 2 || surfaceY > 110) {
+                            continue;
+                        }
                         String bid = generator.resolveBiomeAt(wx, wz).getId();
                         if ("ocean".equals(bid) || "mirror_tarn".equals(bid) || "mountains".equals(bid)) continue;
                         int spawnY = surfaceY + 1;

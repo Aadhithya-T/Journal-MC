@@ -234,8 +234,18 @@ public class StructurePlacementManager {
             return null;
         }
 
-        if (!constraints.isAllowWater() && minH <= TerrainGenerator.SEA_LEVEL) {
-            return null;
+        if (!constraints.isAllowWater()) {
+            if (terrainGenerator.isHydrologyV7()) {
+                if (terrainGenerator.sampleWaterAt(anchorX, anchorZ).isWetted()
+                    || terrainGenerator.sampleWaterAt(anchorX + transW - 1, anchorZ).isWetted()
+                    || terrainGenerator.sampleWaterAt(anchorX, anchorZ + transD - 1).isWetted()
+                    || terrainGenerator.sampleWaterAt(anchorX + transW - 1, anchorZ + transD - 1).isWetted()
+                    || terrainGenerator.sampleWaterAt(centerX, centerZ).isWetted()) {
+                    return null;
+                }
+            } else if (minH <= TerrainGenerator.SEA_LEVEL) {
+                return null;
+            }
         }
 
         return new StructurePlacement(def, anchorX, anchorY, anchorZ, rotation, mirror);
