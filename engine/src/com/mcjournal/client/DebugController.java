@@ -34,6 +34,12 @@ public class DebugController {
     public void update(InputHandler input, MCJournalApp app) {
         if (input == null) return;
 
+        // Track edge state without firing debug hotkeys while a GUI screen / TextField is active
+        if (app != null && app.getCurrentScreen() != null) {
+            syncKeyEdges(input);
+            return;
+        }
+
         // F1: Toggle HUD Visibility
         boolean f1Down = input.isKeyDown(GLFW_KEY_F1);
         if (f1Down && !wasF1Down) {
@@ -73,6 +79,15 @@ public class DebugController {
                     (RenderingConfig.currentDebugMode == target) ? RenderingConfig.DEBUG_MODE_NORMAL : target;
             }
             wasDebugKeyDown[i] = down;
+        }
+    }
+
+    private void syncKeyEdges(InputHandler input) {
+        wasF1Down = input.isKeyDown(GLFW_KEY_F1);
+        wasF2Down = input.isKeyDown(GLFW_KEY_F2);
+        wasF3Down = input.isKeyDown(GLFW_KEY_F3);
+        for (int i = 0; i < DEBUG_KEYS.length; i++) {
+            wasDebugKeyDown[i] = input.isKeyDown(DEBUG_KEYS[i]);
         }
     }
 }
