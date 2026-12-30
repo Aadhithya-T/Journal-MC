@@ -12,7 +12,6 @@ public class Button extends Widget {
     protected final Runnable onClick;
 
     private boolean isPressed = false;
-    private boolean activatedOnPress = false;
 
     public Button(int id, String text, float x, float y, float width, float height, Runnable onClick) {
         super(x, y, width, height);
@@ -43,13 +42,20 @@ public class Button extends Widget {
             gui.drawRect(x + width, y, 1, height, 1.0f, 1.0f, 1.0f, 0.85f);
         }
 
-        float maxAllowedW = width - 14.0f;
+        float maxAllowedW = Math.max(0.0f, width - 14.0f);
         float desiredScale = height >= 38 ? 2.0f : 1.0f;
-        float textW = font.getStringWidth(text, desiredScale);
         float scale = desiredScale;
-        if (textW > maxAllowedW && textW > 0) {
-            scale = Math.max(1.0f, desiredScale * (maxAllowedW / textW));
-            textW = font.getStringWidth(text, scale);
+        String renderText = text;
+        float textW = font.getStringWidth(renderText, scale);
+        if (textW > maxAllowedW) {
+            if (desiredScale > 1.0f) {
+                scale = 1.0f;
+                textW = font.getStringWidth(renderText, scale);
+            }
+            if (textW > maxAllowedW) {
+                renderText = font.ellipsize(renderText, maxAllowedW, scale);
+                textW = font.getStringWidth(renderText, scale);
+            }
         }
 
         float textX = Math.round(x + (width - textW) / 2.0f);
@@ -65,17 +71,13 @@ public class Button extends Widget {
             textColor = 0xe0e0e0; // Minecraft crisp light gray
         }
 
-        font.drawString(gui, text, textX, textY, scale, textColor, true);
+        font.drawString(gui, renderText, textX, textY, scale, textColor, true);
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (button == 0 && isEnabled && isHovered) {
             isPressed = true;
-            activatedOnPress = true;
-            if (onClick != null) {
-                onClick.run();
-            }
             return true;
         }
         return false;
@@ -86,19 +88,31 @@ public class Button extends Widget {
         if (button == 0) {
             boolean wasPressed = isPressed;
             isPressed = false;
-            // Prevent duplicate activation if already executed on press
-            if (activatedOnPress) {
-                activatedOnPress = false;
-                return wasPressed;
-            }
             if (wasPressed && isEnabled && isMouseOver(mouseX, mouseY)) {
                 if (onClick != null) {
                     onClick.run();
                 }
                 return true;
             }
+            return wasPressed;
         }
         return false;
+    }
+
+    @Override
+    public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        if (!enabled) {
+            isPressed = false;
+        }
+    }
+
+    @Override
+    public void setVisible(boolean visible) {
+        super.setVisible(visible);
+        if (!visible) {
+            isPressed = false;
+        }
     }
 
     @Override

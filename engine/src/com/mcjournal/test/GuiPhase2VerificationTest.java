@@ -103,26 +103,35 @@ public class GuiPhase2VerificationTest {
         AtomicInteger clickCount = new AtomicInteger(0);
         Button btn = new Button(1, "Click Me", 50, 50, 200, 20, clickCount::incrementAndGet);
 
-        // 1. Mouse click inside
+        // 1. Mouse press inside does NOT fire onClick yet
         btn.update(100, 60);
         assert btn.isHovered();
         boolean clicked = btn.mouseClicked(100, 60, 0);
         assert clicked : "Left click on hovered button must return true";
-        assert clickCount.get() == 1 : "Button must fire onClick on click";
+        assert clickCount.get() == 0 : "Button must wait for mouse release before firing onClick";
 
-        // 2. Mouse release immediately after click must NOT double-activate
+        // 2. Dragging off and releasing outside cancels click
+        btn.update(10, 10);
+        btn.mouseReleased(10, 10, 0);
+        assert clickCount.get() == 0 : "Releasing outside button bounds must cancel click";
+
+        // 3. Mouse press inside + release inside fires once, second release does NOT double-activate
+        btn.update(100, 60);
+        assert btn.mouseClicked(100, 60, 0);
         boolean released = btn.mouseReleased(100, 60, 0);
         assert released;
-        assert clickCount.get() == 1 : "Mouse release must not double-activate if already fired on press";
+        assert clickCount.get() == 1 : "Button must fire onClick once on release inside";
+        btn.mouseReleased(100, 60, 0);
+        assert clickCount.get() == 1 : "Repeated mouse release must not double-activate";
 
-        // 3. Mouse click outside: must not activate
+        // 4. Mouse click outside: must not activate
         btn.update(10, 10);
         assert !btn.isHovered();
         btn.mouseClicked(10, 10, 0);
         btn.mouseReleased(10, 10, 0);
         assert clickCount.get() == 1 : "Click outside must not activate button";
 
-        // 4. Keyboard activation when focused
+        // 5. Keyboard activation when focused
         btn.setFocused(true);
         btn.keyPressed(GLFW.GLFW_KEY_ENTER, 0, GLFW.GLFW_PRESS, 0);
         assert clickCount.get() == 2 : "Enter key on focused button must activate";
@@ -130,9 +139,10 @@ public class GuiPhase2VerificationTest {
         btn.keyPressed(GLFW.GLFW_KEY_SPACE, 0, GLFW.GLFW_PRESS, 0);
         assert clickCount.get() == 3 : "Space key on focused button must activate";
 
-        // 5. Disabled button must not activate via mouse or keyboard
+        // 6. Disabled button must not activate via mouse or keyboard
         btn.setEnabled(false);
         btn.mouseClicked(100, 60, 0);
+        btn.mouseReleased(100, 60, 0);
         btn.keyPressed(GLFW.GLFW_KEY_ENTER, 0, GLFW.GLFW_PRESS, 0);
         assert clickCount.get() == 3 : "Disabled button must never activate";
 
