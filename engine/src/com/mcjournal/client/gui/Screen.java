@@ -21,18 +21,38 @@ public abstract class Screen {
     protected final List<Button> buttons = new ArrayList<>();
     protected final FocusManager focusManager = new FocusManager();
     protected FontRenderer font;
+    private boolean ownsFont = false;
+    protected long windowHandle = 0L;
 
     public Screen(MCJournalApp app) {
         this.app = app;
     }
 
     public void setFont(FontRenderer font) {
+        if (this.ownsFont && this.font != null && this.font != font) {
+            this.font.cleanup();
+        }
         this.font = font;
+        this.ownsFont = false;
+    }
+
+    public void setWindowHandle(long windowHandle) {
+        this.windowHandle = windowHandle;
+        for (Widget widget : widgets) {
+            if (widget instanceof TextField tf) {
+                tf.setWindowHandle(windowHandle);
+            }
+        }
+    }
+
+    public long getWindowHandle() {
+        return windowHandle;
     }
 
     public FontRenderer getFont() {
         if (this.font == null) {
             this.font = new FontRenderer();
+            this.ownsFont = true;
         }
         return this.font;
     }
@@ -61,6 +81,9 @@ public abstract class Screen {
         if (widget != null && !widgets.contains(widget)) {
             widgets.add(widget);
             widget.setFocusManager(this.focusManager);
+            if (widget instanceof TextField tf && windowHandle != 0L) {
+                tf.setWindowHandle(windowHandle);
+            }
             if (widget instanceof Button btn && !buttons.contains(btn)) {
                 buttons.add(btn);
             }
@@ -96,7 +119,7 @@ public abstract class Screen {
 
     public void init(int width, int height, FontRenderer font) {
         if (font != null) {
-            this.font = font;
+            setFont(font);
         }
         init(width, height);
     }
@@ -159,6 +182,10 @@ public abstract class Screen {
     }
 
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        return mouseClicked(mouseX, mouseY, button, 0);
+    }
+
+    public boolean mouseClicked(double mouseX, double mouseY, int button, int mods) {
         syncLegacyButtons();
 
         // Focus handling
@@ -168,7 +195,7 @@ public abstract class Screen {
         for (int i = widgets.size() - 1; i >= 0; i--) {
             Widget widget = widgets.get(i);
             if (widget.isVisible() && widget.isEnabled() && widget.isMouseOver(mouseX, mouseY)) {
-                if (widget.mouseClicked(mouseX, mouseY, button)) {
+                if (widget.mouseClicked(mouseX, mouseY, button, mods)) {
                     return true;
                 }
             }
@@ -276,5 +303,10 @@ public abstract class Screen {
         widgets.clear();
         buttons.clear();
         focusManager.clearFocus();
+        if (ownsFont && font != null) {
+            font.cleanup();
+            font = null;
+            ownsFont = false;
+        }
     }
 }

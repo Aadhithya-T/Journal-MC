@@ -24,6 +24,9 @@ public class ScreenManager {
 
     public void setFontRenderer(FontRenderer fontRenderer) {
         this.lastFontRenderer = fontRenderer;
+        for (Screen s : screenStack) {
+            s.setFont(fontRenderer);
+        }
     }
 
     public FontRenderer getLastFontRenderer() {
@@ -71,8 +74,11 @@ public class ScreenManager {
             screenStack.push(screen);
             if (window != null) {
                 window.lockCursor(false);
+                screen.setWindowHandle(window.getHandle());
                 scaleManager.update(window.getFramebufferWidth(), window.getFramebufferHeight(),
                                      window.getWindowWidth(), window.getWindowHeight());
+            } else {
+                screen.setWindowHandle(0L);
             }
             int initW = screen.usesLogicalCoordinates() ? scaleManager.getGuiWidth() : (window != null ? window.getFramebufferWidth() : scaleManager.getFramebufferWidth());
             int initH = screen.usesLogicalCoordinates() ? scaleManager.getGuiHeight() : (window != null ? window.getFramebufferHeight() : scaleManager.getFramebufferHeight());
@@ -106,8 +112,11 @@ public class ScreenManager {
 
         if (window != null) {
             window.lockCursor(false);
+            child.setWindowHandle(window.getHandle());
             scaleManager.update(window.getFramebufferWidth(), window.getFramebufferHeight(),
                                  window.getWindowWidth(), window.getWindowHeight());
+        } else {
+            child.setWindowHandle(0L);
         }
 
         int initW = child.usesLogicalCoordinates() ? scaleManager.getGuiWidth() : (window != null ? window.getFramebufferWidth() : scaleManager.getFramebufferWidth());
@@ -175,6 +184,10 @@ public class ScreenManager {
     }
 
     public boolean handleMouseClick(double mouseX, double mouseY, int button) {
+        return handleMouseClick(mouseX, mouseY, button, 0);
+    }
+
+    public boolean handleMouseClick(double mouseX, double mouseY, int button, int mods) {
         if (currentScreen == null) return false;
         if (System.nanoTime() - ignoreClicksUntilNanos < 0) {
             return false;
@@ -188,10 +201,10 @@ public class ScreenManager {
                 double guiX = scaleManager.windowToGuiX(mouseX);
                 double guiY = scaleManager.windowToGuiY(mouseY);
                 currentScreen.update(guiX, guiY);
-                return currentScreen.mouseClicked(guiX, guiY, button);
+                return currentScreen.mouseClicked(guiX, guiY, button, mods);
             } else {
                 currentScreen.update(mouseX, mouseY);
-                return currentScreen.mouseClicked(mouseX, mouseY, button);
+                return currentScreen.mouseClicked(mouseX, mouseY, button, mods);
             }
         } finally {
             handlingMouseClick = false;
@@ -206,6 +219,21 @@ public class ScreenManager {
             return currentScreen.mouseReleased(guiX, guiY, button);
         } else {
             return currentScreen.mouseReleased(mouseX, mouseY, button);
+        }
+    }
+
+    public boolean handleMouseDrag(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (currentScreen == null) return false;
+        if (currentScreen.usesLogicalCoordinates()) {
+            double guiX = scaleManager.windowToGuiX(mouseX);
+            double guiY = scaleManager.windowToGuiY(mouseY);
+            double guiDragX = guiX - scaleManager.windowToGuiX(mouseX - dragX);
+            double guiDragY = guiY - scaleManager.windowToGuiY(mouseY - dragY);
+            currentScreen.update(guiX, guiY);
+            return currentScreen.mouseDragged(guiX, guiY, button, guiDragX, guiDragY);
+        } else {
+            currentScreen.update(mouseX, mouseY);
+            return currentScreen.mouseDragged(mouseX, mouseY, button, dragX, dragY);
         }
     }
 
