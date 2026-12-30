@@ -77,6 +77,10 @@ public class WorldStorageDirectory {
         return resolvePath("landmarks.json");
     }
 
+    public File getFaunaFile() {
+        return resolvePath("fauna.json");
+    }
+
     public File getRegionsDir() {
         File dir = resolvePath("regions");
         dir.mkdirs();

@@ -124,6 +124,9 @@ public class MasterTestSuite {
         // E5.3a: Precipitation System Pure CPU Gate
         runSuite("E5.3a: Precipitation System CPU Gate", () -> E5PrecipitationTest.main(new String[0]));
 
+        // Biome Fauna Ecology, Models, Pose Evaluator, Simulation & Persistence (Headless)
+        runSuite("Biome Fauna: Ecology, Models & Simulation (Headless)", () -> FaunaEcologyTest.main(new String[0]));
+
         // Phase 6: Structure Generation & POI Framework
         runSuite("Phase 6: Structure Generation & POI Framework", () -> FiniteStructureGenerationTest.main(new String[0]));
 
@@ -158,6 +161,9 @@ public class MasterTestSuite {
 
             // E5 Resource Infrastructure: Shader cleanup, 3x idempotent disposal, modal stack & 5-cycle leak check
             runSuite("E5: Resource Infrastructure & Lifecycle Suite", () -> ResourceInfrastructureTest.main(new String[0]));
+
+            // Biome Fauna OpenGL 3.3 Integration: All 20 species, shadows, GL state restore, culling & 3x cleanup
+            runSuite("Biome Fauna: OpenGL 3.3 Renderer Integration", () -> FaunaGlIntegrationTest.main(new String[0]));
         }
 
         // Non-Mining & Exploration: Block Protection, Pickup & Item Invariants
