@@ -105,6 +105,16 @@ public class MasterTestSuite {
         // E5.4 Stage 7: Comprehensive Geography & Biome V6 Acceptance Suite
         runSuite("E5.4 Stage 7: Geography & Biome V6 Acceptance", () -> GeographyBiomeV6Test.main(new String[0]));
 
+        // E5.5 Stage 1-7: Hydrology V7 Compatibility, Routing, Lakes, Rivers, Consumers & Acceptance
+        runSuite("E5.5 Stage 1: V6 Golden & V7 Gate", () -> V6CompatibilityGoldenTest.main(new String[0]));
+        runSuite("E5.5 Stage 2: Hydrology Routing Core", () -> HydrologyRoutingStage2Test.main(new String[0]));
+        runSuite("E5.5 Stage 3: Lakes, Outlets & Buckets", () -> HydrologyLakesStage3Test.main(new String[0]));
+        runSuite("E5.5 Stage 3b: Perf Cleanup & Spillway 16v32", () -> HydrologyStage3bVerificationTest.main(new String[0]));
+        runSuite("E5.5 Stage 4: Rivers, Spillways & Validator", () -> HydrologyStage4Test.main(new String[0]));
+        runSuite("E5.5 Stage 5: V7 Consumer Integration", () -> HydrologyStage5ConsumerTest.main(new String[0]));
+        runSuite("E5.5 Stage 6b: Primitives, Geometry & V7 Foam", () -> HydrologyStage6bTest.main(new String[0]));
+        runSuite("E5.5 Stage 6: 6-Seed Validation & 7-Metric Benchmark", () -> HydrologyStage6BenchmarkAndValidation.main(new String[0]));
+
         // E5.1: Shared Environment & Regional Weather Model
         runSuite("E5.1: Shared Environment & Regional Weather Model", () -> E5WeatherModelTest.main(new String[0]));
 
