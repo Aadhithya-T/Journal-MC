@@ -89,6 +89,7 @@ public class FocusManager {
         Widget clicked = null;
         for (int i = widgets.size() - 1; i >= 0; i--) {
             Widget w = widgets.get(i);
+            if (!w.isEnabled()) continue;
             if (w.isMouseOver(mouseX, mouseY)) {
                 clicked = w;
                 break;
