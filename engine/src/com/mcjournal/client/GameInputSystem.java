@@ -1,6 +1,7 @@
 package com.mcjournal.client;
 
 import com.mcjournal.client.gui.EscapeMenuScreen;
+import com.mcjournal.client.gui.JournalStatsScreen;
 
 import static org.lwjgl.glfw.GLFW.*;
 
@@ -15,8 +16,13 @@ public class GameInputSystem {
     public void handleInGameMouseLook(MCJournalApp app, Window window, InputHandler input, Player player, Camera camera) {
         if (input == null || window == null || player == null || camera == null) return;
 
-        if (input.isKeyDown(GLFW_KEY_ESCAPE)) {
+        if (input.consumeEscapePress()) {
             app.setScreen(new EscapeMenuScreen(app));
+            return;
+        }
+
+        if (input.consumeJournalPress() && app.getWorldSession() != null && app.getWorldSession().isInWorld()) {
+            app.setScreen(new JournalStatsScreen(app, null));
             return;
         }
 
