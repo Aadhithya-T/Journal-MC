@@ -68,7 +68,6 @@ public class GameRenderer {
     public void init() {
         guiRenderer = new GuiRenderer();
         fontRenderer = new FontRenderer();
-        fontRenderer.init();
         hudRenderer = new HudRenderer();
         hudRenderer.init();
 
@@ -130,6 +129,20 @@ public class GameRenderer {
 
     public FontRenderer getFontRenderer() {
         return fontRenderer;
+    }
+
+    public FontRenderer setFontConfig(FontRenderer.FontConfig config) {
+        if (config == null) return fontRenderer;
+        if (fontRenderer != null && fontRenderer.getConfig() == config) {
+            return fontRenderer;
+        }
+        FontRenderer.ACTIVE_CONFIG = config;
+        FontRenderer next = new FontRenderer(config);
+        if (fontRenderer != null) {
+            fontRenderer.cleanup();
+        }
+        this.fontRenderer = next;
+        return this.fontRenderer;
     }
 
     public AtmosphereState getAtmosphereState() {
@@ -597,11 +610,16 @@ public class GameRenderer {
                 precipitationSystem.reset();
                 lastPrecipCm = null;
             }
-            // Authentic Minecraft dirt background (Title / Menus)
+            // Authentic Minecraft dirt background (Title / Menus), scaled to logical GUI resolution
             if (atlas != null) {
-                guiRenderer.begin(window.getFramebufferWidth(), window.getFramebufferHeight());
+                GuiScaleManager scaleManager = screenManager.getScaleManager();
+                scaleManager.update(window.getFramebufferWidth(), window.getFramebufferHeight(),
+                        window.getWindowWidth(), window.getWindowHeight());
+                guiRenderer.begin(scaleManager.getGuiWidth(), scaleManager.getGuiHeight(),
+                        0, 0, window.getFramebufferWidth(), window.getFramebufferHeight(),
+                        window.getFramebufferHeight());
                 try {
-                    guiRenderer.drawDirtBackground(atlas.getTextureId(), window.getFramebufferWidth(), window.getFramebufferHeight());
+                    guiRenderer.drawDirtBackground(atlas.getTextureId(), scaleManager.getGuiWidth(), scaleManager.getGuiHeight(), 32);
                 } finally {
                     guiRenderer.end();
                 }

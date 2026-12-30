@@ -227,6 +227,14 @@ public class WorldSession implements WorldContextProvider {
                 player, camera, chunkRenderer, settings, atmosphericSystem);
     }
 
+    public void enterWorld(long seed, String worldName, String biome, WorldSaveManager.SavedWorld existingSave,
+                           Player player, Camera camera, ChunkRenderer chunkRenderer,
+                           GameSettings settings, AtmosphericTimeSystem atmosphericSystem,
+                           int worldSize, com.mcjournal.world.WorldConfiguration.BoundaryType boundaryType) {
+        enterWorld(WorldSaveManager.DEFAULT_SAVES_DIR, seed, worldName, biome, existingSave,
+                player, camera, chunkRenderer, settings, atmosphericSystem, worldSize, boundaryType);
+    }
+
     /**
      * Enters a world session, initializing chunks, weather, and environment sampling.
      *
@@ -243,6 +251,16 @@ public class WorldSession implements WorldContextProvider {
     public void enterWorld(File savesDir, long seed, String worldName, String biome, WorldSaveManager.SavedWorld existingSave,
                            Player player, Camera camera, ChunkRenderer chunkRenderer,
                            GameSettings settings, AtmosphericTimeSystem atmosphericSystem) {
+        enterWorld(savesDir, seed, worldName, biome, existingSave, player, camera, chunkRenderer,
+                settings, atmosphericSystem,
+                com.mcjournal.world.WorldConfiguration.DEFAULT_WIDTH,
+                com.mcjournal.world.WorldConfiguration.BoundaryType.NATURAL);
+    }
+
+    public void enterWorld(File savesDir, long seed, String worldName, String biome, WorldSaveManager.SavedWorld existingSave,
+                           Player player, Camera camera, ChunkRenderer chunkRenderer,
+                           GameSettings settings, AtmosphericTimeSystem atmosphericSystem,
+                           int worldSize, com.mcjournal.world.WorldConfiguration.BoundaryType boundaryType) {
         this.currentBiome = biome;
         this.currentWorldName = worldName;
         this.currentSeed = seed;
@@ -250,8 +268,16 @@ public class WorldSession implements WorldContextProvider {
 
         com.mcjournal.world.WorldConfiguration worldConfig;
         if (existingSave == null) {
+            int safeSize = (worldSize > 0) ? worldSize : com.mcjournal.world.WorldConfiguration.DEFAULT_WIDTH;
+            com.mcjournal.world.WorldConfiguration.BoundaryType safeBoundary =
+                    (boundaryType != null) ? boundaryType : com.mcjournal.world.WorldConfiguration.BoundaryType.NATURAL;
             // Newly created worlds opt into CURRENT_GENERATION_VERSION (V7 as of E5.5 Stage 7).
-            worldConfig = com.mcjournal.world.WorldConfiguration.createCurrent(seed);
+            worldConfig = new com.mcjournal.world.WorldConfiguration(
+                    safeSize, safeSize, com.mcjournal.world.WorldConfiguration.DEFAULT_HEIGHT,
+                    seed, com.mcjournal.world.WorldConfiguration.CURRENT_GENERATION_VERSION,
+                    safeBoundary, safeSize / 2,
+                    com.mcjournal.world.WorldConfiguration.DEFAULT_SPAWN_Y, safeSize / 2
+            );
         } else if (!existingSave.isLegacy()) {
             // Existing V4+ format saves strictly preserve their persisted generationVersion (e.g. 1..6).
             worldConfig = existingSave.toWorldConfiguration();

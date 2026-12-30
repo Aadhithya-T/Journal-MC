@@ -42,6 +42,7 @@ public class MCJournalApp {
     private int currentFps = 60;
     private int frameCount = 0;
     private double fpsTimer = 0.0;
+    private boolean pendingScreenshot = false;
 
     public MCJournalApp() {
         this.window = new Window("Journal-MC", 1280, 760);
@@ -62,7 +63,7 @@ public class MCJournalApp {
         applySettings();
 
         gameRenderer.init();
-        screenManager.setFontRenderer(gameRenderer.getFontRenderer());
+        applyFontProfile();
         worldSession.init();
         camera.updateProjection(window.getAspectRatio());
 
@@ -120,6 +121,11 @@ public class MCJournalApp {
             float partialTick = (float) (tickAccumulator / TICK_DURATION);
             render(deltaTime, partialTick);
 
+            if (pendingScreenshot) {
+                pendingScreenshot = false;
+                captureScreenshotNow();
+            }
+
             window.update();
 
             // Frame Rate Limiter
@@ -167,20 +173,40 @@ public class MCJournalApp {
         worldSession.enterWorld(seed, worldName, biome, existingSave, player, camera,
                 gameRenderer.getChunkRenderer(), settings, atmosphericSystem);
         setScreen(null);
+        input.clearInGameDeltas();
+    }
+
+    public void enterWorld(long seed, String worldName, String biome, WorldSaveManager.SavedWorld existingSave,
+                           int worldSize, com.mcjournal.world.WorldConfiguration.BoundaryType boundaryType) {
+        worldSession.enterWorld(seed, worldName, biome, existingSave, player, camera,
+                gameRenderer.getChunkRenderer(), settings, atmosphericSystem, worldSize, boundaryType);
+        setScreen(null);
+        input.clearInGameDeltas();
     }
 
     public void resumeGame() {
         setScreen(null);
+        input.clearInGameDeltas();
     }
 
     public void saveAndQuitToTitle() {
-        worldSession.saveAndQuit(player, atmosphericSystem.getWorldTimeTicks());
+        WorldSession.WorldShutdownReport report = worldSession.saveAndQuit(player, atmosphericSystem.getWorldTimeTicks());
         setScreen(new TitleScreen(this));
+        notifyIfShutdownUnclean(report);
     }
 
     public void saveAndQuitToWorlds() {
-        worldSession.saveAndQuit(player, atmosphericSystem.getWorldTimeTicks());
+        WorldSession.WorldShutdownReport report = worldSession.saveAndQuit(player, atmosphericSystem.getWorldTimeTicks());
         setScreen(new WorldSelectScreen(this));
+        notifyIfShutdownUnclean(report);
+    }
+
+    private void notifyIfShutdownUnclean(WorldSession.WorldShutdownReport report) {
+        if (report != null && !report.clean()) {
+            String msg = "Warning: World save reported errors.\n" + report.summary();
+            pushScreen(new ConfirmScreen(this, "Save Warning", msg, "OK", "Dismiss", true,
+                    this::popScreen, this::popScreen));
+        }
     }
 
     public void quitGame() {
@@ -202,7 +228,20 @@ public class MCJournalApp {
             camera.setFov(settings.fov);
             camera.updateProjection(window.getAspectRatio());
         }
+        applyFontProfile();
         worldSession.setRenderDistance(settings.renderDistance);
+    }
+
+    private void applyFontProfile() {
+        if (gameRenderer.getFontRenderer() == null) return;
+        FontRenderer activeFont = gameRenderer.getFontRenderer();
+        if (settings != null) {
+            FontRenderer.FontConfig targetFont = "proportional".equals(settings.fontProfile)
+                    ? FontRenderer.MINECRAFT_PROPORTIONAL
+                    : FontRenderer.MONOCRAFT;
+            activeFont = gameRenderer.setFontConfig(targetFont);
+        }
+        screenManager.setFontRenderer(activeFont);
     }
 
     public void setScreen(Screen screen) {
@@ -214,7 +253,11 @@ public class MCJournalApp {
     }
 
     public Screen popScreen() {
-        return screenManager.popScreen();
+        Screen next = screenManager.popScreen();
+        if (next == null) {
+            input.clearInGameDeltas();
+        }
+        return next;
     }
 
     public void closeAllScreens() {
@@ -261,6 +304,10 @@ public class MCJournalApp {
 
     
     public void takeScreenshot() {
+        pendingScreenshot = true;
+    }
+
+    private void captureScreenshotNow() {
         String filename = ScreenshotHelper.saveScreenshot(window.getWidth(), window.getHeight());
         if (filename != null && getHudRenderer() != null) {
             getHudRenderer().setNotification("Saved screenshot as " + filename);
