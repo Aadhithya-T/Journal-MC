@@ -74,18 +74,47 @@ public class GuiPhase4OverlapDiagnosticTest {
                 mockWorld.createdAt = "2026-11-02";
                 WorldEditScreen editScreen = new WorldEditScreen(null, mockWorld);
                 editScreen.init(guiW, guiH);
-                List<GuiDiagnostics.Violation> editViolations = GuiDiagnostics.checkScreen(editScreen, null);
-                if (!editViolations.isEmpty()) {
-                    for (GuiDiagnostics.Violation v : editViolations) {
-                        System.err.println("VIOLATION in EditScreen (" + resW + "x" + resH + " scale=" + scale + "): " + v);
-                    }
-                    throw new AssertionError("WorldEditScreen has " + editViolations.size() + " layout violations at "
-                            + resW + "x" + resH + " scale=" + scale);
-                }
+                checkNoViolations(editScreen, "WorldEditScreen", resW, resH, scale);
+
+                // Test TitleScreen
+                TitleScreen titleScreen = new TitleScreen(null);
+                titleScreen.init(guiW, guiH);
+                checkNoViolations(titleScreen, "TitleScreen", resW, resH, scale);
+
+                // Test OptionsScreen
+                OptionsScreen optionsScreen = new OptionsScreen(null, null);
+                optionsScreen.init(guiW, guiH);
+                checkNoViolations(optionsScreen, "OptionsScreen", resW, resH, scale);
+
+                // Test EscapeMenuScreen
+                EscapeMenuScreen escapeScreen = new EscapeMenuScreen(null);
+                escapeScreen.init(guiW, guiH);
+                checkNoViolations(escapeScreen, "EscapeMenuScreen", resW, resH, scale);
+
+                // Test JournalStatsScreen
+                JournalStatsScreen journalScreen = new JournalStatsScreen(null, null);
+                journalScreen.init(guiW, guiH);
+                checkNoViolations(journalScreen, "JournalStatsScreen", resW, resH, scale);
+
+                // Test ConfirmScreen
+                ConfirmScreen confirmScreen = new ConfirmScreen(null, "Confirm?", "Proceed with action?\nThis cannot be undone.", () -> {}, () -> {});
+                confirmScreen.init(guiW, guiH);
+                checkNoViolations(confirmScreen, "ConfirmScreen", resW, resH, scale);
             }
         }
 
-        System.out.println("[Phase 4 Diagnostics] Verified WorldSelectScreen, WorldCreateScreen, and WorldEditScreen across 12 resolution/scale configurations: 0 violations.");
+        System.out.println("[Phase 4 Diagnostics] Verified all 8 screens across 12 resolution/scale configurations: 0 violations.");
+    }
+
+    private static void checkNoViolations(Screen screen, String name, int resW, int resH, int scale) {
+        List<GuiDiagnostics.Violation> violations = GuiDiagnostics.checkScreen(screen, null);
+        if (!violations.isEmpty()) {
+            for (GuiDiagnostics.Violation v : violations) {
+                System.err.println("VIOLATION in " + name + " (" + resW + "x" + resH + " scale=" + scale + "): " + v);
+            }
+            throw new AssertionError(name + " has " + violations.size() + " layout violations at "
+                    + resW + "x" + resH + " scale=" + scale);
+        }
     }
 }
 

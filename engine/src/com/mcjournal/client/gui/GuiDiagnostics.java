@@ -60,7 +60,7 @@ public class GuiDiagnostics {
 
         List<ElementBounds> elements = new ArrayList<>();
 
-        // 1. Collect all registered widgets
+        // 1. Collect all registered widgets (clamping scrolled ListRows to viewport clip bounds)
         int widgetIdx = 0;
         for (Widget w : screen.getWidgets()) {
             if (!w.isVisible()) continue;
@@ -69,44 +69,121 @@ public class GuiDiagnostics {
                     (w instanceof TextField tf) ? ("Field:" + tf.getPlaceholder()) :
                     (w instanceof Label lbl) ? ("Label:" + lbl.getText()) :
                     w.getClass().getSimpleName();
-            elements.add(new ElementBounds("widget-" + widgetIdx, label, Math.round(w.getX()), Math.round(w.getY()), Math.round(w.getWidth()), Math.round(w.getHeight())));
+            int wx = Math.round(w.getX());
+            int wy = Math.round(w.getY());
+            int ww = Math.round(w.getWidth());
+            int wh = Math.round(w.getHeight());
+            if (screen instanceof WorldSelectScreen wss && w instanceof ListRow) {
+                int clipTop = wss.getCardY();
+                int clipBottom = wss.getListBottomY();
+                int clippedTop = Math.max(wy, clipTop);
+                int clippedBottom = Math.min(wy + wh, clipBottom);
+                if (clippedBottom <= clippedTop) continue;
+                wy = clippedTop;
+                wh = clippedBottom - clippedTop;
+            } else if (screen instanceof JournalStatsScreen jss && w instanceof ListRow) {
+                int clipTop = jss.getListY();
+                int clipBottom = jss.getListBottomY();
+                int clippedTop = Math.max(wy, clipTop);
+                int clippedBottom = Math.min(wy + wh, clipBottom);
+                if (clippedBottom <= clippedTop) continue;
+                wy = clippedTop;
+                wh = clippedBottom - clippedTop;
+            }
+            elements.add(new ElementBounds("widget-" + widgetIdx, label, wx, wy, ww, wh));
         }
 
-        // 2. Specific screen custom elements (headers, cards, labels)
+        // 2. Fallback bounds only for screens that have not registered equivalent Label/Panel/ListRow/CycleButton widgets
+        boolean hasTitleWidget = false;
+        boolean hasPanelWidget = false;
+        boolean hasCycleWidget = false;
+        boolean hasRowWidget = false;
+        for (Widget w : screen.getWidgets()) {
+            if (!w.isVisible()) continue;
+            if (w instanceof Label lbl && (Math.round(lbl.getY()) <= GuiLayout.TITLE_Y + 4
+                    || (screen instanceof EscapeMenuScreen && "Game Menu".equals(lbl.getText())))) {
+                hasTitleWidget = true;
+            } else if (w instanceof Panel) {
+                hasPanelWidget = true;
+            } else if (w instanceof CycleButton<?>) {
+                hasCycleWidget = true;
+            } else if (w instanceof ListRow) {
+                hasRowWidget = true;
+            }
+        }
+
         if (screen instanceof WorldSelectScreen wss) {
-            // Screen Title
-            int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
-            float titleW = font != null ? font.width("Select World", TextStyle.TITLE) : 140;
-            int titleX = Math.round((screenW - titleW) / 2.0f);
-            elements.add(new ElementBounds("header-title", "Select World", titleX, 8, Math.round(titleW), titleH));
-
-            // World Selection Card
-            elements.add(new ElementBounds("world-card", "World Card", wss.getCardX(), wss.getCardY(), wss.getCardW(), wss.getCardH()));
+            if (!hasTitleWidget) {
+                int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
+                float titleW = font != null ? font.width("Select World", TextStyle.TITLE) : 140;
+                int titleX = Math.round((screenW - titleW) / 2.0f);
+                elements.add(new ElementBounds("header-title", "Select World", titleX, 8, Math.round(titleW), titleH));
+            }
+            if (!hasRowWidget) {
+                elements.add(new ElementBounds("world-card", "World Card", wss.getCardX(), wss.getCardY(), wss.getCardW(), wss.getCardH()));
+            }
         } else if (screen instanceof WorldCreateScreen wcs) {
-            // Screen Title
-            int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
-            float titleW = font != null ? font.width("Create New World", TextStyle.TITLE) : 160;
-            int titleX = Math.round((screenW - titleW) / 2.0f);
-            elements.add(new ElementBounds("header-title", "Create New World", titleX, 8, Math.round(titleW), titleH));
-
-            // Form Labels
-            int labelH = font != null ? Math.round(font.getLineHeight(TextStyle.BODY)) : 10;
-            elements.add(new ElementBounds("lbl-name", "World Name", wcs.getFormX(), wcs.getNameLabelY(), 100, labelH));
-            elements.add(new ElementBounds("lbl-seed", "World Seed", wcs.getFormX(), wcs.getSeedLabelY(), 100, labelH));
-
-            // Two-Line Option Cards
-            elements.add(new ElementBounds("card-mode", "Game Mode Card", wcs.getFormX(), wcs.getCard1Y(), wcs.getFormW(), wcs.getCardH()));
-            elements.add(new ElementBounds("card-type", "World Type Card", wcs.getFormX(), wcs.getCard2Y(), wcs.getFormW(), wcs.getCardH()));
+            if (!hasTitleWidget) {
+                int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
+                float titleW = font != null ? font.width("Create New World", TextStyle.TITLE) : 160;
+                int titleX = Math.round((screenW - titleW) / 2.0f);
+                elements.add(new ElementBounds("header-title", "Create New World", titleX, 8, Math.round(titleW), titleH));
+            }
+            if (!hasPanelWidget && !hasCycleWidget) {
+                int labelH = font != null ? Math.round(font.getLineHeight(TextStyle.BODY)) : 10;
+                int nameW = measureFallbackLabelWidth(font, "World Name", TextStyle.BODY);
+                int seedW = measureFallbackLabelWidth(font, "World Seed", TextStyle.BODY);
+                elements.add(new ElementBounds("lbl-name", "World Name", wcs.getFormX(), wcs.getNameLabelY(), nameW, labelH));
+                elements.add(new ElementBounds("lbl-seed", "World Seed", wcs.getFormX(), wcs.getSeedLabelY(), seedW, labelH));
+                elements.add(new ElementBounds("card-mode", "Game Mode Card", wcs.getFormX(), wcs.getCard1Y(), wcs.getFormW(), wcs.getCardH()));
+                elements.add(new ElementBounds("card-type", "World Type Card", wcs.getFormX(), wcs.getCard2Y(), wcs.getFormW(), wcs.getCardH()));
+            }
         } else if (screen instanceof WorldEditScreen wes) {
-            int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
-            float titleW = font != null ? font.width("Edit World", TextStyle.TITLE) : 100;
-            int titleX = Math.round((screenW - titleW) / 2.0f);
-            elements.add(new ElementBounds("header-title", "Edit World", titleX, GuiLayout.TITLE_Y, Math.round(titleW), titleH));
-
-            int labelH = font != null ? Math.round(font.getLineHeight(TextStyle.BODY)) : 10;
-            elements.add(new ElementBounds("lbl-name", "World Name", wes.getFormX(), wes.getNameLabelY(), 100, labelH));
-
-            elements.add(new ElementBounds("world-card", "World Info Card", wes.getFormX(), wes.getCardY(), wes.getFormW(), wes.getCardH()));
+            if (!hasTitleWidget) {
+                int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
+                float titleW = font != null ? font.width("Edit World", TextStyle.TITLE) : 100;
+                int titleX = Math.round((screenW - titleW) / 2.0f);
+                elements.add(new ElementBounds("header-title", "Edit World", titleX, GuiLayout.TITLE_Y, Math.round(titleW), titleH));
+            }
+            if (!hasPanelWidget) {
+                int labelH = font != null ? Math.round(font.getLineHeight(TextStyle.BODY)) : 10;
+                int nameW = measureFallbackLabelWidth(font, "World Name", TextStyle.BODY);
+                elements.add(new ElementBounds("lbl-name", "World Name", wes.getFormX(), wes.getNameLabelY(), nameW, labelH));
+                elements.add(new ElementBounds("world-card", "World Info Card", wes.getFormX(), wes.getCardY(), wes.getFormW(), wes.getCardH()));
+            }
+        } else if (screen instanceof TitleScreen ts) {
+            int logoW = Math.min(260, screenW - 20);
+            int logoH = Math.round(logoW * ts.getLogoRenderer().getAspectRatio());
+            int logoX = GuiLayout.centerX(screenW, logoW);
+            int logoY = Math.max(8, screenH / 2 - 90);
+            if (logoW > 0 && logoH > 0) {
+                elements.add(new ElementBounds("title-logo", "Journal-MC Logo", logoX, logoY, logoW, Math.max(1, logoH - 4)));
+            }
+        } else if (screen instanceof OptionsScreen) {
+            if (!hasTitleWidget) {
+                int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
+                int titleW = measureFallbackLabelWidth(font, "Video Settings & Options", TextStyle.TITLE);
+                elements.add(new ElementBounds("header-title", "Video Settings & Options", GuiLayout.centerX(screenW, titleW), 6, titleW, titleH));
+            }
+        } else if (screen instanceof EscapeMenuScreen) {
+            if (!hasTitleWidget) {
+                int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
+                int titleW = measureFallbackLabelWidth(font, "Game Menu", TextStyle.TITLE);
+                int startY = Math.max(46, screenH / 2 - 56);
+                elements.add(new ElementBounds("header-title", "Game Menu", GuiLayout.centerX(screenW, titleW), Math.max(14, startY - 28), titleW, titleH));
+            }
+        } else if (screen instanceof JournalStatsScreen) {
+            if (!hasTitleWidget) {
+                int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
+                int titleW = measureFallbackLabelWidth(font, "Journal & Statistics", TextStyle.TITLE);
+                elements.add(new ElementBounds("header-title", "Journal & Statistics", GuiLayout.centerX(screenW, titleW), 8, titleW, titleH));
+            }
+        } else if (screen instanceof ConfirmScreen cs) {
+            if (!hasTitleWidget) {
+                int titleH = font != null ? Math.round(font.getLineHeight(TextStyle.TITLE)) : 20;
+                int titleW = measureFallbackLabelWidth(font, cs.getTitle(), TextStyle.TITLE);
+                elements.add(new ElementBounds("header-title", cs.getTitle(), GuiLayout.centerX(screenW, titleW), GuiLayout.TITLE_Y, titleW, titleH));
+            }
         }
 
         // 3. Containment check: x >= 0, y >= 0, x + w <= screenW, y + h <= screenH
@@ -147,5 +224,14 @@ public class GuiDiagnostics {
         }
 
         return violations;
+    }
+
+    private static int measureFallbackLabelWidth(FontRenderer font, String text, TextStyle style) {
+        if (text == null || text.isEmpty()) return 0;
+        if (font != null) {
+            return Math.max(1, Math.round(font.width(text, style)));
+        }
+        float scale = (style != null) ? style.getScale() : 1.0f;
+        return Math.max(1, Math.round(text.length() * 6.0f * scale));
     }
 }
