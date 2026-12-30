@@ -398,6 +398,44 @@ public class ChunkNeighborhood {
     }
 
     /**
+     * Returns {@code true} only for E5.5 V7+ hydrology worlds, isolating V7 rendering adjustments
+     * from frozen V1-V6 meshing behavior.
+     */
+    public boolean isHydrologyV7() {
+        return this.bounds.getConfig().generationVersion()
+            >= com.mcjournal.world.WorldConfiguration.HYDROLOGY_GENERATION_VERSION;
+    }
+
+    /**
+     * Detects 1-block-wide pinched channel voxels (such as narrow carved lake spillways and
+     * 1-block mountain brooks) where opposing banks or 3+ solid sides pinch the water column.
+     * Used strictly on V7 worlds to prevent full-width white contact-foam saturation while
+     * keeping ordinary 2+ block rivers, lakes, inland seas, and ocean shorelines untouched.
+     */
+    public boolean isNarrowChannelBlock(int lx, int y, int lz) {
+        boolean sE = isSolid(lx + 1, y, lz);
+        boolean sW = isSolid(lx - 1, y, lz);
+        boolean sS = isSolid(lx, y, lz + 1);
+        boolean sN = isSolid(lx, y, lz - 1);
+        if ((sE && sW) || (sS && sN)) return true;
+        int solidCount = (sE ? 1 : 0) + (sW ? 1 : 0) + (sS ? 1 : 0) + (sN ? 1 : 0);
+        if (solidCount >= 3) return true;
+        // 90-degree turn corner inside a 1-block-wide spillway (2 solid, 2 water where an adjacent water neighbor is pinched)
+        if (solidCount == 2) {
+            if (!sE && isWater(lx + 1, y, lz) && isOpposingPinched(lx + 1, y, lz)) return true;
+            if (!sW && isWater(lx - 1, y, lz) && isOpposingPinched(lx - 1, y, lz)) return true;
+            if (!sS && isWater(lx, y, lz + 1) && isOpposingPinched(lx, y, lz + 1)) return true;
+            if (!sN && isWater(lx, y, lz - 1) && isOpposingPinched(lx, y, lz - 1)) return true;
+        }
+        return false;
+    }
+
+    private boolean isOpposingPinched(int lx, int y, int lz) {
+        return (isSolid(lx + 1, y, lz) && isSolid(lx - 1, y, lz))
+            || (isSolid(lx, y, lz + 1) && isSolid(lx, y, lz - 1));
+    }
+
+    /**
      * Soft symmetric overhang Ambient Occlusion factor for a water surface corner at (vx, y, vz).
      * Checks the 4 voxel cells sharing this corner directly above the water plane (y + 1).
      */

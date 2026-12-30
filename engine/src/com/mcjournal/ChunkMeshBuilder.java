@@ -280,6 +280,15 @@ public class ChunkMeshBuilder {
                 float g1 = isSurface ? neighborhood.computeWaterShoreline(x + c[1][0], y, z + c[1][2]) : 0.0f;
                 float g2 = isSurface ? neighborhood.computeWaterShoreline(x + c[2][0], y, z + c[2][2]) : 0.0f;
                 float g3 = isSurface ? neighborhood.computeWaterShoreline(x + c[3][0], y, z + c[3][2]) : 0.0f;
+                // E5.5 Stage 6b Task C (V7-only): prevent saturated contactBand foam blanket on 1-block spillways;
+                // preserves full 1.0f shoreline foam on ordinary 2+ block rivers, lakes, inland seas, and V1-V6 worlds.
+                if (isSurface && face.norm[1] > 0.5f && neighborhood.isHydrologyV7()
+                        && neighborhood.isNarrowChannelBlock(x, y, z)) {
+                    g0 *= 0.62f;
+                    g1 *= 0.62f;
+                    g2 *= 0.62f;
+                    g3 *= 0.62f;
+                }
 
                 // Free vColor.b channel carries soft overhang corner AO (zero vertex-layout change)
                 float b0 = isSurface ? neighborhood.computeWaterCornerAO(x + c[0][0], y, z + c[0][2]) : 1.0f;
