@@ -29,6 +29,9 @@ public class TextField extends Widget {
 
     private boolean isMouseSelecting = false;
     private long windowHandle = 0;
+    private FontRenderer lastFont = null;
+    private float lastContentW = 0.0f;
+    private float lastScale = 1.0f;
 
     public TextField(int id, float x, float y, float width, float height) {
         super(x, y, width, height);
@@ -46,7 +49,11 @@ public class TextField extends Widget {
     public void setText(String newText) {
         this.text = (newText != null) ? newText : "";
         if (text.length() > maxLength) {
-            this.text = text.substring(0, maxLength);
+            int trimLen = maxLength;
+            if (trimLen > 0 && Character.isHighSurrogate(text.charAt(trimLen - 1))) {
+                trimLen--;
+            }
+            this.text = text.substring(0, trimLen);
         }
         this.caretPos = Math.clamp(caretPos, 0, text.length());
         this.selectionAnchor = -1;
@@ -224,19 +231,36 @@ public class TextField extends Widget {
     }
 
     private void clampDisplayOffset() {
+        if (displayOffset > text.length()) {
+            displayOffset = text.length();
+        }
         if (caretPos < displayOffset) {
             displayOffset = caretPos;
+        }
+        if (lastFont != null && lastContentW > 0.0f) {
+            while (displayOffset > 0) {
+                int prevOffset = text.offsetByCodePoints(displayOffset, -1);
+                String candidate = text.substring(prevOffset);
+                if (lastFont.getStringWidth(candidate, lastScale, false) <= lastContentW) {
+                    displayOffset = prevOffset;
+                } else {
+                    break;
+                }
+            }
         }
     }
 
     private void ensureCaretVisible(FontRenderer font, float scale, float maxW) {
+        if (displayOffset > text.length()) {
+            displayOffset = text.length();
+        }
         if (caretPos < displayOffset) {
             displayOffset = caretPos;
         }
 
         while (displayOffset < caretPos && displayOffset < text.length()) {
             String sub = text.substring(displayOffset, caretPos);
-            if (font.getStringWidth(sub, scale) <= maxW) {
+            if (font.getStringWidth(sub, scale, false) <= maxW) {
                 break;
             }
             displayOffset = text.offsetByCodePoints(displayOffset, 1);
@@ -260,7 +284,46 @@ public class TextField extends Widget {
     }
 
     @Override
+    public void onFocusLost() {
+        super.onFocusLost();
+        isMouseSelecting = false;
+    }
+
+    /**
+     * Resolves the closest Unicode code-point caret index corresponding to a logical mouse X coordinate.
+     */
+    public int getCaretIndexAtMouse(double mouseX, FontRenderer font) {
+        if (text.isEmpty()) return 0;
+        if (font == null) return text.length();
+
+        float paddingX = 4.0f;
+        double relX = mouseX - (x + paddingX);
+        if (relX <= 0.0) {
+            return Math.clamp(displayOffset, 0, text.length());
+        }
+
+        float scale = height >= 28 ? 2.0f : 1.0f;
+        int pos = Math.clamp(displayOffset, 0, text.length());
+        float curWidth = 0.0f;
+
+        while (pos < text.length()) {
+            int nextPos = text.offsetByCodePoints(pos, 1);
+            String glyph = text.substring(pos, nextPos);
+            float glyphW = font.getStringWidth(glyph, scale, false);
+            if (relX < curWidth + glyphW * 0.5f) {
+                return pos;
+            }
+            curWidth += glyphW;
+            pos = nextPos;
+        }
+        return text.length();
+    }
+
+    @Override
     public void render(GuiRenderer gui, FontRenderer font, double mouseX, double mouseY, float deltaTime) {
+        if (font != null) {
+            this.lastFont = font;
+        }
         if (!isVisible) return;
 
         // 1. Inset Background Box
@@ -277,8 +340,10 @@ public class TextField extends Widget {
 
         // 2. Text layout parameters
         float paddingX = 4.0f;
-        float contentW = width - paddingX * 2.0f;
+        float contentW = Math.max(0.0f, width - paddingX * 2.0f);
         float scale = height >= 28 ? 2.0f : 1.0f;
+        this.lastContentW = contentW;
+        this.lastScale = scale;
         float fontH = font.getFontHeight(scale);
         float textY = Math.round(y + (height - fontH) / 2.0f);
 
@@ -286,17 +351,18 @@ public class TextField extends Widget {
 
         // 3. Render Placeholder if empty and not focused
         if (text.isEmpty() && !isFocused && !placeholder.isEmpty()) {
-            font.drawString(gui, placeholder, x + paddingX, textY, scale, 0x777777, false);
+            String drawPlaceholder = font.ellipsize(placeholder, contentW, scale);
+            font.drawString(gui, drawPlaceholder, x + paddingX, textY, scale, 0x777777, false, 1.0f, false);
             return;
         }
 
-        // 4. Calculate Visible String Slice
+        // 4. Calculate Visible String Slice (literal characters, no § formatting codes)
         String visibleSlice = "";
         int sliceEnd = displayOffset;
         while (sliceEnd < text.length()) {
             int nextSliceEnd = text.offsetByCodePoints(sliceEnd, 1);
             String test = text.substring(displayOffset, nextSliceEnd);
-            if (font.getStringWidth(test, scale) > contentW) {
+            if (font.getStringWidth(test, scale, false) > contentW) {
                 break;
             }
             sliceEnd = nextSliceEnd;
@@ -312,14 +378,14 @@ public class TextField extends Widget {
             int visibleSelEnd = Math.min(sliceEnd, selEnd);
 
             if (visibleSelStart < visibleSelEnd) {
-                float startX = x + paddingX + font.getStringWidth(text.substring(displayOffset, visibleSelStart), scale);
-                float endX = x + paddingX + font.getStringWidth(text.substring(displayOffset, visibleSelEnd), scale);
+                float startX = x + paddingX + font.getStringWidth(text.substring(displayOffset, visibleSelStart), scale, false);
+                float endX = x + paddingX + font.getStringWidth(text.substring(displayOffset, visibleSelEnd), scale, false);
                 gui.drawRect(startX, textY - 1, endX - startX, fontH + 2, 0.20f, 0.40f, 0.85f, 0.70f);
             }
         }
 
-        // 6. Render Visible Text
-        font.drawString(gui, visibleSlice, x + paddingX, textY, scale, isEnabled ? 0xE0E0E0 : 0x707070, true);
+        // 6. Render Visible Text (literal characters so § stays visible and aligned with caret)
+        font.drawString(gui, visibleSlice, x + paddingX, textY, scale, isEnabled ? 0xE0E0E0 : 0x707070, true, 1.0f, false);
 
         // 7. Render Caret
         if (isFocused && isEnabled) {
@@ -330,7 +396,7 @@ public class TextField extends Widget {
             }
 
             if (isCaretVisible && caretPos >= displayOffset && caretPos <= sliceEnd) {
-                float caretX = x + paddingX + font.getStringWidth(text.substring(displayOffset, caretPos), scale);
+                float caretX = x + paddingX + font.getStringWidth(text.substring(displayOffset, caretPos), scale, false);
                 gui.drawRect(caretX, textY - 1, 1.0f, fontH + 2, 1.0f, 1.0f, 1.0f, 0.90f);
             }
         }
@@ -343,13 +409,7 @@ public class TextField extends Widget {
         if (isMouseOver(mouseX, mouseY) && button == 0) {
             setFocused(true);
             isMouseSelecting = true;
-            // Approximate character position at click
-            float paddingX = 4.0f;
-            double relX = mouseX - (x + paddingX);
-            int targetPos = displayOffset;
-            float scale = height >= 28 ? 2.0f : 1.0f;
-            // Place caret at end by default or approximate
-            targetPos = text.length();
+            int targetPos = getCaretIndexAtMouse(mouseX, lastFont);
             setCaretPosition(targetPos);
             selectionAnchor = caretPos;
             return true;
@@ -460,6 +520,7 @@ public class TextField extends Widget {
                         int nextPos = text.offsetByCodePoints(caretPos, 1);
                         text = text.substring(0, caretPos) + text.substring(nextPos);
                     }
+                    clampDisplayOffset();
                     resetBlink();
                     if (onTextChanged != null) onTextChanged.accept(text);
                 }
