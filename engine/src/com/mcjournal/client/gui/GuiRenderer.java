@@ -66,6 +66,18 @@ public class GuiRenderer {
     private int prevVbo;
     private int prevProgram;
 
+    // Active logical/viewport transform & scissor state
+    private int activeLogicalW = 1;
+    private int activeLogicalH = 1;
+    private int activeViewportX = 0;
+    private int activeViewportY = 0;
+    private int activeViewportW = 1;
+    private int activeViewportH = 1;
+    private int activeFramebufferH = 1;
+    private boolean scissorActive = false;
+    private boolean prevScissorEnabled = false;
+    private final int[] prevScissorBox = new int[4];
+
     public GuiRenderer() {
         this.guiShader = new ShaderProgram("/shaders/gui_vertex.glsl", "/shaders/gui_fragment.glsl");
         this.vertexBuffer = MemoryUtil.memAllocFloat(BUFFER_CAPACITY_FLOATS);
@@ -182,6 +194,15 @@ public class GuiRenderer {
         int glY = fbH - (viewportY + viewportH);
         glViewport(viewportX, glY, viewportW, viewportH);
 
+        activeLogicalW = Math.max(1, logicalWidth);
+        activeLogicalH = Math.max(1, logicalHeight);
+        activeViewportX = viewportX;
+        activeViewportY = viewportY;
+        activeViewportW = Math.max(1, viewportW);
+        activeViewportH = Math.max(1, viewportH);
+        activeFramebufferH = Math.max(1, fbH);
+        scissorActive = false;
+
         // 3. Configure Orthographic Projection Matrix
         orthoMatrix.identity();
         orthoMatrix.ortho2D(0, logicalWidth, logicalHeight, 0);
@@ -231,6 +252,9 @@ public class GuiRenderer {
         try {
             flush();
         } finally {
+            if (scissorActive) {
+                endScissor();
+            }
             // Restore texture 0 binding first (flush temporarily uses GL_TEXTURE0)
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, prevTexture0Binding);
@@ -271,6 +295,44 @@ public class GuiRenderer {
         } else {
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
+    }
+
+    /**
+     * Flushes pending quads and enables an OpenGL scissor clip region specified in
+     * logical GUI coordinates, mapped accurately to the active scaled framebuffer viewport.
+     */
+    public void beginScissor(float x, float y, float w, float h) {
+        if (!isDrawing) return;
+        flush();
+        if (!scissorActive) {
+            prevScissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
+            glGetIntegerv(GL_SCISSOR_BOX, prevScissorBox);
+            scissorActive = true;
+        }
+        float scaleX = (float) activeViewportW / (float) activeLogicalW;
+        float scaleY = (float) activeViewportH / (float) activeLogicalH;
+        int sx = activeViewportX + Math.round(x * scaleX);
+        int syTop = activeViewportY + Math.round(y * scaleY);
+        int sw = Math.max(0, Math.round(w * scaleX));
+        int sh = Math.max(0, Math.round(h * scaleY));
+        int glY = activeFramebufferH - (syTop + sh);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(sx, glY, sw, sh);
+    }
+
+    /**
+     * Flushes scissored quads and restores the previous OpenGL scissor state.
+     */
+    public void endScissor() {
+        if (!isDrawing || !scissorActive) return;
+        flush();
+        if (prevScissorEnabled) {
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(prevScissorBox[0], prevScissorBox[1], prevScissorBox[2], prevScissorBox[3]);
+        } else {
+            glDisable(GL_SCISSOR_TEST);
+        }
+        scissorActive = false;
     }
 
     public void drawRect(float x, float y, float w, float h, float r, float g, float b, float a) {
@@ -435,15 +497,19 @@ public class GuiRenderer {
     }
 
     public void drawDirtBackground(int textureId, int screenWidth, int screenHeight) {
+        drawDirtBackground(textureId, screenWidth, screenHeight, 32);
+    }
+
+    public void drawDirtBackground(int textureId, int screenWidth, int screenHeight, int tileSize) {
         float[] uv = TextureAtlas.getTileUV(2); // BlockType DIRT = 2
-        int tileSize = 64;
-        for (int y = 0; y < screenHeight; y += tileSize) {
-            int h = Math.min(tileSize, screenHeight - y);
-            float vFraction = (float) h / (float) tileSize;
+        int effectiveTile = Math.max(8, tileSize);
+        for (int y = 0; y < screenHeight; y += effectiveTile) {
+            int h = Math.min(effectiveTile, screenHeight - y);
+            float vFraction = (float) h / (float) effectiveTile;
             float vEnd = uv[3] + (uv[2] - uv[3]) * vFraction;
-            for (int x = 0; x < screenWidth; x += tileSize) {
-                int w = Math.min(tileSize, screenWidth - x);
-                float uFraction = (float) w / (float) tileSize;
+            for (int x = 0; x < screenWidth; x += effectiveTile) {
+                int w = Math.min(effectiveTile, screenWidth - x);
+                float uFraction = (float) w / (float) effectiveTile;
                 float uEnd = uv[0] + (uv[1] - uv[0]) * uFraction;
                 drawTexturedQuad(textureId, x, y, w, h, uv[0], uv[3], uEnd, vEnd, 0.28f, 0.28f, 0.28f, 1.0f);
             }
