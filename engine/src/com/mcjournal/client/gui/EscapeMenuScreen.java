@@ -8,10 +8,12 @@ import org.lwjgl.glfw.GLFW;
  * centralized input dispatch, and screen navigation to Journal & Stats.
  */
 public class EscapeMenuScreen extends Screen {
+    private Label titleLabel;
     private Button resumeBtn;
     private Button journalBtn;
     private Button optionsBtn;
     private Button quitBtn;
+    private Button quitTitleBtn;
 
     public EscapeMenuScreen(MCJournalApp app) {
         super(app);
@@ -26,6 +28,9 @@ public class EscapeMenuScreen extends Screen {
     public void init(int width, int height) {
         super.init(width, height);
 
+        titleLabel = new Label("Game Menu", 0, 0, width, 20, TextStyle.TITLE, Label.Alignment.CENTER);
+        addWidget(titleLabel);
+
         // 1. Back to Game (Resume)
         resumeBtn = new Button(1, "Back to Game", 0, 0, 200, 20, () -> {
             if (app != null) app.resumeGame();
@@ -35,13 +40,13 @@ public class EscapeMenuScreen extends Screen {
 
         // 2. Journal & Stats
         journalBtn = new Button(2, "Journal & Stats", 0, 0, 200, 20, () -> {
-            if (app != null) app.setScreen(new JournalStatsScreen(app, this));
+            if (app != null) app.pushScreen(new JournalStatsScreen(app, this));
         });
         addWidget(journalBtn);
 
         // 3. Options...
         optionsBtn = new Button(3, "Options...", 0, 0, 200, 20, () -> {
-            if (app != null) app.setScreen(new OptionsScreen(app, this));
+            if (app != null) app.pushScreen(new OptionsScreen(app, this));
         });
         addWidget(optionsBtn);
 
@@ -51,6 +56,12 @@ public class EscapeMenuScreen extends Screen {
         });
         addWidget(quitBtn);
 
+        // 5. Save and Quit to Title
+        quitTitleBtn = new Button(5, "Save and Quit to Title", 0, 0, 200, 20, () -> {
+            if (app != null) app.saveAndQuitToTitle();
+        });
+        addWidget(quitTitleBtn);
+
         layout();
     }
 
@@ -59,7 +70,12 @@ public class EscapeMenuScreen extends Screen {
         int btnW = Math.min(200, width - 24);
         int btnH = 20;
         int centerX = GuiLayout.centerX(width, btnW);
-        int startY = Math.max(50, height / 2 - 44);
+        int startY = Math.max(46, height / 2 - 56);
+
+        if (titleLabel != null) {
+            titleLabel.setPosition(0, Math.max(14, startY - 28));
+            titleLabel.setSize(width, 20);
+        }
 
         if (resumeBtn != null) {
             resumeBtn.setPosition(centerX, startY);
@@ -76,6 +92,10 @@ public class EscapeMenuScreen extends Screen {
         if (quitBtn != null) {
             quitBtn.setPosition(centerX, startY + 72);
             quitBtn.setSize(btnW, btnH);
+        }
+        if (quitTitleBtn != null) {
+            quitTitleBtn.setPosition(centerX, startY + 96);
+            quitTitleBtn.setSize(btnW, btnH);
         }
     }
 
@@ -95,23 +115,15 @@ public class EscapeMenuScreen extends Screen {
         // Semi-transparent darkened vignette overlay over the frozen 3D world
         gui.drawRect(0, 0, width, height, 0.0f, 0.0f, 0.0f, 0.65f);
 
-        // Header Title
-        String title = "Game Menu";
-        float titleScale = 0.85f;
-        float titleW = font.getStringWidth(title, titleScale);
-        font.drawString(gui, title, GuiLayout.centerX(width, (int) titleW), Math.max(20, height / 2 - 68), titleScale, 0xffffff, true);
-
-        // Render Buttons
+        // Render global widgets (titleLabel, buttons, tooltips)
         super.render(gui, font, mouseX, mouseY, deltaTime);
     }
 
     @Override
     public void keyPressed(int keyCode, int scanCode, int action, int mods) {
-        if (action == GLFW.GLFW_PRESS || action == GLFW.GLFW_REPEAT) {
-            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
-                if (app != null) app.resumeGame();
-                return;
-            }
+        if (action == GLFW.GLFW_PRESS && keyCode == GLFW.GLFW_KEY_ESCAPE) {
+            if (app != null) app.resumeGame();
+            return;
         }
         super.keyPressed(keyCode, scanCode, action, mods);
     }
