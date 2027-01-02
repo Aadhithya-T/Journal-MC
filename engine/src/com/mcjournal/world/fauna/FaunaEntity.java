@@ -45,6 +45,7 @@ public final class FaunaEntity {
 
     private boolean despawning;
     private float ageSeconds;
+    private String currentBiomeId;
 
     // Package-internal tracking fields to keep hot simulation loops allocation-free.
     float unloadedSeconds;
@@ -90,6 +91,7 @@ public final class FaunaEntity {
         this.targetY = y;
         this.targetZ = z;
         this.groundY = (float) y;
+        this.currentBiomeId = species.homeBiomeId();
     }
 
     /** Captures the current transform, animation phase, and fade alpha before advancing a tick. */
@@ -107,6 +109,22 @@ public final class FaunaEntity {
     /** Snapshots previous values equal to current values (used after teleport/spawn/load). */
     public void snapPrevious() {
         capturePrevious();
+    }
+
+    /** Restores previous interpolation transform values explicitly (used during persistence load). */
+    public void restorePrevious(
+            double prevX, double prevY, double prevZ,
+            float prevYaw, float prevPitch, float prevRoll,
+            float prevAnimPhase, float prevFadeAlpha
+    ) {
+        this.prevX = prevX;
+        this.prevY = prevY;
+        this.prevZ = prevZ;
+        this.prevYaw = wrapAngle(prevYaw);
+        this.prevPitch = prevPitch;
+        this.prevRoll = prevRoll;
+        this.prevAnimPhase = prevAnimPhase;
+        this.prevFadeAlpha = Math.clamp(prevFadeAlpha, 0.0f, 1.0f);
     }
 
     public double lerpX(float partialTick) {
@@ -276,4 +294,11 @@ public final class FaunaEntity {
 
     public float getAgeSeconds() { return ageSeconds; }
     public void setAgeSeconds(float ageSeconds) { this.ageSeconds = ageSeconds; }
+
+    public String getCurrentBiomeId() { return currentBiomeId; }
+    public void setCurrentBiomeId(String currentBiomeId) {
+        if (currentBiomeId != null && !currentBiomeId.isBlank()) {
+            this.currentBiomeId = currentBiomeId;
+        }
+    }
 }
