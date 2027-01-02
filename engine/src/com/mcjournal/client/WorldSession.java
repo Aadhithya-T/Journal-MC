@@ -79,6 +79,7 @@ public class WorldSession implements WorldContextProvider {
     private com.mcjournal.world.environment.RegionalWeatherModel weatherModel;
     private com.mcjournal.world.environment.EnvironmentSampler environmentSampler;
     private FaunaSystem faunaSystem;
+    private boolean faunaSaveBlocked = false;
     private final com.mcjournal.world.environment.MutableEnvironment faunaScratchEnv =
             new com.mcjournal.world.environment.MutableEnvironment();
     private Player currentPlayer;
@@ -151,6 +152,10 @@ public class WorldSession implements WorldContextProvider {
 
     public FaunaSystem getFaunaSystem() {
         return faunaSystem;
+    }
+
+    public boolean isFaunaSaveBlocked() {
+        return faunaSaveBlocked;
     }
 
     public String getWorldId() {
@@ -473,6 +478,7 @@ public class WorldSession implements WorldContextProvider {
             }
 
             this.particleManager.clear();
+            boolean newFaunaSaveBlocked = false;
             FaunaSystem newFaunaSystem = new FaunaSystem(
                 seed,
                 FaunaRegistry.createDefaultRegistry(),
@@ -481,12 +487,26 @@ public class WorldSession implements WorldContextProvider {
                 RenderingConfig.faunaMaxSpawnRadius,
                 RenderingConfig.faunaDespawnRadius
             );
-            if (storageDirectory.getFaunaFile().exists()) {
-                newFaunaSystem.loadFromJson(
-                    WorldStorageDirectory.readStringSafe(storageDirectory.getFaunaFile()),
-                    metadata.getWorldId()
+            File faunaFile = storageDirectory.getFaunaFile();
+            if (faunaFile.exists()) {
+                String faunaJson = WorldStorageDirectory.readStringSafe(faunaFile);
+                boolean loadedOk = faunaJson != null && newFaunaSystem.loadFromJson(
+                    faunaJson,
+                    metadata.getWorldId(),
+                    newChunkManager.getWorldBounds()
                 );
+                if (!loadedOk) {
+                    newFaunaSaveBlocked = true;
+                    String reason = (faunaJson == null)
+                            ? "Could not read fauna.json"
+                            : String.valueOf(newFaunaSystem.getLastLoadError());
+                    System.err.println("[WorldSession] ERROR: Rejected fauna.json for world '" + currentWorldName
+                            + "' [" + metadata.getWorldId() + "]: " + reason
+                            + ". Original file preserved; fauna autosave blocked for this session.");
+                    backupRejectedFaunaFile(faunaFile);
+                }
             }
+            this.faunaSaveBlocked = newFaunaSaveBlocked;
             this.faunaSystem = newFaunaSystem;
             this.chunkManager = newChunkManager;
             this.weatherModel = newWeatherModel;
@@ -654,12 +674,16 @@ public class WorldSession implements WorldContextProvider {
             }
         }
         if (faunaSystem != null) {
-            try {
-                WorldStorageDirectory.writeStringAtomic(storageDirectory.getFaunaFile(), faunaSystem.toJson(wid));
-            } catch (Exception e) {
-                String msg = "Failed to write fauna.json: " + e.getMessage();
-                errors.add(msg);
-                System.err.println("[WorldSession] ERROR: " + msg);
+            if (faunaSaveBlocked) {
+                System.err.println("[WorldSession] WARNING: Skipping fauna.json write because the original file failed to load.");
+            } else {
+                try {
+                    WorldStorageDirectory.writeStringAtomic(storageDirectory.getFaunaFile(), faunaSystem.toJson(wid));
+                } catch (Exception e) {
+                    String msg = "Failed to write fauna.json: " + e.getMessage();
+                    errors.add(msg);
+                    System.err.println("[WorldSession] ERROR: " + msg);
+                }
             }
         }
 
@@ -720,6 +744,7 @@ public class WorldSession implements WorldContextProvider {
             faunaSystem.clear();
             faunaSystem = null;
         }
+        faunaSaveBlocked = false;
         currentPlayer = null;
         prevBlockX = Integer.MIN_VALUE;
         prevBlockY = Integer.MIN_VALUE;
@@ -731,6 +756,17 @@ public class WorldSession implements WorldContextProvider {
             System.err.println("[WorldSession] ERROR: " + lastShutdownReport.summary());
         }
         return lastShutdownReport;
+    }
+
+    private void backupRejectedFaunaFile(File faunaFile) {
+        try {
+            File backupFile = new File(faunaFile.getParentFile(),
+                    faunaFile.getName() + ".corrupt." + System.currentTimeMillis() + ".bak");
+            java.nio.file.Files.copy(faunaFile.toPath(), backupFile.toPath());
+            System.err.println("[WorldSession] Backed up rejected fauna.json to " + backupFile.getAbsolutePath());
+        } catch (Exception backupErr) {
+            System.err.println("[WorldSession] ERROR: Failed to back up rejected fauna.json: " + backupErr.getMessage());
+        }
     }
 
     public WorldShutdownReport shutdown(Player player, double worldTimeTicks) {
