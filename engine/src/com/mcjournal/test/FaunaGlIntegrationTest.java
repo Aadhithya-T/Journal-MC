@@ -55,6 +55,9 @@ public class FaunaGlIntegrationTest {
             testRenderAll20WithAndWithoutShadows(renderer, all20, camera, frustum);
             testCallerGlStateRestoration(renderer, all20, camera, frustum);
             testPartialTickAndFrustumCulling(renderer, camera, frustum);
+            testMissingModelFallbackSkipsSafely(renderer, camera, frustum);
+            testTranslucentAndOpaqueSeparation(renderer, camera, frustum);
+            testMaxPopulationAndBatchOverflow(renderer, camera, frustum);
             testTripleIdempotentCleanup(renderer);
 
             System.out.println(">>> ALL FAUNA OPENGL 3.3 INTEGRATION TESTS PASSED! <<<\n");
@@ -264,8 +267,96 @@ public class FaunaGlIntegrationTest {
         System.out.println("PASS");
     }
 
+    private static void testMissingModelFallbackSkipsSafely(FaunaRenderer renderer,
+                                                            Camera camera, FrustumCuller frustum) {
+        System.out.print("[FAUNA-GL-04] Unknown species without model skips safely (F-02)... ");
+        FaunaSpecies custom = new FaunaSpecies(
+                "unmodeled_test_critter", "Unmodeled Critter", "plains",
+                com.mcjournal.world.fauna.FaunaLocomotion.TERRESTRIAL,
+                com.mcjournal.world.fauna.FaunaActivityCycle.DIURNAL,
+                1, 1, 1.0f, 0.5f, 0.5f, 1.0f, 1.0f,
+                1.0f, 2.0f, 5.0f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.3f,
+                com.mcjournal.world.fauna.FaunaPalette.fromSrgb(0x888888, 0x666666, 0xAAAAAA, 0xCCCCCC, 0x444444, 0x111111, 0x000000),
+                "Missing-model fallback test species"
+        );
+        FaunaEntity entity = new FaunaEntity(2000L, custom, 0.0, 0.0, 0.0, 0.0f, 1.0f, 1);
+        entity.setFadeAlpha(1.0f);
+        entity.snapPrevious();
+        check(com.mcjournal.client.fauna.FaunaModelLibrary.findModel(custom.id()) == null,
+                "findModel must return null for unregistered model");
+        renderSample(renderer, List.of(entity), camera, frustum, 1.0f, true);
+        assertNoGlError("renderEntities missing model fallback");
+        check(renderer.getLastRenderedEntities() == 0,
+                "Entity without model must be skipped safely, got " + renderer.getLastRenderedEntities());
+        System.out.println("PASS");
+    }
+
+    private static void testTranslucentAndOpaqueSeparation(FaunaRenderer renderer,
+                                                           Camera camera, FrustumCuller frustum) {
+        System.out.print("[FAUNA-GL-05] Opaque + fading translucent batch separation & shadow shader uniforms (F-14/F-15)... ");
+        FaunaRegistry reg = FaunaRegistry.createDefaultRegistry();
+        FaunaEntity opaque = new FaunaEntity(3001L, reg.getSpecies("amber_stag"), -1.0, 0.0, 0.0, 0.0f, 1.0f, 1);
+        opaque.setFadeAlpha(1.0f);
+        opaque.snapPrevious();
+        FaunaEntity fading = new FaunaEntity(3002L, reg.getSpecies("rust_fox"), 1.0, 0.0, 0.0, 0.0f, 1.0f, 2);
+        fading.setFadeAlpha(0.5f);
+        fading.snapPrevious();
+        renderSample(renderer, List.of(opaque, fading), camera, frustum, 1.0f, true);
+        assertNoGlError("renderEntities opaque + fading");
+        check(renderer.getLastRenderedEntities() == 2,
+                "Expected 2 rendered entities (opaque + fading), got " + renderer.getLastRenderedEntities());
+        check(renderer.getLastDrawCalls() >= 3,
+                "Expected >= 3 draw calls (opaque + shadow + translucent), got " + renderer.getLastDrawCalls());
+        System.out.println("PASS");
+    }
+
+    private static void testMaxPopulationAndBatchOverflow(FaunaRenderer renderer,
+                                                         Camera camera, FrustumCuller frustum) {
+        System.out.print("[FAUNA-GL-06] 140-entity stress & forced batch-overflow flush (F-17)... ");
+        FaunaRegistry reg = FaunaRegistry.createDefaultRegistry();
+        List<FaunaSpecies> allSpecies = reg.getAllSpecies();
+        List<FaunaEntity> crowd140 = new ArrayList<>(140);
+        for (int i = 0; i < 140; i++) {
+            FaunaSpecies sp = allSpecies.get(i % allSpecies.size());
+            int col = i % 14;
+            int row = i / 14;
+            double x = (col - 6.5) * 1.4;
+            double z = -row * 1.6;
+            double y = sp.isAirborne() ? 1.5 : 0.0;
+            FaunaEntity e = new FaunaEntity(4000L + i, sp, x, y, z, 0.25f * i, 1.0f, i * 13);
+            e.setGroundY(0.0f);
+            e.setInWater(sp.isAquatic());
+            e.setOnGround(!sp.isAirborne() && !sp.isAquatic());
+            e.setFadeAlpha((i % 7 == 0) ? 0.55f : 1.0f);
+            e.snapPrevious();
+            crowd140.add(e);
+        }
+        renderSample(renderer, crowd140, camera, frustum, 1.0f, true);
+        assertNoGlError("renderEntities 140 crowd shadows ON");
+        check(renderer.getLastRenderedEntities() == 140,
+                "Expected 140 rendered entities in stress test, got " + renderer.getLastRenderedEntities());
+
+        // Forced batch overflow (> MAX_BATCH_VERTICES = 65,536) with 280 opaque entities
+        List<FaunaEntity> overflow = new ArrayList<>(280);
+        for (int i = 0; i < 280; i++) {
+            FaunaSpecies sp = allSpecies.get(i % allSpecies.size());
+            FaunaEntity e = new FaunaEntity(5000L + i, sp, ((i % 20) - 9.5) * 0.8, 0.0, -(i / 20) * 0.8, 0.1f * i, 1.0f, i);
+            e.setGroundY(0.0f);
+            e.setFadeAlpha(1.0f);
+            e.snapPrevious();
+            overflow.add(e);
+        }
+        renderSample(renderer, overflow, camera, frustum, 1.0f, false);
+        assertNoGlError("renderEntities batch overflow");
+        check(renderer.getLastEmittedVertices() > FaunaRenderer.MAX_BATCH_VERTICES,
+                "Expected > MAX_BATCH_VERTICES emitted, got " + renderer.getLastEmittedVertices());
+        check(renderer.getLastDrawCalls() >= 2,
+                "Batch overflow must trigger >= 2 draw calls, got " + renderer.getLastDrawCalls());
+        System.out.println("PASS");
+    }
+
     private static void testTripleIdempotentCleanup(FaunaRenderer renderer) {
-        System.out.print("[FAUNA-GL-04] 3x idempotent cleanup() with zero GL errors... ");
+        System.out.print("[FAUNA-GL-07] 3x idempotent cleanup() with zero GL errors... ");
         for (int i = 1; i <= 3; i++) {
             renderer.cleanup();
             assertNoGlError("cleanup #" + i);
