@@ -22,6 +22,22 @@ public record FaunaPalette(
         float er, float eg, float eb,
         float mr, float mg, float mb
 ) {
+    public FaunaPalette {
+        requireChannel("pr", pr); requireChannel("pg", pg); requireChannel("pb", pb);
+        requireChannel("sr", sr); requireChannel("sg", sg); requireChannel("sb", sb);
+        requireChannel("ar", ar); requireChannel("ag", ag); requireChannel("ab", ab);
+        requireChannel("br", br); requireChannel("bg", bg); requireChannel("bb", bb);
+        requireChannel("dr", dr); requireChannel("dg", dg); requireChannel("db", db);
+        requireChannel("er", er); requireChannel("eg", eg); requireChannel("eb", eb);
+        requireChannel("mr", mr); requireChannel("mg", mg); requireChannel("mb", mb);
+    }
+
+    private static void requireChannel(String name, float value) {
+        if (!Float.isFinite(value) || value < 0.0f || value > 1.0f) {
+            throw new IllegalArgumentException("FaunaPalette channel '" + name + "' must be finite in [0, 1], got " + value);
+        }
+    }
+
     /**
      * Converts seven sRGB {@code 0xRRGGBB} hex colors into a linear RGB {@link FaunaPalette}
      * using {@code pow(c / 255.0, 2.2)}.
