@@ -54,6 +54,7 @@ public class GameRenderer {
     private final PrecipitationSystem precipitationSystem = new PrecipitationSystem();
     private PrecipitationRenderer precipitationRenderer;
     private FaunaRenderer faunaRenderer;
+    private boolean faunaInitFailed = false;
     private com.mcjournal.ChunkManager lastPrecipCm = null;
     private final MutableEnvironment scratchEnv = new MutableEnvironment();
     private WeatherEvalContext weatherEvalContext = WeatherEvalContext.NATURAL;
@@ -96,9 +97,26 @@ public class GameRenderer {
         pr.init();
         precipitationRenderer = pr;
 
+        tryInitFaunaRenderer();
+    }
+
+    private void tryInitFaunaRenderer() {
+        if (faunaRenderer != null || faunaInitFailed || !RenderingConfig.faunaEnabled) {
+            return;
+        }
         FaunaRenderer fr = new FaunaRenderer();
-        fr.init();
-        faunaRenderer = fr;
+        try {
+            fr.init();
+            faunaRenderer = fr;
+        } catch (Throwable t) {
+            faunaInitFailed = true;
+            faunaRenderer = null;
+            try {
+                fr.cleanup();
+            } catch (Throwable ignored) {}
+            System.err.println("[GameRenderer] ERROR: FaunaRenderer initialization failed; fauna rendering disabled: "
+                    + t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
     }
 
     public BiomeTintMap getBiomeTintMap() {
@@ -443,6 +461,9 @@ public class GameRenderer {
             atlas.unbind();
 
             // 3.5 Render Articulated Biome Fauna & Ground Contact Shadows (before water so swimmers receive Beer-Lambert optics)
+            if (RenderingConfig.faunaEnabled && faunaRenderer == null && !faunaInitFailed) {
+                tryInitFaunaRenderer();
+            }
             if (faunaRenderer != null && RenderingConfig.faunaEnabled && worldSession.getFaunaSystem() != null) {
                 double todTicks = (worldSession.getWorldClock() != null)
                         ? worldSession.getWorldClock().getTimeOfDayTicks()
@@ -466,7 +487,8 @@ public class GameRenderer {
                         atmosphereState.getWeatherFogScale(),
                         RenderingConfig.m2AtmosphericFogEnabled && !isUnderwater,
                         fogOff,
-                        RenderingConfig.exposure
+                        RenderingConfig.exposure,
+                        shadowMapRenderer
                 );
             }
 
