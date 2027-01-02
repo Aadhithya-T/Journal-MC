@@ -12,8 +12,8 @@ public final class FaunaRegistry {
     private final Map<String, FaunaSpecies> byId = new LinkedHashMap<>();
     private final Map<String, List<FaunaSpecies>> byBiome = new LinkedHashMap<>();
     private final Map<String, List<FaunaSpecies>> unmodifiableByBiome = new LinkedHashMap<>();
-    private List<FaunaSpecies> allSnapshot = List.of();
-    private Set<String> biomeIdsSnapshot = Set.of();
+    private volatile List<FaunaSpecies> allSnapshot = List.of();
+    private volatile Set<String> biomeIdsSnapshot = Set.of();
 
     public FaunaRegistry() {}
 
