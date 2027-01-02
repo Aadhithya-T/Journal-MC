@@ -27,6 +27,17 @@ public final class FaunaModelLibrary {
         return model;
     }
 
+    /**
+     * Non-throwing model lookup for runtime rendering fallback.
+     * Returns {@code null} when {@code speciesId} is null or has no registered model.
+     */
+    public static FaunaModelDef findModel(String speciesId) {
+        if (speciesId == null) {
+            return null;
+        }
+        return MODELS.get(speciesId);
+    }
+
     public static Map<String, FaunaModelDef> getAllModels() {
         return MODELS;
     }
