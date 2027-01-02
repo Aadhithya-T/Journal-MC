@@ -49,21 +49,40 @@ public record FaunaSpecies(
         if (herdMin < 1 || herdMax < herdMin) {
             throw new IllegalArgumentException("Invalid herd range [" + herdMin + ", " + herdMax + "] for " + id);
         }
-        if (spawnWeight <= 0.0f) {
-            throw new IllegalArgumentException("spawnWeight must be positive for " + id);
+        if (!Float.isFinite(spawnWeight) || spawnWeight <= 0.0f) {
+            throw new IllegalArgumentException("spawnWeight must be finite and positive for " + id);
         }
-        if (width <= 0.0f || height <= 0.0f) {
-            throw new IllegalArgumentException("width and height must be positive for " + id);
+        if (!Float.isFinite(width) || width <= 0.0f || !Float.isFinite(height) || height <= 0.0f) {
+            throw new IllegalArgumentException("width and height must be finite and positive for " + id);
         }
-        if (minScale <= 0.0f || maxScale < minScale) {
+        if (!Float.isFinite(minScale) || minScale <= 0.0f || !Float.isFinite(maxScale) || maxScale < minScale) {
             throw new IllegalArgumentException("Invalid scale range [" + minScale + ", " + maxScale + "] for " + id);
         }
+        requireNonNegativeFinite("moveSpeed", moveSpeed, id);
+        requireNonNegativeFinite("fleeSpeed", fleeSpeed, id);
+        requireNonNegativeFinite("alertRadius", alertRadius, id);
+        requireNonNegativeFinite("fleeRadius", fleeRadius, id);
+        requireNonNegativeFinite("flightMinAlt", flightMinAlt, id);
+        requireNonNegativeFinite("flightMaxAlt", flightMaxAlt, id);
+        if (flightMaxAlt < flightMinAlt) {
+            throw new IllegalArgumentException("flightMaxAlt must be >= flightMinAlt for " + id);
+        }
+        requireNonNegativeFinite("swimMinDepth", swimMinDepth, id);
+        requireNonNegativeFinite("emissiveStrength", emissiveStrength, id);
+        if (!Float.isFinite(stormAffinity)) {
+            throw new IllegalArgumentException("stormAffinity must be finite for " + id);
+        }
+        requireNonNegativeFinite("shadowRadius", shadowRadius, id);
         if (journalNote == null) {
             journalNote = "";
         }
         stormAffinity = Math.clamp(stormAffinity, 0.0f, 1.0f);
-        emissiveStrength = Math.max(0.0f, emissiveStrength);
-        shadowRadius = Math.max(0.0f, shadowRadius);
+    }
+
+    private static void requireNonNegativeFinite(String field, float value, String speciesId) {
+        if (!Float.isFinite(value) || value < 0.0f) {
+            throw new IllegalArgumentException(field + " must be finite and >= 0 for " + speciesId + ", got " + value);
+        }
     }
 
     /**
