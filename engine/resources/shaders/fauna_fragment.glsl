@@ -23,7 +23,48 @@ uniform float uExposure;
 uniform int uIsShadowPass;
 uniform vec3 uCameraPos;
 
+// M6 Directional Terrain Shadow Map uniforms (F-15)
+uniform sampler2DShadow uShadowMap;
+uniform mat4 uLightSpaceMatrix;
+uniform int uShadowsEnabled;
+uniform float uShadowFade;
+uniform float uShadowStrength;
+uniform float uShadowTexelSize;
+uniform float uShadowBiasMin;
+uniform float uShadowBiasSlope;
+uniform float uShadowNormalOffset;
+
 out vec4 fragColor;
+
+float computeShadowVisibility(vec3 worldPos, vec3 norm, float rawNdotL) {
+    if (uShadowsEnabled == 0 || uShadowFade <= 0.001 || uShadowStrength <= 0.001) {
+        return 1.0;
+    }
+    vec3 offsetPos = worldPos + norm * (uShadowNormalOffset * (1.0 - 0.50 * rawNdotL));
+    vec4 lightClip = uLightSpaceMatrix * vec4(offsetPos, 1.0);
+    vec3 projCoords = (lightClip.xyz / lightClip.w) * 0.5 + 0.5;
+    if (projCoords.z > 1.0 || projCoords.z < 0.0
+        || projCoords.x <= 0.0 || projCoords.x >= 1.0
+        || projCoords.y <= 0.0 || projCoords.y >= 1.0) {
+        return 1.0;
+    }
+    float edgeDist = max(abs(projCoords.x - 0.5), abs(projCoords.y - 0.5));
+    float edgeFade = 1.0 - smoothstep(0.41, 0.495, edgeDist);
+    if (edgeFade <= 0.001) {
+        return 1.0;
+    }
+    float baseBias = max(uShadowBiasSlope * (1.0 - rawNdotL), uShadowBiasMin);
+    float compareDepth = projCoords.z - baseBias;
+    float lit = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec2 offset = vec2(float(x), float(y)) * uShadowTexelSize;
+            lit += texture(uShadowMap, vec3(projCoords.xy + offset, compareDepth));
+        }
+    }
+    lit /= 9.0;
+    return mix(1.0, lit, uShadowFade * uShadowStrength * edgeFade);
+}
 
 float computeFogFactor() {
     if (uFogOff == 1) {
@@ -68,11 +109,12 @@ void main() {
     float upFactor = 0.5 + 0.5 * N.y;
     vec3 ambient = mix(uGroundAmbientColor, uSkyAmbientColor, upFactor) * mix(0.32, 1.0, skyVis);
 
-    // Wrapped Lambert direct sun lighting
+    // Wrapped Lambert direct sun lighting attenuated by directional terrain shadow map
     float rawDot = dot(N, L);
     float NdotL = max(0.0, rawDot);
     float wrapL = max(0.0, (rawDot + 0.35) / 1.35);
-    float directScale = mix(0.25, 1.0, skyVis);
+    float shadowVis = computeShadowVisibility(vWorldPos, N, NdotL);
+    float directScale = mix(0.25, 1.0, skyVis) * shadowVis;
     vec3 lit = vColor * (ambient + uDirectLightColor * mix(NdotL, wrapL, 0.35) * directScale);
 
     // Subtle sky rim light on grazing edges so dark silhouettes (moor_raven, storm_wolf) read crisply
