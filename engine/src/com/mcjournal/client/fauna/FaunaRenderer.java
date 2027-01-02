@@ -4,6 +4,7 @@ import com.mcjournal.client.Camera;
 import com.mcjournal.client.FrustumCuller;
 import com.mcjournal.client.RenderingConfig;
 import com.mcjournal.client.ShaderProgram;
+import com.mcjournal.client.ShadowMapRenderer;
 import com.mcjournal.world.fauna.FaunaEntity;
 import com.mcjournal.world.fauna.FaunaPalette;
 import com.mcjournal.world.fauna.FaunaSpecies;
@@ -13,9 +14,12 @@ import org.lwjgl.system.MemoryUtil;
 
 import java.nio.FloatBuffer;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static org.lwjgl.opengl.GL11.*;
+import static org.lwjgl.opengl.GL13.*;
 import static org.lwjgl.opengl.GL14.*;
 import static org.lwjgl.opengl.GL15.*;
 import static org.lwjgl.opengl.GL20.*;
@@ -43,10 +47,13 @@ public final class FaunaRenderer {
     public static final int VERTEX_FLOATS = 12;
     public static final int VERTEX_BYTES = VERTEX_FLOATS * Float.BYTES; // 48 bytes
     public static final int MAX_BATCH_VERTICES = 65_536;
+    public static final int MAX_TRANS_VERTICES = 16_384;
     private static final int MAX_BATCH_FLOATS = MAX_BATCH_VERTICES * VERTEX_FLOATS;
+    private static final int MAX_TRANS_FLOATS = MAX_TRANS_VERTICES * VERTEX_FLOATS;
     private static final int MAX_SHADOW_ENTITIES = 512;
     private static final int MAX_SHADOW_FLOATS = MAX_SHADOW_ENTITIES * 6 * VERTEX_FLOATS;
 
+    private static final float OPAQUE_ALPHA_THRESHOLD = 0.995f;
     private static final float SHADOW_Y_OFFSET = 0.035f;
     private static final float SHADOW_MAX_HEIGHT = 12.0f;
 
@@ -54,10 +61,13 @@ public final class FaunaRenderer {
     private int vao = 0;
     private int vbo = 0;
     private FloatBuffer geomBuffer;
+    private FloatBuffer transBuffer;
     private FloatBuffer shadowBuffer;
+    private FloatBuffer activeGeomTarget;
 
     private final FaunaPoseEvaluator poseEvaluator = new FaunaPoseEvaluator();
     private final float[] jointMatrices = new float[FaunaPoseEvaluator.MAX_PARTS * 16];
+    private final Set<String> warnedMissingModels = new HashSet<>();
 
     // CPU-side timing telemetry (nanoseconds; does NOT measure async GPU execution)
     private long lastCpuPackNanos = 0L;
@@ -90,6 +100,10 @@ public final class FaunaRenderer {
         geomBuffer = MemoryUtil.memAllocFloat(MAX_BATCH_FLOATS);
         if (geomBuffer == null) {
             throw new IllegalStateException("Failed to allocate native fauna geometry buffer");
+        }
+        transBuffer = MemoryUtil.memAllocFloat(MAX_TRANS_FLOATS);
+        if (transBuffer == null) {
+            throw new IllegalStateException("Failed to allocate native fauna translucent buffer");
         }
         shadowBuffer = MemoryUtil.memAllocFloat(MAX_SHADOW_FLOATS);
         if (shadowBuffer == null) {
@@ -152,6 +166,30 @@ public final class FaunaRenderer {
                        boolean atmosphericFogEnabled,
                        boolean fogOff,
                        float exposure) {
+        render(system, camera, frustumCuller, partialTick, timeOfDayTicks, stormIntensity,
+                sunDir, directLightColor, skyAmbientColor, groundAmbientColor, lightningFlash,
+                fogColor, fogStart, fogEnd, weatherFogScale, atmosphericFogEnabled, fogOff, exposure, null);
+    }
+
+    public void render(FaunaSystem system,
+                       Camera camera,
+                       FrustumCuller frustumCuller,
+                       float partialTick,
+                       double timeOfDayTicks,
+                       float stormIntensity,
+                       Vector3f sunDir,
+                       Vector3f directLightColor,
+                       Vector3f skyAmbientColor,
+                       Vector3f groundAmbientColor,
+                       float lightningFlash,
+                       Vector3f fogColor,
+                       float fogStart,
+                       float fogEnd,
+                       float weatherFogScale,
+                       boolean atmosphericFogEnabled,
+                       boolean fogOff,
+                       float exposure,
+                       ShadowMapRenderer shadowMapRenderer) {
         if (!RenderingConfig.faunaEnabled || system == null) {
             resetTelemetry();
             return;
@@ -160,7 +198,7 @@ public final class FaunaRenderer {
                 timeOfDayTicks, stormIntensity, sunDir, directLightColor, skyAmbientColor,
                 groundAmbientColor, lightningFlash, fogColor, fogStart, fogEnd,
                 weatherFogScale, atmosphericFogEnabled, fogOff, exposure,
-                RenderingConfig.faunaContactShadowsEnabled);
+                RenderingConfig.faunaContactShadowsEnabled, shadowMapRenderer);
     }
 
     /**
@@ -186,9 +224,35 @@ public final class FaunaRenderer {
                                boolean fogOff,
                                float exposure,
                                boolean drawContactShadows) {
+        renderEntities(entities, camera, frustumCuller, partialTick, timeOfDayTicks, stormIntensity,
+                sunDir, directLightColor, skyAmbientColor, groundAmbientColor, lightningFlash,
+                fogColor, fogStart, fogEnd, weatherFogScale, atmosphericFogEnabled, fogOff,
+                exposure, drawContactShadows, null);
+    }
+
+    public void renderEntities(Collection<FaunaEntity> entities,
+                               Camera camera,
+                               FrustumCuller frustumCuller,
+                               float partialTick,
+                               double timeOfDayTicks,
+                               float stormIntensity,
+                               Vector3f sunDir,
+                               Vector3f directLightColor,
+                               Vector3f skyAmbientColor,
+                               Vector3f groundAmbientColor,
+                               float lightningFlash,
+                               Vector3f fogColor,
+                               float fogStart,
+                               float fogEnd,
+                               float weatherFogScale,
+                               boolean atmosphericFogEnabled,
+                               boolean fogOff,
+                               float exposure,
+                               boolean drawContactShadows,
+                               ShadowMapRenderer shadowMapRenderer) {
         resetTelemetry();
         if (entities == null || entities.isEmpty() || camera == null || shader == null
-                || vao == 0 || vbo == 0 || geomBuffer == null || shadowBuffer == null
+                || vao == 0 || vbo == 0 || geomBuffer == null || transBuffer == null || shadowBuffer == null
                 || sunDir == null || directLightColor == null || skyAmbientColor == null
                 || groundAmbientColor == null || fogColor == null) {
             return;
@@ -208,16 +272,25 @@ public final class FaunaRenderer {
         int prevArrayBuf = glGetInteger(GL_ARRAY_BUFFER_BINDING);
         int prevVao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
         int prevProgram = glGetInteger(GL_CURRENT_PROGRAM);
+        int prevActiveTex = glGetInteger(GL_ACTIVE_TEXTURE);
+        glActiveTexture(GL_TEXTURE1);
+        int prevTexUnit1 = glGetInteger(GL_TEXTURE_BINDING_2D);
+        glActiveTexture(prevActiveTex);
 
         long tStart = System.nanoTime();
         long packNanos = 0L;
         long drawNanos = 0L;
         boolean stateConfigured = false;
+        boolean bindShadowMap = shadowMapRenderer != null
+                && RenderingConfig.m6ShadowsEnabled
+                && shadowMapRenderer.getCurrentShadowFade() > 0.001f;
 
         try {
             geomBuffer.clear();
+            transBuffer.clear();
             shadowBuffer.clear();
             int geomVerts = 0;
+            int transVerts = 0;
             int shadowVerts = 0;
 
             FaunaPartShape.VertexConsumer consumer = this::putGeomVertex;
@@ -234,8 +307,12 @@ public final class FaunaRenderer {
                 if (species == null) {
                     continue;
                 }
-                FaunaModelDef model = FaunaModelLibrary.getModel(species.id());
+                FaunaModelDef model = FaunaModelLibrary.findModel(species.id());
                 if (model == null) {
+                    if (warnedMissingModels.size() < 128 && warnedMissingModels.add(species.id())) {
+                        System.err.println("[FaunaRenderer] Warning: No model registered for fauna species '"
+                                + species.id() + "'; skipping entity rendering.");
+                    }
                     continue;
                 }
 
@@ -244,29 +321,53 @@ public final class FaunaRenderer {
                 float ey = (float) entity.lerpY(partialTick);
                 float ez = (float) entity.lerpZ(partialTick);
                 float cullRadius = Math.max(model.boundingRadius(), Math.max(species.width(), species.height())) * scale + 0.5f;
+                float cullMinY = ey - Math.max(0.5f, cullRadius * 0.5f);
 
                 if (frustumCuller != null && !frustumCuller.isBoxInFrustum(
-                        ex - cullRadius, ey - 0.5f, ez - cullRadius,
+                        ex - cullRadius, cullMinY, ez - cullRadius,
                         ex + cullRadius, ey + cullRadius * 1.4f, ez + cullRadius)) {
                     continue;
                 }
 
-                // Compute vertex budget for this entity; flush current batch if needed
+                // Separate opaque (depthWrite=true) from fading/translucent (depthWrite=false) batches (F-14).
+                boolean isOpaque = alpha >= OPAQUE_ALPHA_THRESHOLD;
                 int entityVerts = model.partCount() * 36;
-                if (geomVerts > 0 && geomVerts + entityVerts > MAX_BATCH_VERTICES) {
-                    long tp = System.nanoTime();
-                    packNanos += (tp - tStart);
-                    if (!stateConfigured) {
-                        configureCommonShaderState(camera, sunDir, directLightColor, skyAmbientColor,
-                                groundAmbientColor, lightningFlash, fogColor, fogStart, fogEnd,
-                                weatherFogScale, atmosphericFogEnabled, fogOff, exposure);
-                        stateConfigured = true;
+                if (isOpaque) {
+                    if (geomVerts > 0 && geomVerts + entityVerts > MAX_BATCH_VERTICES) {
+                        long tp = System.nanoTime();
+                        packNanos += (tp - tStart);
+                        if (!stateConfigured) {
+                            configureCommonShaderState(camera, sunDir, directLightColor, skyAmbientColor,
+                                    groundAmbientColor, lightningFlash, fogColor, fogStart, fogEnd,
+                                    weatherFogScale, atmosphericFogEnabled, fogOff, exposure,
+                                    bindShadowMap ? shadowMapRenderer : null);
+                            stateConfigured = true;
+                        }
+                        flushGeometryBatch(geomBuffer, geomVerts, true);
+                        drawNanos += (System.nanoTime() - tp);
+                        tStart = System.nanoTime();
+                        geomBuffer.clear();
+                        geomVerts = 0;
                     }
-                    flushGeometryBatch(geomVerts);
-                    drawNanos += (System.nanoTime() - tp);
-                    tStart = System.nanoTime();
-                    geomBuffer.clear();
-                    geomVerts = 0;
+                    activeGeomTarget = geomBuffer;
+                } else {
+                    if (transVerts > 0 && transVerts + entityVerts > MAX_TRANS_VERTICES) {
+                        long tp = System.nanoTime();
+                        packNanos += (tp - tStart);
+                        if (!stateConfigured) {
+                            configureCommonShaderState(camera, sunDir, directLightColor, skyAmbientColor,
+                                    groundAmbientColor, lightningFlash, fogColor, fogStart, fogEnd,
+                                    weatherFogScale, atmosphericFogEnabled, fogOff, exposure,
+                                    bindShadowMap ? shadowMapRenderer : null);
+                            stateConfigured = true;
+                        }
+                        flushGeometryBatch(transBuffer, transVerts, false);
+                        drawNanos += (System.nanoTime() - tp);
+                        tStart = System.nanoTime();
+                        transBuffer.clear();
+                        transVerts = 0;
+                    }
+                    activeGeomTarget = transBuffer;
                 }
 
                 float yaw = entity.lerpYaw(partialTick);
@@ -302,7 +403,11 @@ public final class FaunaRenderer {
                     applyRoleColor(pal, part.colorRole(), shade);
                     curEmissive = part.emissiveFactor() * effectiveEmissive;
                     part.shape().emitTriangles(part, jointMatrices, i * 16, consumer);
-                    geomVerts += part.shape().vertexCount();
+                    if (isOpaque) {
+                        geomVerts += part.shape().vertexCount();
+                    } else {
+                        transVerts += part.shape().vertexCount();
+                    }
                 }
 
                 lastRenderedEntities++;
@@ -330,18 +435,22 @@ public final class FaunaRenderer {
             long tp = System.nanoTime();
             packNanos += (tp - tStart);
 
-            if (geomVerts > 0 || shadowVerts > 0) {
+            if (geomVerts > 0 || transVerts > 0 || shadowVerts > 0) {
                 if (!stateConfigured) {
                     configureCommonShaderState(camera, sunDir, directLightColor, skyAmbientColor,
                             groundAmbientColor, lightningFlash, fogColor, fogStart, fogEnd,
-                            weatherFogScale, atmosphericFogEnabled, fogOff, exposure);
+                            weatherFogScale, atmosphericFogEnabled, fogOff, exposure,
+                            bindShadowMap ? shadowMapRenderer : null);
                     stateConfigured = true;
                 }
                 if (geomVerts > 0) {
-                    flushGeometryBatch(geomVerts);
+                    flushGeometryBatch(geomBuffer, geomVerts, true);
                 }
                 if (shadowVerts > 0) {
                     flushShadowBatch(shadowVerts);
+                }
+                if (transVerts > 0) {
+                    flushGeometryBatch(transBuffer, transVerts, false);
                 }
                 drawNanos += (System.nanoTime() - tp);
             }
@@ -349,6 +458,9 @@ public final class FaunaRenderer {
             lastCpuPackNanos = packNanos;
             lastCpuDrawSubmitNanos = drawNanos;
         } finally {
+            glActiveTexture(GL_TEXTURE1);
+            glBindTexture(GL_TEXTURE_2D, prevTexUnit1);
+            glActiveTexture(prevActiveTex);
             glBindVertexArray(prevVao);
             glBindBuffer(GL_ARRAY_BUFFER, prevArrayBuf);
             glUseProgram(prevProgram);
@@ -374,7 +486,8 @@ public final class FaunaRenderer {
                                             float weatherFogScale,
                                             boolean atmosphericFogEnabled,
                                             boolean fogOff,
-                                            float exposure) {
+                                            float exposure,
+                                            ShadowMapRenderer shadowMapRenderer) {
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LEQUAL);
         glEnable(GL_BLEND);
@@ -397,18 +510,34 @@ public final class FaunaRenderer {
         shader.setUniform("uFogOff", fogOff ? 1 : 0);
         shader.setUniform("uExposure", exposure);
 
+        shader.setUniform("uShadowMap", 1);
+        if (shadowMapRenderer != null) {
+            shadowMapRenderer.bindDepthTexture(1);
+            shader.setUniform("uLightSpaceMatrix", shadowMapRenderer.getLightSpaceMatrix());
+            shader.setUniform("uShadowsEnabled", 1);
+            shader.setUniform("uShadowFade", shadowMapRenderer.getCurrentShadowFade());
+            shader.setUniform("uShadowStrength", RenderingConfig.m6ShadowStrength);
+            shader.setUniform("uShadowTexelSize", shadowMapRenderer.getTexelSize());
+            shader.setUniform("uShadowBiasMin", RenderingConfig.m6ShadowBiasMin);
+            shader.setUniform("uShadowBiasSlope", RenderingConfig.m6ShadowBiasSlope);
+            shader.setUniform("uShadowNormalOffset", RenderingConfig.m6ShadowNormalOffset);
+        } else {
+            shader.setUniform("uShadowsEnabled", 0);
+            shader.setUniform("uShadowFade", 0.0f);
+        }
+
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
     }
 
-    private void flushGeometryBatch(int vertexCount) {
+    private void flushGeometryBatch(FloatBuffer buffer, int vertexCount, boolean depthWrite) {
         if (vertexCount <= 0) return;
-        geomBuffer.flip();
-        glDepthMask(true);
+        buffer.flip();
+        glDepthMask(depthWrite);
         glEnable(GL_CULL_FACE);
         glCullFace(GL_BACK);
         shader.setUniform("uIsShadowPass", 0);
-        glBufferSubData(GL_ARRAY_BUFFER, 0L, geomBuffer);
+        glBufferSubData(GL_ARRAY_BUFFER, 0L, buffer);
         glDrawArrays(GL_TRIANGLES, 0, vertexCount);
         lastEmittedVertices += vertexCount;
         lastDrawCalls++;
@@ -426,7 +555,7 @@ public final class FaunaRenderer {
     }
 
     private void putGeomVertex(float px, float py, float pz, float nx, float ny, float nz) {
-        geomBuffer.put(px).put(py).put(pz)
+        activeGeomTarget.put(px).put(py).put(pz)
                   .put(nx).put(ny).put(nz)
                   .put(curColorR).put(curColorG).put(curColorB)
                   .put(curEmissive).put(curSkyVis).put(curAlpha);
@@ -486,6 +615,11 @@ public final class FaunaRenderer {
             MemoryUtil.memFree(geomBuffer);
             geomBuffer = null;
         }
+        if (transBuffer != null) {
+            MemoryUtil.memFree(transBuffer);
+            transBuffer = null;
+        }
+        activeGeomTarget = null;
         if (shadowBuffer != null) {
             MemoryUtil.memFree(shadowBuffer);
             shadowBuffer = null;
