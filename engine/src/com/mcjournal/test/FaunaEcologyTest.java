@@ -46,6 +46,9 @@ public class FaunaEcologyTest {
         testSightingTracking();
         testPersistenceRoundTripAndResilience();
         testDeterministicRngRepeatability();
+        testBatch2EcologyFixes();
+        testBatch3ReactionsAndHydrology();
+        testBatch4HardeningValidation();
 
         System.out.println(">>> ALL FAUNA ECOLOGY HEADLESS TESTS PASSED! <<<\n");
     }
@@ -213,7 +216,10 @@ public class FaunaEcologyTest {
                         "Grounded species " + sp.id() + " rest minY=" + minY[0] + " (expected |minY| < 0.08)");
             }
 
-            // Evaluate every FaunaState across multiple animation phases
+            // Evaluate every FaunaState across multiple animation phases AND validate culling bounds (F-16)
+            float cullRadius = Math.max(model.boundingRadius(), Math.max(sp.width(), sp.height())) + 0.5f;
+            float maxAbsX = 0.0f, maxAbsZ = 0.0f, minRelY = Float.POSITIVE_INFINITY, maxRelY = Float.NEGATIVE_INFINITY;
+            float[] ext = new float[4]; // [0]=maxAbsX, [1]=maxAbsZ, [2]=minRelY, [3]=maxRelY
             for (FaunaState st : allStates) {
                 for (float phase : phases) {
                     evaluator.evaluate(
@@ -230,8 +236,31 @@ public class FaunaEcologyTest {
                                     + " for " + sp.id() + " state=" + st + " phase=" + phase);
                         }
                     }
+                    ext[0] = 0.0f; ext[1] = 0.0f; ext[2] = Float.POSITIVE_INFINITY; ext[3] = Float.NEGATIVE_INFINITY;
+                    for (int i = 0; i < model.partCount(); i++) {
+                        FaunaPartDef part = model.part(i);
+                        part.shape().emitTriangles(part, matrices, i * 16, (px, py, pz, nx, ny, nz) -> {
+                            float rx = Math.abs(px - 12.5f);
+                            float ry = py - 65.0f;
+                            float rz = Math.abs(pz + 8.25f);
+                            if (rx > ext[0]) ext[0] = rx;
+                            if (rz > ext[1]) ext[1] = rz;
+                            if (ry < ext[2]) ext[2] = ry;
+                            if (ry > ext[3]) ext[3] = ry;
+                        });
+                    }
+                    maxAbsX = Math.max(maxAbsX, ext[0]);
+                    maxAbsZ = Math.max(maxAbsZ, ext[1]);
+                    minRelY = Math.min(minRelY, ext[2]);
+                    maxRelY = Math.max(maxRelY, ext[3]);
                 }
             }
+            float cullMinRelY = -Math.max(0.5f, cullRadius * 0.5f);
+            check(maxAbsX <= cullRadius && maxAbsZ <= cullRadius
+                            && minRelY >= cullMinRelY && maxRelY <= cullRadius * 1.4f,
+                    "Model " + sp.id() + " animated geometry exceeds FaunaRenderer cull box (r=" + cullRadius
+                            + ", minY=" + cullMinRelY + "): maxAbsX=" + maxAbsX + ", maxAbsZ=" + maxAbsZ
+                            + ", minRelY=" + minRelY + ", maxRelY=" + maxRelY);
         }
         System.out.println("PASS");
     }
@@ -490,13 +519,19 @@ public class FaunaEcologyTest {
             check(sys.getDiscoveredSpeciesCount() == 0, "Should not record sighting at 45m");
 
             // Move inside discovery radius
+            String expectedBiome = cm.getGenerator().resolveBiomeAt(0, 0).getId();
             sys.update(0.05, cm, 5.0, FLAT_GROUND_Y, 0.5, false, false, 6000.0, 3, 0.0f, 0.0f);
             check(sys.getDiscoveredSpeciesCount() == 1, "Expected 1 discovered species");
             FaunaSighting s1 = sys.getSightings().get("rust_fox");
             check(s1 != null, "Missing FaunaSighting for rust_fox");
             check(s1.firstSeenDay() == 3, "Expected firstSeenDay=3, got " + s1.firstSeenDay());
             check(s1.sightingCount() == 1, "Expected sightingCount=1, got " + s1.sightingCount());
-            check("forest".equals(s1.biomeId()), "Expected biomeId='forest', got " + s1.biomeId());
+            check(expectedBiome.equals(s1.biomeId()),
+                    "Expected actual observed biomeId='" + expectedBiome + "', got " + s1.biomeId());
+            check(Integer.valueOf(1).equals(sys.getCountsByBiome(cm).get(expectedBiome)),
+                    "getCountsByBiome(cm) must count entity in observed biome '" + expectedBiome + "'");
+            check(Integer.valueOf(1).equals(sys.getCountsByBiome().get(expectedBiome)),
+                    "getCountsByBiome() must reflect cached observed biome '" + expectedBiome + "'");
 
             // Stay close: must not double-count immediately
             sys.update(0.05, cm, 6.0, FLAT_GROUND_Y, 0.5, false, false, 6000.0, 4, 0.0f, 0.0f);
@@ -526,6 +561,19 @@ public class FaunaEcologyTest {
             stag.setState(FaunaState.GRAZE);
             stag.setSkyVisibility(0.75f);
             stag.setHome(2.0, -1.0);
+            stag.setTarget(8.5, FLAT_GROUND_Y, -9.25);
+            stag.setVelocity(1.5f, 0.25f, -0.75f);
+            stag.setPitch(0.18f);
+            stag.setRoll(-0.09f);
+            stag.setStateTimer(1.35f);
+            stag.setStateDuration(7.25f);
+            stag.setAnimPhase(4.5f);
+            stag.setAnimSpeed(0.6f);
+            stag.setAgeSeconds(19.4f);
+            stag.setFadeAlpha(0.85f);
+            stag.setCurrentBiomeId("desert");
+            stag.restorePrevious(4.0, FLAT_GROUND_Y, -3.2, 1.1f, 0.1f, -0.05f, 4.1f, 0.8f);
+            long origStagId = stag.getEntityId();
             FaunaEntity moth = src.spawnEntity(reg.getSpecies("lantern_moth"), -2.5, FLAT_GROUND_Y + 3.0, 6.0, -0.8f);
             moth.setState(FaunaState.SOAR);
             moth.setInWater(false);
@@ -542,29 +590,67 @@ public class FaunaEcologyTest {
             FaunaSystem dst = new FaunaSystem(1L, reg);
             dst.setAutoSpawnEnabled(false);
             check(dst.loadFromJson(json, "world-alpha"), "loadFromJson should succeed with matching worldId");
+            check(dst.getLastLoadError() == null, "Successful load must clear lastLoadError");
             check(dst.getEntityCount() == 2, "Expected 2 restored entities, got " + dst.getEntityCount());
             check(dst.getDiscoveredSpeciesCount() == 2, "Expected 2 restored sightings, got " + dst.getDiscoveredSpeciesCount());
 
             FaunaEntity r0 = dst.getEntities().get(0);
+            check(r0.getEntityId() == origStagId, "Restored entityId mismatch");
             check("amber_stag".equals(r0.getSpecies().id()), "First restored entity mismatch: " + r0.getSpecies().id());
             check(Math.abs(r0.getX() - stag.getX()) < 1e-6 && Math.abs(r0.getZ() - stag.getZ()) < 1e-6,
                     "Restored stag position mismatch");
+            check(Math.abs(r0.getPrevX() - stag.getPrevX()) < 1e-6 && Math.abs(r0.getPrevZ() - stag.getPrevZ()) < 1e-6,
+                    "Restored stag prev position mismatch");
+            check(Math.abs(r0.getVx() - stag.getVx()) < 1e-5f && Math.abs(r0.getVy() - stag.getVy()) < 1e-5f
+                    && Math.abs(r0.getVz() - stag.getVz()) < 1e-5f, "Restored stag velocity mismatch");
+            check(Math.abs(r0.getPitch() - stag.getPitch()) < 1e-5f && Math.abs(r0.getRoll() - stag.getRoll()) < 1e-5f,
+                    "Restored stag pitch/roll mismatch");
+            check(Math.abs(r0.getStateTimer() - stag.getStateTimer()) < 1e-5f
+                    && Math.abs(r0.getStateDuration() - stag.getStateDuration()) < 1e-5f,
+                    "Restored stag stateTimer/stateDuration mismatch");
+            check(Math.abs(r0.getAnimPhase() - stag.getAnimPhase()) < 1e-5f
+                    && Math.abs(r0.getAnimSpeed() - stag.getAnimSpeed()) < 1e-5f,
+                    "Restored stag animPhase/animSpeed mismatch");
+            check(Math.abs(r0.getAgeSeconds() - stag.getAgeSeconds()) < 1e-4f, "Restored stag ageSeconds mismatch");
+            check(Math.abs(r0.getFadeAlpha() - stag.getFadeAlpha()) < 1e-5f, "Restored stag fadeAlpha mismatch");
             check(Math.abs(r0.getHomeX() - stag.getHomeX()) < 1e-6 && Math.abs(r0.getHomeZ() - stag.getHomeZ()) < 1e-6,
                     "Restored stag home position mismatch");
+            check(Math.abs(r0.getTargetX() - stag.getTargetX()) < 1e-6 && Math.abs(r0.getTargetZ() - stag.getTargetZ()) < 1e-6,
+                    "Restored stag target mismatch");
             check(r0.getState() == stag.getState(), "Restored stag state mismatch");
             check(Math.abs(r0.getSkyVisibility() - stag.getSkyVisibility()) < 1e-5f, "Restored skyVisibility mismatch");
             check(r0.getVariantSeed() == stag.getVariantSeed(), "Restored variantSeed mismatch");
+            check(stag.getCurrentBiomeId().equals(r0.getCurrentBiomeId()), "Restored currentBiomeId mismatch");
+
+            // Restored sightingActive must prevent immediate double-count when player is still nearby
+            dst.update(0.05, cm, 0.0, FLAT_GROUND_Y, 0.0, false, false, 18000.0, 7, 0.0f, 0.0f);
+            check(dst.getSightings().get("amber_stag").sightingCount() == 1,
+                    "Restored sightingActive must prevent duplicate sighting immediately after load");
+
+            // Out-of-bounds entities and non-positive scale must be skipped when loading with WorldBounds
+            String boundedJson = "{\"formatVersion\":2,\"worldId\":\"world-alpha\",\"entities\":["
+                    + "{\"speciesId\":\"amber_stag\",\"x\":99999,\"y\":65,\"z\":0,\"scale\":1.0},"
+                    + "{\"speciesId\":\"amber_stag\",\"x\":10,\"y\":65,\"z\":10,\"scale\":-1.0},"
+                    + "{\"speciesId\":\"amber_stag\",\"x\":10,\"y\":65,\"z\":10,\"scale\":1.0}"
+                    + "]}";
+            FaunaSystem boundedDst = new FaunaSystem(1L, reg);
+            check(boundedDst.loadFromJson(boundedJson, "world-alpha", WorldBounds.DEFAULT),
+                    "Bounded loadFromJson should succeed");
+            check(boundedDst.getEntityCount() == 1,
+                    "Expected only 1 valid in-bounds positive-scale entity, got " + boundedDst.getEntityCount());
 
             FaunaSighting rs = dst.getSightings().get("lantern_moth");
             check(rs != null && rs.firstSeenDay() == 7 && rs.sightingCount() == 1,
                     "Restored sighting mismatch: " + rs);
 
-            // World ID mismatch must fail cleanly without mutating dst
+            // World ID mismatch must fail cleanly without mutating dst and expose lastLoadError
             check(!dst.loadFromJson(json, "world-beta"), "loadFromJson must reject mismatched worldId");
+            check(dst.getLastLoadError() != null && dst.getLastLoadError().contains("worldId"),
+                    "Expected worldId mismatch reason in lastLoadError, got: " + dst.getLastLoadError());
             check(dst.getEntityCount() == 2 && dst.getDiscoveredSpeciesCount() == 2,
                     "Rejected loadFromJson must preserve existing state");
 
-            // Corrupt / malformed inputs must return false and never throw
+            // Corrupt / malformed inputs must return false, set lastLoadError, and never throw
             String[] badInputs = {
                     null,
                     "",
@@ -578,6 +664,8 @@ public class FaunaEcologyTest {
             for (int i = 0; i < badInputs.length - 1; i++) {
                 check(!dst.loadFromJson(badInputs[i], "world-alpha"),
                         "Corrupt input index " + i + " should return false");
+                check(dst.getLastLoadError() != null && !dst.getLastLoadError().isBlank(),
+                        "Rejected input index " + i + " must set lastLoadError");
             }
             // The last input is structurally valid version 1 JSON with a bad entity entry -> must not throw
             dst.loadFromJson(badInputs[badInputs.length - 1], "world-alpha");
@@ -691,6 +779,214 @@ public class FaunaEcologyTest {
             }
         }
         return cm;
+    }
+
+    private static void testBatch2EcologyFixes() {
+        System.out.print("[FAUNA-09] Herd spacing, habitat suitability, activity AI, carrying capacity & separation (F-06..F-10)... ");
+        FaunaRegistry reg = FaunaRegistry.createDefaultRegistry();
+        ChunkManager flat = makeFlatWorld(-3, 3, -3, 3, false);
+        try {
+            // F-07: Habitat suitability rejects steep 6-block cliff for non-climber, stays positive for crag_ibex
+            FaunaSpecies stagSp = reg.getSpecies("amber_stag");
+            FaunaSpecies ibexSp = reg.getSpecies("crag_ibex");
+            FaunaSystem sys = new FaunaSystem(777L, reg, 140, 14.0, 88.0, 116.0);
+            float flatSuit = sys.evaluateHabitatSuitability(flat, stagSp, 0, 0);
+            check(flatSuit >= 0.65f, "Expected high suitability on flat grass, got " + flatSuit);
+
+            Chunk cliffChunk = flat.getChunk(new ChunkPos(0, 0));
+            for (int y = FLAT_GROUND_Y; y < FLAT_GROUND_Y + 6; y++) {
+                cliffChunk.setBlockState(6, y, 5, Blocks.STONE.getDefaultState());
+            }
+            float stagCliffSuit = sys.evaluateHabitatSuitability(flat, stagSp, 5, 5);
+            float ibexCliffSuit = sys.evaluateHabitatSuitability(flat, ibexSp, 5, 5);
+            check(stagCliffSuit == 0.0f, "Non-climber must get 0 suitability next to 6-block sheer cliff, got " + stagCliffSuit);
+            check(ibexCliffSuit > 0.0f, "Crag ibex should retain positive suitability near cliff, got " + ibexCliffSuit);
+
+            // Reset cliff block back to air
+            for (int y = FLAT_GROUND_Y; y < FLAT_GROUND_Y + 6; y++) {
+                cliffChunk.setBlockState(6, y, 5, Blocks.AIR.getDefaultState());
+            }
+
+            // F-08: Nocturnal species rest/idle more often at noon (6000) than midnight (18000)
+            FaunaSpecies wolfSp = reg.getSpecies("storm_wolf");
+            FaunaSpecies fennecSp = reg.getSpecies("dune_fennec");
+            int wolfDayRests = 0;
+            int wolfNightRests = 0;
+            int fennecDayIdles = 0;
+            int fennecNightIdles = 0;
+            FaunaSystem daySys = new FaunaSystem(1234L, reg);
+            FaunaSystem nightSys = new FaunaSystem(1234L, reg);
+            daySys.setAutoSpawnEnabled(false);
+            nightSys.setAutoSpawnEnabled(false);
+            FaunaEntity dWolf = daySys.spawnEntity(wolfSp, 0.5, FLAT_GROUND_Y, 0.5, 0.0f);
+            FaunaEntity nWolf = nightSys.spawnEntity(wolfSp, 0.5, FLAT_GROUND_Y, 0.5, 0.0f);
+            FaunaEntity dFox = daySys.spawnEntity(fennecSp, 0.5, FLAT_GROUND_Y, 0.5, 0.0f);
+            FaunaEntity nFox = nightSys.spawnEntity(fennecSp, 0.5, FLAT_GROUND_Y, 0.5, 0.0f);
+            for (int i = 0; i < 60; i++) {
+                dWolf.setState(FaunaState.IDLE); dWolf.setStateTimer(10.0f); dWolf.setStateDuration(1.0f);
+                daySys.stepEntityAI(dWolf, 0.05f, flat, 60.0, FLAT_GROUND_Y, 60.0, false, false, 6000.0, 0.0f, 0.0f);
+                if (dWolf.getState() == FaunaState.REST) wolfDayRests++;
+
+                nWolf.setState(FaunaState.IDLE); nWolf.setStateTimer(10.0f); nWolf.setStateDuration(1.0f);
+                nightSys.stepEntityAI(nWolf, 0.05f, flat, 60.0, FLAT_GROUND_Y, 60.0, false, false, 18000.0, 0.0f, 0.0f);
+                if (nWolf.getState() == FaunaState.REST) wolfNightRests++;
+
+                dFox.setState(FaunaState.IDLE); dFox.setStateTimer(10.0f); dFox.setStateDuration(1.0f);
+                daySys.stepEntityAI(dFox, 0.05f, flat, 60.0, FLAT_GROUND_Y, 60.0, false, false, 6000.0, 0.0f, 0.0f);
+                if (dFox.getState() == FaunaState.IDLE) fennecDayIdles++;
+
+                nFox.setState(FaunaState.IDLE); nFox.setStateTimer(10.0f); nFox.setStateDuration(1.0f);
+                nightSys.stepEntityAI(nFox, 0.05f, flat, 60.0, FLAT_GROUND_Y, 60.0, false, false, 18000.0, 0.0f, 0.0f);
+                if (nFox.getState() == FaunaState.IDLE) fennecNightIdles++;
+            }
+            check(wolfDayRests > wolfNightRests,
+                    "Nocturnal storm_wolf should REST more at noon (" + wolfDayRests + ") than midnight (" + wolfNightRests + ")");
+            check(fennecDayIdles > fennecNightIdles,
+                    "Nocturnal dune_fennec should IDLE more at noon (" + fennecDayIdles + ") than midnight (" + fennecNightIdles + ")");
+
+            // F-10: Two nearby terrestrial animals wandering toward the same point separate
+            FaunaSystem sepSys = new FaunaSystem(555L, reg);
+            sepSys.setAutoSpawnEnabled(false);
+            FaunaEntity a = sepSys.spawnEntity(stagSp, 0.0, FLAT_GROUND_Y, 0.0, 0.0f);
+            FaunaEntity b = sepSys.spawnEntity(stagSp, 0.5, FLAT_GROUND_Y, 0.0, 0.0f);
+            a.setState(FaunaState.WANDER); a.setStateDuration(20.0f); a.setTarget(0.25, FLAT_GROUND_Y, 15.0);
+            b.setState(FaunaState.WANDER); b.setStateDuration(20.0f); b.setTarget(0.25, FLAT_GROUND_Y, 15.0);
+            double initDist = Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
+            for (int t = 0; t < 20; t++) {
+                sepSys.update(0.05, flat, 30.0, FLAT_GROUND_Y, 30.0, false, false, 6000.0, 1, 0.0f, 0.0f);
+            }
+            double finalDist = Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
+            check(finalDist > initDist + 0.5,
+                    "Separation steering must push overlapping terrestrial entities apart: init=" + initDist + ", final=" + finalDist);
+
+            // F-09: Per-biome carrying capacity prevents a single biome from taking all 140 slots
+            FaunaSystem capSys = new FaunaSystem(2026L, reg, 140, 8.0, 36.0, 96.0);
+            for (int t = 0; t < 200; t++) {
+                capSys.update(0.1, flat, 0.5, FLAT_GROUND_Y, 0.5, false, false, 6000.0, 1, 0.0f, 0.0f);
+            }
+            for (var entry : capSys.getCountsByBiome().entrySet()) {
+                check(entry.getValue() <= Math.ceil(140 * 0.40),
+                        "Single biome '" + entry.getKey() + "' exceeded biome cap: " + entry.getValue());
+            }
+        } finally {
+            flat.shutdown();
+        }
+        System.out.println("PASS");
+    }
+
+    private static void testBatch3ReactionsAndHydrology() {
+        System.out.print("[FAUNA-10] Airborne/swimmer player reactions, dolphin leap guard & V7 hydrology API (F-11..F-13)... ");
+        FaunaRegistry reg = FaunaRegistry.createDefaultRegistry();
+        ChunkManager dry = makeFlatWorld(-3, 3, -3, 3, false);
+        ChunkManager water = makeFlatWorld(-3, 3, -3, 3, true);
+        try {
+            // F-11: Flutterer enters FLEE when player gets within 3D flee radius
+            FaunaSystem sys = new FaunaSystem(919L, reg);
+            sys.setAutoSpawnEnabled(false);
+            FaunaSpecies mothSp = reg.getSpecies("lantern_moth");
+            FaunaEntity moth = sys.spawnEntity(mothSp, 0.5, FLAT_GROUND_Y + 2.0, 0.5, 0.0f);
+            sys.update(0.05, dry, 1.0, FLAT_GROUND_Y + 1.5, 0.5, false, false, 18000.0, 1, 0.0f, 0.0f);
+            check(moth.getState() == FaunaState.FLEE,
+                    "Flutterer lantern_moth must flee when player enters 3D fleeRadius, got " + moth.getState());
+
+            // F-11: Flyer stays in SOAR but accelerates & climbs when player enters 3D flee radius
+            FaunaSpecies eagleSp = reg.getSpecies("ridge_eagle");
+            FaunaEntity eagle = sys.spawnEntity(eagleSp, 0.5, FLAT_GROUND_Y + 6.0, 0.5, 0.0f);
+            eagle.setGroundY(FLAT_GROUND_Y);
+            double startY = eagle.getY();
+            sys.update(0.05, dry, 0.5, FLAT_GROUND_Y + 5.0, 0.5, false, false, 6000.0, 1, 0.0f, 0.0f);
+            check(eagle.getState() == FaunaState.SOAR && eagle.getY() >= startY,
+                    "Eagle should remain in SOAR and climb when startled close in 3D");
+
+            // F-11: Swimmer enters ALERT when player is between fleeRadius and alertRadius
+            FaunaSpecies dolphinSp = reg.getSpecies("tide_dolphin");
+            double waterSurfaceY = WATER_TOP_BLOCK_Y + 1.0;
+            FaunaEntity dolphin = sys.spawnEntity(dolphinSp, 0.5, waterSurfaceY - 1.5, 0.5, 0.0f);
+            double alertDist = (dolphinSp.fleeRadius() + dolphinSp.alertRadius()) * 0.5;
+            sys.update(0.05, water, 0.5 + alertDist, waterSurfaceY, 0.5, false, false, 6000.0, 1, 0.0f, 0.0f);
+            check(dolphin.getState() == FaunaState.ALERT,
+                    "Swimmer tide_dolphin must enter ALERT inside alertRadius, got " + dolphin.getState());
+
+            // Dolphin LEAP collision guard stops horizontal velocity against a solid wall
+            Chunk wallChunk = water.getChunk(new ChunkPos(0, 0));
+            for (int y = WATER_BED_Y; y <= WATER_TOP_BLOCK_Y + 6; y++) {
+                wallChunk.setBlockState(1, y, 2, Blocks.STONE.getDefaultState());
+            }
+            dolphin.setPosition(1.5, waterSurfaceY - 1.0, 1.5);
+            dolphin.setState(FaunaState.LEAP);
+            dolphin.setVelocity(0.0f, 6.0f, 12.0f);
+            sys.update(0.05, water, 60.0, waterSurfaceY, 60.0, false, false, 6000.0, 1, 0.0f, 0.0f);
+            check(dolphin.getVz() == 0.0f && dolphin.getZ() < 2.0,
+                    "Dolphin LEAP must stop against solid wall instead of clipping through");
+
+            // F-12: Non-V7 world cleanly returns WaterBodyKind.NONE without throwing
+            check(sys.getWaterBodyKindAt(water, 0, 0) == com.mcjournal.world.terrain.WorldHydrologyField.WaterBodyKind.NONE,
+                    "V3 world must report WaterBodyKind.NONE from hydrology query");
+        } finally {
+            dry.shutdown();
+            water.shutdown();
+        }
+        System.out.println("PASS");
+    }
+
+    private static void testBatch4HardeningValidation() {
+        System.out.print("[FAUNA-11] Species/palette validation & >16 species selection (F-18..F-20)... ");
+        FaunaPalette validPal = FaunaPalette.fromSrgb(0x888888, 0x666666, 0xAAAAAA, 0xCCCCCC, 0x444444, 0x111111, 0x000000);
+
+        // F-18: NaN spawnWeight must throw
+        boolean threw = false;
+        try {
+            new FaunaSpecies("bad_nan", "Bad", "plains", FaunaLocomotion.TERRESTRIAL, FaunaActivityCycle.DIURNAL,
+                    1, 1, Float.NaN, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 2.0f, 5.0f, 3.0f,
+                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.3f, validPal, "");
+        } catch (IllegalArgumentException expected) {
+            threw = true;
+        }
+        check(threw, "NaN spawnWeight must be rejected");
+
+        // F-18: Negative moveSpeed / NaN palette channel must throw
+        threw = false;
+        try {
+            new FaunaSpecies("bad_spd", "Bad", "plains", FaunaLocomotion.TERRESTRIAL, FaunaActivityCycle.DIURNAL,
+                    1, 1, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, -1.0f, 2.0f, 5.0f, 3.0f,
+                    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.3f, validPal, "");
+        } catch (IllegalArgumentException expected) {
+            threw = true;
+        }
+        check(threw, "Negative moveSpeed must be rejected");
+
+        threw = false;
+        try {
+            new FaunaPalette(Float.NaN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        } catch (IllegalArgumentException expected) {
+            threw = true;
+        }
+        check(threw, "NaN FaunaPalette channel must be rejected");
+
+        // F-20: Custom registry with > 16 species in one biome spawns cleanly (including species index >= 16)
+        FaunaRegistry bigReg = new FaunaRegistry();
+        for (int i = 0; i < 20; i++) {
+            float w = (i == 19) ? 10_000.0f : 0.001f;
+            bigReg.register(new FaunaSpecies(
+                    "custom_sp_" + i, "Custom " + i, "plains",
+                    FaunaLocomotion.TERRESTRIAL, FaunaActivityCycle.CATHEMERAL,
+                    1, 1, w, 0.6f, 0.6f, 1.0f, 1.0f,
+                    1.0f, 2.0f, 5.0f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.3f,
+                    validPal, ""
+            ));
+        }
+        ChunkManager cm = makeFlatWorld(-3, 3, -3, 3, false);
+        try {
+            FaunaSystem bigSys = new FaunaSystem(42L, bigReg, 20, 4.0, 20.0, 40.0);
+            for (int t = 0; t < 40; t++) {
+                bigSys.update(0.1, cm, 0.5, FLAT_GROUND_Y, 0.5, false, false, 6000.0, 1, 0.0f, 0.0f);
+            }
+            check(bigSys.getCountsBySpecies().getOrDefault("custom_sp_19", 0) > 0,
+                    "Species at index 19 (>16) must be selectable by FaunaSystem");
+        } finally {
+            cm.shutdown();
+        }
+        System.out.println("PASS");
     }
 
     private static void deleteRecursively(Path root) {
